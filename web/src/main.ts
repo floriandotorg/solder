@@ -18,6 +18,7 @@ import { createAgentPanel } from "./agent-panel";
 import { createDocsPanel } from "./docs";
 import { highlighting, ic10, solder } from "./languages";
 import { highlightSolder, renderMarkdown } from "./markdown";
+import { setupResizers } from "./resize";
 import type { CompiledOutput, CompileResponse } from "./protocol";
 
 const element = <T extends HTMLElement>(id: string, type: { new (): T }): T => {
@@ -527,6 +528,11 @@ ui.chipClose.addEventListener("click", () => {
 });
 ui.chipPane.hidden = localStorage.getItem(CHIP_STORAGE) === "1";
 updateLayout();
+setupResizers(ui.bench, ui.editor, [
+  { element: ui.chipPane, column: "chip", label: "the IC10 output" },
+  { element: ui.docsPanel, column: "side", label: "the documentation" },
+  { element: ui.agentPanel, column: "side", label: "the agent" },
+]);
 
 const addOption = (value: string, label: string): void => {
   const option = document.createElement("option");

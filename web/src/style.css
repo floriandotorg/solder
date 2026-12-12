@@ -141,7 +141,7 @@ a.ghost {
 
 .bench {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(340px, 38%);
+  grid-template-columns: minmax(0, 1fr) var(--chip-width, minmax(340px, 38%));
   min-height: 0;
 }
 
@@ -875,11 +875,11 @@ a.ghost {
   }
 
   .bench.chip-hidden.side-open {
-    grid-template-columns: minmax(0, 1fr) minmax(340px, 38%);
+    grid-template-columns: minmax(0, 1fr) var(--side-width, minmax(340px, 38%));
   }
 
   .bench.side-open:not(.chip-hidden) {
-    grid-template-columns: minmax(0, 1fr) minmax(300px, 28%) minmax(380px, 34%);
+    grid-template-columns: minmax(0, 1fr) var(--chip-width, minmax(300px, 28%)) var(--side-width, minmax(380px, 34%));
   }
 
   .bench.side-open:not(.chip-hidden) .docs {
@@ -1010,5 +1010,63 @@ a.ghost {
   .agent-working span:last-child::after {
     animation: none;
     content: "...";
+  }
+}
+
+@media (min-width: 861px) {
+  .chip,
+  .docs {
+    position: relative;
+  }
+}
+
+.resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  z-index: 6;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: transparent;
+  transition: background 120ms;
+}
+
+.resizer:hover::after,
+.resizer:focus-visible::after,
+.resizer.active::after {
+  background: var(--hazard);
+}
+
+.resizer:focus-visible {
+  outline: none;
+}
+
+body.resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
+body.resizing .bench {
+  pointer-events: none;
+}
+
+body.resizing .resizer.active {
+  pointer-events: auto;
+}
+
+@media (max-width: 860px) {
+  .resizer {
+    display: none;
   }
 }
