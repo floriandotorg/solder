@@ -1,0 +1,103 @@
+# Optimizing for lines
+
+The goal is the minimum number of lines, because an IC10 chip only holds 128 lines. The number of characters comes second (limit 4096). Run time does not matter.
+
+## What the game really allows
+
+All rules below come from the decompiled game code (`Assets.Scripts.Objects.Electrical.ProgrammableChip`, version 0.2.6429.27802), not from wikis. The emulator in `src/ic10` reproduces them exactly.
+
+| Finding | Source in the game | Use for the compiler |
+|---|---|---|
+| 128 lines, 90 characters per line, 4096 bytes | `InputSourceCode.MAX_LINES`, `LINE_LENGTH_LIMIT`, `MAX_FILE_SIZE` | Target sizes and warnings |
+| 128 instructions per tick | `ProgrammableChip.Execute(128)` | Programs without `yield` run several times per tick |
+| A jump to a negative line pauses until the next tick and continues at `\|target\|` | `if (_NextAddr < 0) { _NextAddr = -_NextAddr; break; }` | `yield` + `j 5` becomes `j -5`, and so does every conditional jump: one line saved per wait point. Does not work for line 0. |
+| When the program runs past the last line, the chip halts | Loop condition `_NextAddr < _LinesOfCode.Count` | `halt` costs 0 lines if the block is at the end, otherwise `j <length>` |
+| Labels, `alias` and `define` take one line each | `_NOOP_Operation` for labels | Only numeric jump targets and literals |
+| Every operand accepts literals | `MaskDoubleValue` | Constants never occupy registers |
+| Registers are not cleared when flashing, only `sp` | `SetSourceCode`: `_Registers[16] = 0` | `sp` is the only register guaranteed to start at zero |
+| `On`, `Open`, `Lock`, `Activate` store `(int)Mathf.Clamp((float)value, 0, 1)` | `Device.SetLogicValue` | A value only switches on if it is ≥ 1 after rounding to float32 (so `0.99999999` switches on). Many comparisons before writes can be dropped |
+| `s` only writes when the value changed | `if (logicValue != value)` | Repeated writes are harmless |
+| `brapz`, `brnaz`, `bapzal`, `bnazal` are broken | The parser reads one argument too many | Never generated |
+| `round` rounds half to even, `mod` is never negative, `lerp` clamps `t` | `Math.Round`, `_MOD_Operation`, `RocketMath.Lerp` | Exact constant folding |
+| `Maximum` is both LogicType 23 and BatchMode 3 | `EnumValuedVariable<T>` resolves by type | The emulator resolves operands by type |
+| The hash is CRC32 (`Animator.StringToHash`) | Verified against `StructureSolarPanel` | Hashes are computed at compile time |
+
+## Pipeline
+
+1. **Lowering** (`src/lower`). All calls are expanded. Tail calls become jumps with block parameters (SSA). A function call with the same continuation is generated only once, so the states of a state machine share their code. Type checking against the game data happens here. Constants are evaluated at compile time, including function calls, branches and matches.
+2. **IR optimization** (`src/opt`, to a fixed point):
+   * CFG simplification: unreachable blocks, block merging, parameters with a unique value, jump threading.
+   * Constant folding with exact game semantics and algebraic rules, boolean simplifications (`select(c, 1, 0)` → `c`, `select(c, 0, x)` → `and(¬c, x)` with free inversion of comparisons), distribution of operations over `select` with constants.
+   * Value set analysis (finite sets of up to 12 elements, with widening) for enums, bools and counters.
+   * CSE over the dominator tree, also for device reads, with kill rules for writes and `yield`.
+   * Mark-and-sweep DCE, also for dead loop states.
+   * Condition splitting: `if a and b` becomes two jumps that can be fused.
+   * Branch threading with facts (truth values, equalities, inequalities, value sets) and conditional constant propagation.
+   * Yield sinking: pure computations move in front of `yield`, so that `yield` sits directly before the jump.
+   * Compare rebasing for integer counters: `n > 1` with `n - 1` on the loop edge becomes `(n - 1) > 0`, and the copy disappears.
+   * Superoptimizer for finite domains (`src/opt/superopt.ts`): if an expression depends only on at most two variables with a finite value set, its value table is computed and a shorter form is searched exhaustively: 0 instructions (an existing variable or constant), 1 instruction (all unary, binary and ternary operations with variables and program constants, `select`) and, for a single input variable, 2 instructions (with duplicate pruning over value vectors). For writes to `On`/`Open`/`Lock`/`Activate`, only the result after the clamp semantics counts. Results are cached across all search candidates. Example: `if count >= 9 { 0 } else { count + 1 }` becomes `add` + `mod`.
+   * Value sets are computed pointwise when an expression depends on only one finite variable. This lets the analysis see that `count` in the example above only takes the values `0..9`.
+3. **Measurement-driven search** (`src/search.ts`): beam search (width 6, patience 3, deterministic budget) over if-conversion, arm hoisting, distributing `yield` onto jump edges and store sinking (identical writes at the end of both branches become one write with a block parameter). Every variant is translated all the way to finished IC10 and ranked by lines, then characters. This also finds combinations that do not help on their own.
+4. **Enum encoding** (`src/compiler.ts`): the values of custom enums are unobservable. The compiler tries proposals from `match` tables (for example `Status` → LED color) and then hill-climbs over single changes and swaps. Built variants are cached.
+5. **Backend** (`src/backend`):
+   * Instruction selection with fused compare and branch (`slt` + `bnez` → `blt`).
+   * Register allocation with aggressive coalescing over all 18 registers, including `sp` and `ra`.
+   * Layout by chain building in two variants, with halting chains at the end.
+   * Peephole to a fixed point: jump to the next line, jump chains, dead code, branch over jump, folding `yield` into negative jump targets, tail merging of identical instruction sequences.
+   * `sp` trick: a register initialized with 0 is swapped with `sp` globally and the initialization disappears.
+   * Short forms for comparisons with zero (`sgt r0 r1 0` → `sgtz r0 r1`).
+
+## Test environment
+
+* **Emulator** (`src/ic10`): parsing and execution as in the game, including the preprocessor (`HASH`, `STR`, `$hex`, `%bin`), error states, sleep semantics and type-directed operand resolution. Devices check read and write permissions against the game data.
+* **Reference semantics** (`src/interp/ir-interp.ts`): an interpreter for the unoptimized IR.
+* **Differential fuzzing** (`src/interp/harness.ts`): both worlds get identical random inputs every tick. Values are deliberately scattered around the program's constants (`c - 1`, `c - 0.001`, `c`, `c + 0.001`, ...) so that edge cases are hit. The complete device state is compared after every tick. Mutation tests show that every changed line in the thermostat is detected.
+* **Pass bisection** (`tools/bisect.ts`): runs the passes one at a time and reports the first one that changes the semantics. This found three real bugs: value sets that did not converge, `null ?? new Set()` turning ⊤ into an empty set, and jump threading through blocks whose parameters are used further down.
+* **Proof script** (`tools/prove.ts`): exhaustive search for forms with at most one instruction for sub-functions.
+
+## Results
+
+`bun bench/run.ts` compiles every program, fuzzes it against the source semantics and compares it with a hand-optimized reference in `bench/reference`, which is also verified against the source semantics.
+
+| Program | first version | now | hand optimum | lower bound |
+|---|---:|---:|---:|---|
+| airlock | 20 | 20 | 20 | 20, argument below |
+| blinker | 14 | 11 | 11 | |
+| generator | 9 | 8 | 8 | |
+| greenhouse | 30 | 18 | 18 | |
+| growlight | 7 | 6 | 6 | 6, proven |
+| overheat | 5 | 5 | 5 | 5, proven |
+| pump | 6 | 6 | 6 | 6, proven |
+| solar | 7 | 7 | 7 | 7, proven |
+| sorter | 11 | 7 | 7 | |
+| tankdisplay | 12 | 9 | 9 | |
+| thermostat | 23 | 17 | 16 | |
+| vents | 5 | 5 | 5 | 5, proven |
+| base | | 39 | | |
+
+### Lower bounds
+
+An IC10 instruction makes at most one device access. Every distinct read and write therefore needs its own line. Then there is the loop: a program with one `yield` per iteration needs either `yield` and `j 0` (2 lines) or a negative jump `j -k` with `k ≥ 1`. In the second case, line 0 holds an instruction that runs only once, which is also an extra line. A loop with a tick pause therefore always costs at least 2 lines outside the loop body.
+
+* **vents**: read (1), write (1), loop (2). The value for `sb` must be 0 or 1, or clamp to ≥ 1, and `l` returns the pressure, so one arithmetic instruction is needed (1). Total 5.
+* **overheat**, **pump**, **solar**: the same calculation. pump needs two arithmetic instructions: `tools/prove.ts` shows that no single instruction (not even `clamp` or `lerp` with any constants from the program) computes `clamp(10 * x, 0, 100)`. solar needs `sub`.
+* **growlight**: write (1), loop (2); the counter `(t + 1) % 1200` needs at least 2 instructions according to `tools/prove.ts`, and the condition `t < 600` needs 1. Total 6.
+* **airlock**: 11 writes, 4 reads, 4 wait jumps (each a single conditional negative jump) and the jump back to the start. Total 20.
+
+### Known gap
+
+For the thermostat, a hand-written solution needs 16 lines instead of 17: encoding `Idle=0, Heating=-1, Cooling=1`, a shared signal `s = sgn(t - 293.15)` and "keep the state" as `(s == m) * m`. The superoptimizer only works on expressions with finite inputs, and the temperature is real-valued. A superoptimizer for several outputs over real-valued inputs would find this solution, but it is exponentially expensive.
+
+## History
+
+| Step | Total of the 12 benchmarks |
+|---|---:|
+| First working version | 149 |
+| If-conversion, arm hoisting, greedy search | 130 |
+| Beam search, yield distribution, free enum encoding | 127 |
+| Superoptimizer for finite domains | 125 |
+| Value sets when distributing over `select` | 124 |
+| Equality facts during threading | 121 |
+| Conditional constant propagation | 119 |
+| Value sets during threading | 119 |
+| Store sinking, 2-instruction search, pointwise value sets, equality facts for bools | 119 (patterns from `examples/` get shorter: `branches` 9 → 7, `counter` 15 → 14, `rooms` 18 → 14) |

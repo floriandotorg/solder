@@ -113,6 +113,7 @@ Properties like `On`, `Open`, `Lock`, `Activate`, `Power`, `Error` are `bool`, `
 * Custom enums: `enum Mode { Idle, Heating, Cooling }`, also with values: `enum Level { Low = 10, High = 20 }`.
 * Game enums are built in: `Color.Red`, `GasType.Oxygen`, `SortingClass.Ores`, `SlotClass.Ore`, `Vent.Outward`, `AirCon.Cold`, `Sound.Alarm2`, ... (26 enums, taken directly from the game).
 * Enums can only be compared with `==`/`!=` and taken apart with `match`. `num(e)` converts to a number.
+* Constants are evaluated at compile time and may use other constants, function calls, `if` and `match`: `const B = double(A)`.
 * Comparisons yield `bool`, and `and`/`or`/`not` require `bool`. A `bool` may be used wherever a `num` is expected (0/1).
 
 ### Functions, loops and state machines
@@ -180,7 +181,7 @@ Result: 1177 devices with exact read and write permissions, 783 items with hashe
 |---|---|
 | `src/lang` | Lexer, parser, AST |
 | `src/lower` | Type checking and translation to SSA IR with inlining, tail recursion and state machines |
-| `src/opt` | IR optimizations (see [docs/optimierung.md](docs/optimierung.md), in German) |
+| `src/opt` | IR optimizations (see [docs/optimization.md](docs/optimization.md)) |
 | `src/search.ts`, `src/compiler.ts` | Measurement-driven beam search over transformations and enum encodings |
 | `src/backend` | Instruction selection, register allocation, layout, peephole, output |
 | `src/ic10` | Exact IC10 emulator, rebuilt from the decompiled game code |
@@ -207,6 +208,6 @@ Result: 1177 devices with exact read and write permissions, 783 items with hashe
 * Autocompletion knows every device type and offers, per device, only the properties its type can read or write. To the left of `<-` it offers only writable ones. It also completes enum variants, batch modes, slot properties, functions and local names. `Ctrl+Space` opens it at any time.
 * Errors are underlined in the editor. Clicking the message at the bottom jumps to the location.
 * The grid above the output shows the 128 lines of an IC. Output line numbers start at 0, as in the game.
-* "Link kopieren" packs the source code, compressed, into the URL. Without a link, the site remembers the last state in the browser.
+* "Copy link" packs the source code, compressed, into the URL. Without a link, the site remembers the last state in the browser.
 
 The site is deployed to [floriandotorg.github.io/solder](https://floriandotorg.github.io/solder/) by `.github/workflows/pages.yml`. Every push to `main` runs type checking and tests, builds the site and deploys it to GitHub Pages. Pull requests are only tested and built. In a fork, set **Settings, Pages, Build and deployment, Source** to **GitHub Actions** once.

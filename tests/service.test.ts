@@ -40,12 +40,12 @@ describe("completions", () => {
     expect(names).toContain("present");
     expect(names).toContain("slot");
     expect(names).not.toContain("count");
-    expect(options.find((o) => o.label === "Temperature")?.detail).toBe("lesen");
+    expect(options.find((o) => o.label === "Temperature")?.detail).toBe("read");
   });
 
   test("writable properties are marked", () => {
     const options = at(`${program}fn main() { heater.| }`)?.options ?? [];
-    expect(options.find((o) => o.label === "On")?.detail).toBe("lesen, schreiben");
+    expect(options.find((o) => o.label === "On")?.detail).toBe("read, write");
   });
 
   test("assignment targets only offer writable properties", () => {

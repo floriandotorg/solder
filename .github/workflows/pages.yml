@@ -1,4 +1,4 @@
-name: Test und Deploy
+name: Test and deploy
 
 on:
   push:

@@ -33,7 +33,7 @@ const BUILTINS: Record<string, string> = {
   isnan: "isnan(x)",
   approx: "approx(a, b, eps)",
   rand: "rand()",
-  num: "num(enum oder bool)",
+  num: "num(enum or bool)",
   bits: "bits(...)",
   hash: 'hash("PrefabName")',
   str: 'str("TEXT")',
@@ -111,10 +111,10 @@ const deviceTypeOptions = (): Completion[] =>
   [...deviceTypes].map(([label, info]) => ({ label, kind: "type", detail: info.name, info: info.description || undefined }));
 
 const typeOptions = (decls: Declarations): Completion[] => [
-  { label: "num", kind: "type", detail: "Zahl" },
-  { label: "bool", kind: "type", detail: "Wahrheitswert" },
-  ...[...decls.enums.keys()].map((label): Completion => ({ label, kind: "enum", detail: "Enum" })),
-  ...Object.keys(game.enums).map((label): Completion => ({ label, kind: "enum", detail: "Spiel-Enum" })),
+  { label: "num", kind: "type", detail: "number" },
+  { label: "bool", kind: "type", detail: "true or false" },
+  ...[...decls.enums.keys()].map((label): Completion => ({ label, kind: "enum", detail: "enum" })),
+  ...Object.keys(game.enums).map((label): Completion => ({ label, kind: "enum", detail: "game enum" })),
   ...deviceTypeOptions(),
 ];
 
@@ -123,25 +123,25 @@ const deviceMembers = (device: DeviceDecl, writing: boolean): Completion[] => {
   const writable = new Set(device.info.write);
   const props = [...new Set([...device.info.read, ...device.info.write])]
     .filter((name) => !writing || writable.has(name))
-    .map((label): Completion => ({ label, kind: "property", detail: [readable.has(label) ? "lesen" : "", writable.has(label) ? "schreiben" : ""].filter(Boolean).join(", "), info: logicInfo(label) }));
+    .map((label): Completion => ({ label, kind: "property", detail: [readable.has(label) ? "read" : "", writable.has(label) ? "write" : ""].filter(Boolean).join(", "), info: logicInfo(label) }));
   if (writing) {
     return props;
   }
   const extras: Completion[] = [{ label: "slot", kind: "function", detail: "slot(i)", apply: "slot(" }];
   if (device.batch) {
-    extras.push({ label: "count", kind: "property", detail: "Anzahl im Netz" });
+    extras.push({ label: "count", kind: "property", detail: "number on the network" });
   } else {
-    extras.push({ label: "mem", kind: "function", detail: "mem(i), Speicher", apply: "mem(" });
+    extras.push({ label: "mem", kind: "function", detail: "mem(i), memory", apply: "mem(" });
   }
   if (device.pin) {
-    extras.push({ label: "present", kind: "property", detail: "Gerät angeschlossen?" });
+    extras.push({ label: "present", kind: "property", detail: "is the device connected?" });
   }
   return [...props, ...extras];
 };
 
-const slotMembers = (): Completion[] => Object.keys(game.logicSlotTypes).map((label) => ({ label, kind: "property", detail: "Slot" }));
+const slotMembers = (): Completion[] => Object.keys(game.logicSlotTypes).map((label) => ({ label, kind: "property", detail: "slot" }));
 
-const batchModes = (): Completion[] => BATCH_MODES.map((label) => ({ label, kind: "function", detail: "Batch-Modus" }));
+const batchModes = (): Completion[] => BATCH_MODES.map((label) => ({ label, kind: "function", detail: "batch mode" }));
 
 const memberChain = /([A-Za-z_]\w*)((?:\s*\.\s*(?:slot\s*\([^()]*\)|[A-Za-z_]\w*))*)\s*\.\s*$/;
 
@@ -162,7 +162,7 @@ const members = (before: string, after: string, decls: Declarations): Completion
   }
   const device = decls.devices.get(root);
   if (!device) {
-    return deviceTypes.has(root) && steps.length === 0 ? [{ label: "hash", kind: "constant", detail: "Prefab-Hash" }] : undefined;
+    return deviceTypes.has(root) && steps.length === 0 ? [{ label: "hash", kind: "constant", detail: "prefab hash" }] : undefined;
   }
   const writing = /^\s*\w*\s*<-/.test(after);
   if (steps.length === 0) {
@@ -187,16 +187,16 @@ const general = (decls: Declarations): Completion[] => {
     }
   };
   decls.locals.forEach((label) => add({ label, kind: "variable" }));
-  decls.devices.forEach((d) => add({ label: d.name, kind: "device", detail: d.batch ? `alle ${d.type}` : d.type }));
+  decls.devices.forEach((d) => add({ label: d.name, kind: "device", detail: d.batch ? `all ${d.type}` : d.type }));
   decls.constants.forEach((label) => add({ label, kind: "constant" }));
   decls.functions.forEach((detail, label) => add({ label, kind: "function", detail }));
   decls.enums.forEach((variants, name) => {
-    add({ label: name, kind: "enum", detail: "Enum" });
+    add({ label: name, kind: "enum", detail: "enum" });
     variants.forEach((label) => add({ label, kind: "variant", detail: name }));
   });
   KEYWORDS.forEach((label) => add({ label, kind: "keyword" }));
   Object.entries(BUILTINS).forEach(([label, detail]) => add({ label, kind: "function", detail }));
-  Object.keys(game.enums).forEach((label) => add({ label, kind: "enum", detail: "Spiel-Enum" }));
+  Object.keys(game.enums).forEach((label) => add({ label, kind: "enum", detail: "game enum" }));
   return options;
 };
 
@@ -231,7 +231,7 @@ export const completeAt = (source: string, offset: number): CompletionResult | u
     return { from, options: deviceTypeOptions() };
   }
   if (/\bdevices?\s+[A-Za-z_]\w*\s*:\s*\w+\s+at\s+$/.test(before)) {
-    return { from, options: PINS.map((label) => ({ label, kind: "constant", detail: label === "db" ? "IC-Gehäuse" : "Pin" })) };
+    return { from, options: PINS.map((label) => ({ label, kind: "constant", detail: label === "db" ? "IC housing" : "pin" })) };
   }
   if (/\.\s*$/.test(before)) {
     const options = members(before, after, decls);

@@ -1,13 +1,13 @@
-# Spieldaten-Extraktion
+# Game data extraction
 
-`extract.sh [Pfad zum Stationeers-Ordner]` erzeugt `src/game/gamedata.json` aus einer installierten Spielversion. Ohne Argument wird die CrossOver-Installation unter `~/Library/Application Support/CrossOver/Bottles/Steam/...` verwendet.
+`extract.sh [path to the Stationeers folder]` generates `src/game/gamedata.json` from an installed game version. Without an argument it uses the CrossOver installation under `~/Library/Application Support/CrossOver/Bottles/Steam/...`.
 
-Benötigt: `python3`, `mono` und `mcs` (Homebrew-Paket `mono`, bringt Mono.Cecil mit), `fd`, `rg`. UnityPy und TypeTreeGeneratorAPI werden automatisch in ein venv unter `$WORK_DIR` (Standard `/tmp/solder-extract`) installiert.
+Requires: `python3`, `mono` and `mcs` (the Homebrew package `mono`, which includes Mono.Cecil), `fd`, `rg`. UnityPy and TypeTreeGeneratorAPI are installed automatically into a venv under `$WORK_DIR` (default `/tmp/solder-extract`).
 
-Ablauf:
+Steps:
 
-1. `prefab_fields.py` liest alle Prefabs aus `resources.assets`, erzeugt Typetrees aus den Managed-DLLs und schreibt Klasse und serialisierte Felder jedes Prefabs.
-2. `Patch.cs` entfernt mit Mono.Cecil alle statischen Konstruktoren aus `Assembly-CSharp.dll`, damit die DLL ohne Unity-Engine in Mono lädt.
-3. `Probe.cs` erzeugt pro Prefab ein uninitialisiertes Objekt der echten Spielklasse, setzt die Felder und ruft `CanLogicRead`/`CanLogicWrite` des Spiels für jeden LogicType auf.
-4. `Enums.cs` liest die Spiel-Enums per Reflection.
-5. `build_data.py` fügt alles mit den Namen aus `english.xml` zusammen.
+1. `prefab_fields.py` reads all prefabs from `resources.assets`, generates type trees from the managed DLLs and writes the class and serialized fields of every prefab.
+2. `Patch.cs` uses Mono.Cecil to remove all static constructors from `Assembly-CSharp.dll`, so the DLL loads in Mono without the Unity engine.
+3. `Probe.cs` creates an uninitialized object of the real game class for every prefab, sets the fields and calls the game's `CanLogicRead`/`CanLogicWrite` for every LogicType.
+4. `Enums.cs` reads the game enums via reflection.
+5. `build_data.py` combines everything with the names from `english.xml`.

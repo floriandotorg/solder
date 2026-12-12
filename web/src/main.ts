@@ -184,12 +184,12 @@ const sourceView = new EditorView({
       solder,
       highlighting,
       theme,
-      EditorView.contentAttributes.of({ "aria-label": "Solder-Quelltext" }),
+      EditorView.contentAttributes.of({ "aria-label": "Solder source" }),
       EditorView.updateListener.of((update) => {
         if (update.selectionSet || update.docChanged) {
           const head = update.state.selection.main.head;
           const line = update.state.doc.lineAt(head);
-          ui.cursor.textContent = `Zeile ${line.number}, Spalte ${head - line.from + 1}`;
+          ui.cursor.textContent = `Line ${line.number}, column ${head - line.from + 1}`;
         }
         if (update.docChanged) {
           scheduleCompile();
@@ -207,7 +207,7 @@ const outputView = new EditorView({
       lineNumbers({ formatNumber: (n) => String(n - 1) }),
       EditorState.readOnly.of(true),
       EditorView.editable.of(false),
-      EditorView.contentAttributes.of({ "aria-label": "IC10-Ausgabe", tabindex: "0" }),
+      EditorView.contentAttributes.of({ "aria-label": "IC10 output", tabindex: "0" }),
       ic10,
       highlighting,
       theme,
@@ -230,7 +230,7 @@ const showOutput = (output: CompiledOutput, final: boolean): void => {
   ui.output.classList.remove("stale");
   ui.copy.disabled = output.code.length === 0;
   const over = output.lines > LINE_LIMIT;
-  ui.count.textContent = `${output.lines} / ${LINE_LIMIT} Zeilen`;
+  ui.count.textContent = `${output.lines} / ${LINE_LIMIT} lines`;
   ui.count.classList.toggle("over", over);
   ui.meter.classList.toggle("over", over);
   ui.meter.setAttribute("aria-valuenow", String(output.lines));
@@ -239,12 +239,12 @@ const showOutput = (output: CompiledOutput, final: boolean): void => {
   });
   const tooLong = output.code.split("\n").findIndex((line) => line.length > game.limits.lineLength);
   const problems = [
-    over ? `Zu lang für einen IC: ${output.lines} von ${LINE_LIMIT} Zeilen.` : "",
-    output.chars > game.limits.fileSize ? `Zu groß für einen IC: ${output.chars} von ${game.limits.fileSize} Zeichen.` : "",
-    tooLong >= 0 ? `Zeile ${tooLong} hat mehr als ${game.limits.lineLength} Zeichen.` : "",
+    over ? `Too long for one IC: ${output.lines} of ${LINE_LIMIT} lines.` : "",
+    output.chars > game.limits.fileSize ? `Too large for one IC: ${output.chars} of ${game.limits.fileSize} characters.` : "",
+    tooLong >= 0 ? `Line ${tooLong} has more than ${game.limits.lineLength} characters.` : "",
   ].filter(Boolean);
-  setStatus(problems.length ? "warn" : final ? "ok" : "busy", problems[0] ?? (final ? "Kompiliert und optimiert" : "Optimiere weiter"));
-  ui.details.textContent = [`${output.chars} Zeichen`, `${Math.max(1, Math.round(output.ms))} ms`, output.encoding ? `Enum-Kodierung ${output.encoding}` : ""].filter(Boolean).join("   ");
+  setStatus(problems.length ? "warn" : final ? "ok" : "busy", problems[0] ?? (final ? "Compiled and optimized" : "Still optimizing"));
+  ui.details.textContent = [`${output.chars} characters`, `${Math.max(1, Math.round(output.ms))} ms`, output.encoding ? `enum encoding ${output.encoding}` : ""].filter(Boolean).join("   ");
 };
 
 const setStatus = (kind: "ok" | "busy" | "warn" | "error", text: string): void => {
@@ -260,8 +260,8 @@ const showError = (diagnostic: Diagnostic): void => {
   sourceView.dispatch(setDiagnostics(sourceView.state, [{ from: diagnostic.from, to: Math.max(diagnostic.to, diagnostic.from), severity: "error", message: diagnostic.message }]));
   ui.output.classList.toggle("stale", currentCode.length > 0);
   ui.copy.disabled = true;
-  setStatus("error", `Zeile ${lineOf(diagnostic.from)}: ${diagnostic.message}`);
-  ui.details.textContent = currentCode ? "Die IC10-Ausgabe zeigt den letzten fehlerfreien Stand" : "";
+  setStatus("error", `Line ${lineOf(diagnostic.from)}: ${diagnostic.message}`);
+  ui.details.textContent = currentCode ? "The IC10 output shows the last version without errors" : "";
 };
 
 const createWorker = (): Worker => {
@@ -288,7 +288,7 @@ const handle = (response: CompileResponse): void => {
     return;
   }
   if (response.phase === "crash") {
-    setStatus("error", `Interner Compilerfehler: ${response.message}`);
+    setStatus("error", `Internal compiler error: ${response.message}`);
     return;
   }
   lastError = undefined;
@@ -306,7 +306,7 @@ const requestCompile = (): void => {
   clearTimeout(busyTimer);
   busyTimer = setTimeout(() => {
     if (busy && ui.status.dataset.kind !== "error") {
-      setStatus("busy", "Kompiliere");
+      setStatus("busy", "Compiling");
     }
   }, 250);
   worker.postMessage({ id: jobId, source: sourceView.state.doc.toString() });
@@ -352,7 +352,7 @@ const copyText = async (text: string): Promise<boolean> => {
 };
 
 ui.copy.addEventListener("click", async () => {
-  flash(ui.copy, (await copyText(currentCode)) ? "Kopiert" : "Kopieren fehlgeschlagen");
+  flash(ui.copy, (await copyText(currentCode)) ? "Copied" : "Copy failed");
 });
 
 ui.share.addEventListener("click", async () => {
@@ -360,7 +360,7 @@ ui.share.addEventListener("click", async () => {
   const url = `${location.origin}${location.pathname}#code=${encoded}`;
   sharedSource = sourceView.state.doc.toString();
   history.replaceState(null, "", url);
-  flash(ui.share, (await copyText(url)) ? "Link kopiert" : "Link steht in der Adresszeile");
+  flash(ui.share, (await copyText(url)) ? "Link copied" : "Link is in the address bar");
 });
 
 ui.status.addEventListener("click", () => {
@@ -372,7 +372,7 @@ ui.status.addEventListener("click", () => {
 });
 
 const placeholder = document.createElement("option");
-placeholder.textContent = "auswählen";
+placeholder.textContent = "choose";
 placeholder.value = "";
 ui.examples.append(placeholder);
 for (const name of examples.keys()) {
@@ -395,8 +395,8 @@ if (__REPOSITORY__) {
   ui.docs.hidden = false;
 }
 
-ui.version.textContent = `Spieldaten aus Stationeers ${game.gameVersion.replace(/^Update\s+/, "")}`;
-ui.version.title = `${game.devices.length} Geräte, ${game.items.length} Items, ${Object.keys(game.logicTypes).length} Logiktypen, aus den Spieldateien extrahiert`;
+ui.version.textContent = `Game data from Stationeers ${game.gameVersion.replace(/^Update\s+/, "")}`;
+ui.version.title = `${game.devices.length} devices, ${game.items.length} items, ${Object.keys(game.logicTypes).length} logic types, extracted from the game files`;
 
 void initialSource().then((source) => {
   sourceView.dispatch({ changes: { from: 0, to: sourceView.state.doc.length, insert: source }, selection: { anchor: 0 } });
