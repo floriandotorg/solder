@@ -36,8 +36,8 @@ const descriptions: Record<ToolName, string> = {
   write_source: "Replace the whole program in the editor. Use for new programs or large rewrites. Returns the compile result.",
   edit_source: "Replace one exact piece of the program in the editor. Prefer this for small changes. Returns the compile result.",
   compile_source: "Compile the program in the editor and return the IC10 output, its line count, or the first error.",
-  search_docs: "Search the documentation of the standard library, built-in functions, array methods and guides. Returns ids, signatures and one-line summaries.",
-  read_doc: "Read one documentation article in full: a module overview with all its members, a function with examples, or a guide.",
+  search_docs: "Search the documentation of the standard library, built-in functions, array methods and the language reference. Returns ids, signatures and one-line summaries.",
+  read_doc: "Read one documentation article in full: a module overview with all its members, a function with examples, or a chapter of the language reference.",
   find_devices: "Find game device types by name or description. Returns type names to use in device declarations.",
   device_info: "Show which logic properties a device type can read and write, and its description. Check this before using a property.",
 };

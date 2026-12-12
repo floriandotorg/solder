@@ -33,7 +33,16 @@ const ui = {
   output: element("output", HTMLDivElement),
   examples: element("examples", HTMLSelectElement),
   share: element("share", HTMLButtonElement),
-  docs: element("docs", HTMLAnchorElement),
+  sourceLink: element("source-link", HTMLAnchorElement),
+  bench: element("bench", HTMLElement),
+  chipPane: element("chip-pane", HTMLElement),
+  chipToggle: element("chip-toggle", HTMLButtonElement),
+  chipClose: element("chip-close", HTMLButtonElement),
+  confirm: element("confirm", HTMLDialogElement),
+  confirmTitle: element("confirm-title", HTMLHeadingElement),
+  confirmText: element("confirm-text", HTMLParagraphElement),
+  confirmOk: element("confirm-ok", HTMLButtonElement),
+  confirmCancel: element("confirm-cancel", HTMLButtonElement),
   docsToggle: element("docs-toggle", HTMLButtonElement),
   docsPanel: element("docs-panel", HTMLElement),
   agentToggle: element("agent-toggle", HTMLButtonElement),
@@ -66,6 +75,20 @@ const loadExamples = (): Map<string, string> => {
 };
 
 const examples = loadExamples();
+const EMPTY_EXAMPLE = "empty";
+
+const isBlank = (source: string): boolean => source.replace(/\/\/[^\n]*/g, "").trim() === "";
+
+const confirmReplace = (title: string, text: string, ok: string): Promise<boolean> =>
+  new Promise((resolve) => {
+    ui.confirmTitle.textContent = title;
+    ui.confirmText.textContent = text;
+    ui.confirmOk.textContent = ok;
+    ui.confirm.returnValue = "";
+    ui.confirm.addEventListener("close", () => resolve(ui.confirm.returnValue === "ok"), { once: true });
+    ui.confirm.showModal();
+    ui.confirmCancel.focus();
+  });
 
 const encodeShare = async (source: string): Promise<string> => {
   const stream = new Blob([source]).stream().pipeThrough(new CompressionStream("deflate-raw"));
@@ -346,8 +369,20 @@ const handle = (response: CompileResponse): void => {
   showOutput(response.output, response.phase === "final");
 };
 
+const showBlank = (): void => {
+  lastError = undefined;
+  sourceView.dispatch(setDiagnostics(sourceView.state, []));
+  showOutput({ code: "", lines: 0, chars: 0, ms: 0, encoding: "" }, true);
+  setStatus("ok", "Empty program. Start typing, or ask the agent");
+  ui.details.textContent = "";
+};
+
 const requestCompile = (): void => {
   ++jobId;
+  if (isBlank(sourceView.state.doc.toString())) {
+    showBlank();
+    return;
+  }
   if (busy) {
     worker.terminate();
     worker = createWorker();
@@ -467,28 +502,64 @@ const replaceSource = (next: string): void => {
 
 const agentPanel = createAgentPanel(ui.agentPanel, ui.agentToggle, { getSource: () => sourceView.state.doc.toString(), setSource: replaceSource, compile: compileForAgent }, () => docsPanel.close());
 
-const placeholder = document.createElement("option");
-placeholder.textContent = "choose";
-placeholder.value = "";
-ui.examples.append(placeholder);
-for (const name of examples.keys()) {
+const CHIP_STORAGE = "solder.chip.hidden";
+
+const isHidden = (node: HTMLElement): boolean => node.hidden !== false;
+
+const updateLayout = (): void => {
+  const chipHidden = isHidden(ui.chipPane);
+  ui.bench.classList.toggle("chip-hidden", chipHidden);
+  ui.bench.classList.toggle("side-open", !isHidden(ui.docsPanel) || !isHidden(ui.agentPanel));
+  ui.chipToggle.setAttribute("aria-expanded", String(!chipHidden));
+};
+
+const showChip = (visible: boolean): void => {
+  ui.chipPane.hidden = !visible;
+  localStorage.setItem(CHIP_STORAGE, visible ? "0" : "1");
+  updateLayout();
+};
+
+new MutationObserver(updateLayout).observe(ui.bench, { subtree: true, attributeFilter: ["hidden"] });
+ui.chipToggle.addEventListener("click", () => showChip(isHidden(ui.chipPane)));
+ui.chipClose.addEventListener("click", () => {
+  showChip(false);
+  ui.chipToggle.focus();
+});
+ui.chipPane.hidden = localStorage.getItem(CHIP_STORAGE) === "1";
+updateLayout();
+
+const addOption = (value: string, label: string): void => {
   const option = document.createElement("option");
-  option.value = name;
-  option.textContent = name;
+  option.value = value;
+  option.textContent = label;
   ui.examples.append(option);
+};
+addOption("", "choose");
+addOption(EMPTY_EXAMPLE, "empty");
+for (const name of examples.keys()) {
+  addOption(name, name);
 }
-ui.examples.addEventListener("change", () => {
-  const source = examples.get(ui.examples.value);
-  if (source !== undefined) {
-    sourceView.dispatch({ changes: { from: 0, to: sourceView.state.doc.length, insert: source }, selection: { anchor: 0 }, scrollIntoView: true });
-    sourceView.focus();
-  }
+
+const hasOwnWork = (source: string): boolean => !isBlank(source) && ![...examples.values()].includes(source);
+
+ui.examples.addEventListener("change", async () => {
+  const name = ui.examples.value;
   ui.examples.value = "";
+  const source = name === EMPTY_EXAMPLE ? "" : examples.get(name);
+  if (source === undefined) {
+    return;
+  }
+  const current = sourceView.state.doc.toString();
+  if (hasOwnWork(current) && !(await confirmReplace(name === EMPTY_EXAMPLE ? "Start with an empty program?" : `Load the example "${name}"?`, "This replaces the program in the editor. You can still undo it there.", name === EMPTY_EXAMPLE ? "Clear editor" : "Replace program"))) {
+    return;
+  }
+  sourceView.dispatch({ changes: { from: 0, to: current.length, insert: source }, selection: { anchor: 0 }, scrollIntoView: true });
+  sourceView.focus();
 });
 
 if (__REPOSITORY__) {
-  ui.docs.href = `https://github.com/${__REPOSITORY__}#readme`;
-  ui.docs.hidden = false;
+  ui.sourceLink.href = `https://github.com/${__REPOSITORY__}`;
+  ui.sourceLink.hidden = false;
 }
 
 ui.version.textContent = `Game data from Stationeers ${game.gameVersion.replace(/^Update\s+/, "")}`;
@@ -496,5 +567,8 @@ ui.version.title = `${game.devices.length} devices, ${game.items.length} items, 
 
 void initialSource().then((source) => {
   sourceView.dispatch({ changes: { from: 0, to: sourceView.state.doc.length, insert: source }, selection: { anchor: 0 } });
+  if (isBlank(source)) {
+    requestCompile();
+  }
   sourceView.focus();
 });

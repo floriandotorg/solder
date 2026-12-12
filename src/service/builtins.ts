@@ -28,8 +28,8 @@ export const builtinDocs: BuiltinDoc[] = [
   entry("approx", "approx(a: num, b: num, tolerance: num): bool", "Whether `a` and `b` are equal up to a relative tolerance, like the game's `sap`.\n\n```solder\napprox(100, 100.5, 0.01) // => true\n```"),
   entry("rand", "rand(): num", "A random number in `[0, 1)`, new on every call. See `std.random` for ranges, chances and colors.\n\n```solder\nfn main() { self.Setting <- rand() }\n```"),
   entry("num", "num(value: enum | bool): num", "Converts an enum value or a bool to a number. Applying `num` to one of your own enums fixes its encoding to the declared values.\n\n```solder\nnum(true) // => 1\nnum(Color.Red) // => 4\n```"),
-  entry("bits", "bits(x: num, offset: num, width: num): num", "Extracts `width` bits starting at bit `offset` (the game's `ext`). `std.bits` has more bit helpers.\n\n```solder\nbits(0xABCD, 4, 8) // => 0xBC\n```"),
-  entry("hash", 'hash("PrefabName"): num', 'The game hash of a prefab or any text, computed at compile time. Short names like `"IronOre"` find `ItemIronOre`.\n\n```solder\nhash("ItemIronOre") == hash("IronOre") // => true\n```'),
+  entry("bits", "bits(x: num, offset: num, width: num): num", "Extracts `width` bits starting at bit `offset` (the game's `ext`).\n\n```solder\nbits(0xABCD, 4, 8) // => 0xBC\n```"),
+  entry("hash", 'hash("PrefabName"): num', 'The game hash of a prefab or any text, computed at compile time. Short names like `"IronOre"` find `ItemIronOre`. The output shows it as `HASH("ItemIronOre")`.\n\n```solder\nhash("ItemIronOre") == hash("IronOre") // => true\n```'),
   entry("str", 'str("TEXT"): num', "Packs up to six ASCII characters into one number for displays that show text.\n\n```solder\nfn main() { self.Setting <- str(\"HELLO\") }\n```"),
 ];
 

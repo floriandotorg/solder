@@ -11,7 +11,7 @@ seq sp r1 2
 s d1 On sp
 seq sp r1 1
 s d2 On sp
-sb -1860064656 On r1
+sb HASH("StructureWallLight") On r1
 move sp r1
 yield
 j 0

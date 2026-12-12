@@ -9,7 +9,7 @@ slt r3 r3 0.05
 s d2 On r3
 add sp sp 1
 slt r3 sp 401
-sb -1758710260 On r3
+sb HASH("StructureGrowLight") On r3
 sub r0 r0 273.15
 s d3 Setting r0
 s d3 Color r1

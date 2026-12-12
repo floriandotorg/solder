@@ -164,3 +164,37 @@ test("import errors name the problem and the call site", () => {
   expect(() => compile("import std.math.{sq}\nfn sq(x: num) = x\nfn main() { }")).toThrow(/'sq' is declared twice/);
   expect(() => compile("import std.math\ndevice s: GasSensor at d0\nfn main() { self.Setting <- math.sq(s) }")).toThrow(/3:36: in std.math.sq: std\/math.solder:\d+:\d+: argument 'x' of sq must be num/);
 });
+
+test("prefab and name hashes are written as HASH(...)", () => {
+  expect(compile("devices lights: WallLight\nfn main() { lights.On <- true }", { encodings: false }).code).toBe('sb HASH("StructureWallLight") On 1');
+  expect(compile('devices lobby: WallLight named "Lobby"\nfn main() { lobby.On <- true }', { encodings: false }).code).toBe('sbn HASH("StructureWallLight") HASH("Lobby") On 1');
+  expect(compile('fn main() { self.Setting <- hash("IronOre") }', { encodings: false }).code).toBe('s db Setting HASH("ItemIronOre")');
+  expect(compile('fn main() { self.Setting <- hash("Tank 3") }', { encodings: false }).code).toBe('s db Setting HASH("Tank 3")');
+  expect(compile("fn main() { self.Setting <- 12345 }", { encodings: false }).code).toBe("s db Setting 12345");
+});
+
+test("hashes stay numbers where HASH(...) would break the line limit", () => {
+  const name = "A".repeat(70);
+  const code = compile(`devices lobby: WallLight named "${name}"\nfn main() { lobby.On <- true }`, { encodings: false }).code;
+  expect(code.length).toBeLessThanOrEqual(game.limits.lineLength);
+  expect(code).toMatch(/^sbn HASH\("StructureWallLight"\) -?\d+ On 1$/);
+});
+
+test("two declarations of the same device are an error", () => {
+  const error = (source: string): string => {
+    try {
+      compile(source, { encodings: false });
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e);
+    }
+    return "compiled";
+  };
+  const main = "\nfn main() { yield }";
+  expect(error(`device a: GasSensor at d0\ndevice b: GasSensor at d0${main}`)).toBe("2:8: 'b' is on pin d0, which 'a' already uses");
+  expect(error(`device a: WallLight at d0\ndevice b: GasSensor at d0${main}`)).toBe("2:8: 'b' is on pin d0, which 'a' already uses");
+  expect(error(`device a: LogicMemory id 5\ndevice b: LogicMemory id 5${main}`)).toBe("2:8: 'b' has reference ID 5, which 'a' already uses");
+  expect(error(`device a: CircuitHousing at db\ndevice b: CircuitHousing at db${main}`)).toBe("2:8: 'b' is the IC housing (db), which 'a' already is");
+  expect(error(`devices a: WallLight\ndevices b: WallLight${main}`)).toBe("2:9: 'b' means every WallLight on the network, like 'a'");
+  expect(error(`devices a: WallLight named "X"\ndevices b: WallLight named "X"${main}`)).toBe(`2:9: 'b' means every WallLight named "X", like 'a'`);
+  expect(error(`device a: GasSensor at d0\ndevice b: GasSensor at d1\ndevices c: WallLight\ndevices d: WallLight named "X"\ndevice e: WallLight at d2${main}`)).toBe("compiled");
+});

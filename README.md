@@ -51,7 +51,7 @@ seq sp r1 2
 s d1 On sp
 seq sp r1 1
 s d2 On sp
-sb -1860064656 On r1
+sb HASH("StructureWallLight") On r1
 move sp r1
 yield
 j 0
@@ -67,6 +67,8 @@ bun src/cli.ts examples/thermostat.solder -o out.ic10 --stats
 bun test                                                 # tests including equivalence fuzzing
 bun bench/run.ts --show                                  # benchmarks against hand-optimized code
 ```
+
+Prefab and name hashes appear as `HASH("StructureWallLight")` rather than as long numbers; the game computes the same value. Where that would push a line over 90 characters, the number stays.
 
 Paste the output into the IC editor exactly as it is: jump targets are absolute line numbers, and extra lines in front would shift them. A negative jump target like `j -3` is intentional (pause until the next tick, then continue at line 3).
 
@@ -85,6 +87,8 @@ devices panels: SolarPanel               // all devices of this type on the netw
 devices lobby: WallLight named "Lobby"   // all with this name (lbn/sbn)
 // self is the IC housing (db)
 ```
+
+Each pin, reference ID and device group can be declared only once. A second `device b: GasSensor at d0` is an error: `'b' is on pin d0, which 'a' already uses`.
 
 The type determines what may be read and written. `light.Temperature` on a `WallLight` is a compile error that lists the allowed properties:
 
@@ -294,7 +298,7 @@ The library was chosen by analysing about 2,000 public IC10 scripts from 50 GitH
 
 Constants can hold structs, tuples and arrays too, as long as everything in them is known at compile time: `const HOME = Vec3(120, 4, -35)`.
 
-Every function has an article with examples in the website's docs panel, next to guides for loops, functions as values, arrays, structs and imports, and articles for every built-in and array method. Every example that shows a result (`math.hypot(3, 4) // => 5`) is executed by the test suite, and every example program is compiled.
+The website's docs panel holds the whole language reference (programs and devices, values, expressions, loops, functions, arrays, structs, imports and how programs compile) next to an article with examples for every library function, built-in and array method. Every example that shows a result (`math.hypot(3, 4) // => 5`) is executed by the test suite, and every example program is compiled.
 
 ### Semantics
 
@@ -342,7 +346,7 @@ Result: 1177 devices with exact read and write permissions, 783 items with hashe
 * `tests/service.test.ts`: the editor's autocompletion, hover and error positions.
 * `tests/agent.test.ts`: the agent's tools, the stream parser, the agent loop with a scripted model, and that every example in the system prompt compiles.
 * `tests/data.test.ts`: arrays, structs, named arguments and their error messages.
-* `tests/std.test.ts`: doc tests. Every result shown in a library, built-in, array method or guide example is checked, every example program compiles, every hashed prefab exists in the game, and the generated library bundle is up to date.
+* `tests/std.test.ts`: doc tests. Every result shown in a library, built-in, array method or language reference example is checked, every example program compiles, every hashed prefab exists in the game, and the generated library bundle is up to date.
 * `bun tools/bisect.ts file.solder` finds the pass that changes a program's behavior.
 
 ## Website
@@ -351,9 +355,10 @@ Result: 1177 devices with exact read and write permissions, 783 items with hashe
 
 * While you type, a quick draft appears after about 0.1 seconds (narrow search, no enum encoding search), followed by the fully optimized result. New input cancels a running optimization.
 * Autocompletion knows every device type and offers, per device, only the properties its type can read or write. To the left of `<-` it offers only writable ones. It also completes imports, library modules and their members (with signature and documentation), enum variants, batch modes, slot properties, functions and local names. `Ctrl+Space` opens it at any time.
-* Hovering over a library function, module, built-in, device type or device property shows its documentation. F1 opens the full article for the name under the cursor, and the Docs button opens a searchable reference of the whole standard library and all built-ins.
+* Hovering over a library function, module, built-in, device type or device property shows its documentation. F1 opens the full article for the name under the cursor, and the Docs button opens the searchable language reference together with the whole standard library and all built-ins.
 * Errors are underlined in the editor. Clicking the message at the bottom jumps to the location.
 * The grid above the output shows the 128 lines of an IC. Output line numbers start at 0, as in the game.
+* The example menu loads example programs, or "empty" for a blank editor. It asks before replacing a program you have changed.
 * "Copy link" packs the source code, compressed, into the URL. Without a link, the site remembers the last state in the browser.
 
 ### Coding agent
@@ -364,8 +369,8 @@ The Agent button opens a chat with an LLM that writes and changes the program in
 * The agent gets a compact language and game reference as its system prompt (about 3,400 tokens, `src/agent/prompt.ts`). Everything else it looks up with tools, so the library does not flood its context:
   * `read_source`, `edit_source`, `write_source`: read and change the program. Every change is a normal editor transaction, so Ctrl+Z undoes it, and every change returns the compile result so the agent can fix its own errors.
   * `compile_source`: the IC10 output and its line count.
-  * `search_docs`, `read_doc`: the standard library, built-ins, array methods and guides.
+  * `search_docs`, `read_doc`: the standard library, built-ins, array methods and the language reference.
   * `find_devices`, `device_info`: the game's device types and the properties each one can read and write.
-* Answers stream in as they are written. Stop cancels a running request, New chat starts over.
+* Answers stream in as they are written. Stop cancels a running request, New chat starts over. The IC10 output stays visible next to the chat; the IC10 pane, the agent and the docs each have their own Close button.
 
 The site is deployed to [floriandotorg.github.io/solder](https://floriandotorg.github.io/solder/) by `.github/workflows/pages.yml`. Every push to `main` runs type checking and tests, builds the site and deploys it to GitHub Pages. Pull requests are only tested and built. In a fork, set **Settings, Pages, Build and deployment, Source** to **GitHub Actions** once.

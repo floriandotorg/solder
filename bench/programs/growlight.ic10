@@ -1,6 +1,6 @@
 add sp sp 1
 slt r1 sp 601
-sb -1758710260 On r1
+sb HASH("StructureGrowLight") On r1
 mod sp sp 1200
 yield
 j 0

@@ -15,12 +15,12 @@ select r5 r5 r6 3
 select r4 r4 r5 1
 add r3 r3 r4
 s db Setting r3
-lb r3 -321403609 Ratio Average
+lb r3 HASH("StructureVolumePump") Ratio Average
 mul r3 r3 100
 clamp r3 r3 0 100
-sb -321403609 Setting r3
+sb HASH("StructureVolumePump") Setting r3
 sne r3 r0 2
-sbn -1860064656 220560115 On r3
+sbn HASH("StructureWallLight") HASH("Lobby") On r3
 sd 4242 Setting r1
 put db 3 r2
 ls r3 d3 0 Occupied

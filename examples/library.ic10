@@ -7,7 +7,7 @@ or sp r3 sp
 s d1 On sp
 mod r3 r0 1800
 slt r3 r3 1200
-sb -1758710260 On r3
+sb HASH("StructureGrowLight") On r3
 sub r2 r2 273.15
 s d2 Setting r2
 div r2 r2 30

@@ -10,5 +10,5 @@ slt r3 r3 288
 select r0 r0 r2 r3
 s d3 On r0
 or r2 sp r0
-sb -1535893860 On r2
+sb HASH("StructureFlashingLight") On r2
 j -1

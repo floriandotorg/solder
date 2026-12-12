@@ -1,4 +1,4 @@
-import { deviceTypes, game, housingType, lookupPrefabHash, prefabHash, type DeviceInfo } from "../game";
+import { deviceTypes, game, housingType, lookupPrefabHash, textHash, type DeviceInfo } from "../game";
 import { packAscii6, pureOps } from "../ic10/semantics";
 import { CompileError, type Expr, type Item, type MatchArm, type Param, type Pattern, type Program, type Span, type Stmt, type TypeExpr } from "../lang/ast";
 import { Func, konst, vref, type Block, type BatchRef, type DeviceRef, type Inst, type Operand } from "../ir/ir";
@@ -97,6 +97,7 @@ class Lowerer {
   private readonly memo = new Map<string, { entry: Block; params: number }>();
   private readonly active = new Map<number, number>();
   private readonly devices: DeviceVal[] = [];
+  private readonly deviceSlots = new Map<string, string>();
   private readonly presenceChecked = new Set<string>();
   private contCounter = 0;
   private fnCounter = -1;
@@ -222,7 +223,7 @@ class Lowerer {
             binding = { k: "self" };
             break;
           case "batch":
-            binding = { k: "batch", hash: info.hash, name: item.binding.name === undefined ? undefined : prefabHash(item.binding.name), nameText: item.binding.name };
+            binding = { k: "batch", hash: info.hash, name: item.binding.name === undefined ? undefined : textHash(item.binding.name), nameText: item.binding.name };
             break;
           case "reference": {
             const id = this.constValue(item.binding.id, item.span);
@@ -231,11 +232,33 @@ class Lowerer {
           }
         }
         const device: DeviceVal = { k: "device", info, typeName: item.type, binding, label: item.name };
+        this.claimDevice(device, item.span);
         this.devices.push(device);
         this.globals.vars.set(item.name, device);
         return;
       }
     }
+  }
+
+  private claimDevice(device: DeviceVal, span: Span): void {
+    const { binding, label } = device;
+    const id = binding.k === "ref" && binding.id.k === "c" ? binding.id.v : undefined;
+    const group = binding.k === "batch" ? `every ${device.typeName}${binding.nameText === undefined ? " on the network" : ` named "${binding.nameText}"`}` : "";
+    const key = binding.k === "pin" ? `pin ${binding.pin}` : binding.k === "self" ? "self" : binding.k === "ref" ? `ref ${id ?? label}` : `batch ${device.info.hash} ${binding.name ?? ""}`;
+    const other = this.deviceSlots.get(key);
+    this.deviceSlots.set(key, label);
+    if (other === undefined) {
+      return;
+    }
+    const message =
+      binding.k === "pin"
+        ? `'${label}' is on pin d${binding.pin}, which '${other}' already uses`
+        : binding.k === "self"
+          ? `'${label}' is the IC housing (db), which '${other}' already is`
+          : binding.k === "ref"
+            ? `'${label}' has reference ID ${id}, which '${other}' already uses`
+            : `'${label}' means ${group}, like '${other}'`;
+    throw new CompileError(message, span);
   }
 
   private declareImport(item: Extract<Item, { k: "import" }>, scope: ModuleScope): void {
@@ -2166,7 +2189,7 @@ class Lowerer {
         return { k: "scalar", ty: NUM, op: this.op("ext", nums()) };
       case "hash": {
         const text = stringArg();
-        return { k: "scalar", ty: NUM, op: konst(lookupPrefabHash(text) ?? prefabHash(text)) };
+        return { k: "scalar", ty: NUM, op: konst(lookupPrefabHash(text) ?? textHash(text)) };
       }
       case "str":
         return { k: "scalar", ty: NUM, op: konst(packAscii6(stringArg())) };

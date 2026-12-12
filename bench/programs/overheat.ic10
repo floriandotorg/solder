@@ -1,4 +1,4 @@
-lb r0 -1252983604 Temperature Maximum
+lb r0 HASH("StructureGasSensor") Temperature Maximum
 sgt r0 r0 320
 s d0 On r0
 yield

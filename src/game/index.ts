@@ -84,6 +84,20 @@ const allPrefabs = new Map<string, number>([
   ...game.devices.map((d): [string, number] => [d.prefab, d.hash]),
 ]);
 
+const hashedTexts = new Map<number, string>();
+let prefabNames: Map<number, string> | undefined;
+
+export const textHash = (text: string): number => {
+  const hash = prefabHash(text);
+  hashedTexts.set(hash, text);
+  return hash;
+};
+
+export const hashSource = (value: number): string | undefined => {
+  prefabNames ??= new Map([...allPrefabs].map(([name, hash]) => [hash, name]));
+  return hashedTexts.get(value) ?? prefabNames.get(value);
+};
+
 export const lookupPrefabHash = (name: string): number | undefined => allPrefabs.get(name) ?? allPrefabs.get(`Item${name}`) ?? allPrefabs.get(`Structure${name}`);
 
 export const logicTypeId = (name: string): number | undefined => game.logicTypes[name];

@@ -1,5 +1,6 @@
 import { highlightCode, type Highlighter } from "@lezer/highlight";
-import { solder, solderHighlighter } from "./languages";
+import type { Language } from "@codemirror/language";
+import { ic10, solder, solderHighlighter } from "./languages";
 
 const escapeHtml = (text: string): string => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -9,11 +10,11 @@ const inline = (text: string): string =>
     .replace(/\*\*([^*]+)\*\*/g, (_, bold: string) => `<strong>${bold}</strong>`)
     .replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, (_, lead: string, em: string) => `${lead}<em>${em}</em>`);
 
-export const highlightSolder = (code: string, highlighter: Highlighter = solderHighlighter): string => {
+const highlightWith = (language: Language, code: string, highlighter: Highlighter = solderHighlighter): string => {
   let html = "";
   highlightCode(
     code,
-    solder.parser.parse(code),
+    language.parser.parse(code),
     highlighter,
     (text, classes) => {
       html += classes ? `<span class="${classes}">${escapeHtml(text)}</span>` : escapeHtml(text);
@@ -25,8 +26,10 @@ export const highlightSolder = (code: string, highlighter: Highlighter = solderH
   return html;
 };
 
+export const highlightSolder = (code: string, highlighter: Highlighter = solderHighlighter): string => highlightWith(solder, code, highlighter);
+
 const codeBlock = (code: string, language: string): string => {
-  const body = language === "solder" || language === "" ? highlightSolder(code) : escapeHtml(code);
+  const body = language === "solder" || language === "" ? highlightSolder(code) : language === "ic10" ? highlightWith(ic10, code) : escapeHtml(code);
   return `<pre class="doc-code"><code>${body}</code></pre>`;
 };
 

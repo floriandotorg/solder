@@ -136,6 +136,15 @@ export const ic10 = StreamLanguage.define<{ start: boolean }>({
     if (stream.match(/^(d[0-5]|db)(?!\w)/)) {
       return "className";
     }
+    if (stream.match(/^(HASH|STR)(?=\()/)) {
+      return "variableName.standard";
+    }
+    if (stream.match(/^"[^"]*"/)) {
+      return "string";
+    }
+    if (stream.match(/^[()]/)) {
+      return "punctuation";
+    }
     if (stream.match(/^-?(\d+(\.\d+)?([eE][-+]?\d+)?)/)) {
       return "number";
     }

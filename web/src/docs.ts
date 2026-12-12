@@ -18,8 +18,8 @@ const homeHtml = (): string => {
   const builtins = [...builtinDocs, ...arrayFunctionDocs].map((b) => link(builtinId(b.name), b.name, docEntry(builtinId(b.name))?.summary ?? "", b.signature)).join("");
   const methods = arrayMethodDocs.map((b) => link(methodId(b.name), docEntry(methodId(b.name))?.title ?? b.name, docEntry(methodId(b.name))?.summary ?? "", b.signature)).join("");
   const guideLinks = guides.map((g) => link(guideId(g.id), g.title, g.summary)).join("");
-  return `<p class="doc-intro">Import a module with <code>import std.math</code> and call its functions as <code>math.hypot(3, 4)</code>, or import single names with <code>import std.math.{hypot, PI}</code>. Library functions are inlined, so imports cost no lines. Hover over a name in the editor or press F1 to open its article.</p>
-<h3>Guides</h3><ul class="doc-list">${guideLinks}</ul>
+  return `<p class="doc-intro">The language reference explains Solder chapter by chapter. Below it are the standard library, the built-in functions and the array methods. Hover over a name in the editor or press F1 to open its article here.</p>
+<h3>Language reference</h3><ul class="doc-list">${guideLinks}</ul>
 <h3>Standard library</h3><ul class="doc-list">${modules}</ul>
 <h3>Built-in functions</h3><ul class="doc-list">${builtins}</ul>
 <h3>Array methods</h3><ul class="doc-list">${methods}</ul>`;
@@ -34,7 +34,7 @@ const searchHtml = (query: string): string => {
 };
 
 const entryHtml = (entry: DocEntry): string => {
-  const crumbs = entry.section === "member" && entry.module ? `<button type="button" class="doc-crumb" data-doc="${moduleId(entry.module)}">std.${escapeHtml(entry.module)}</button>` : entry.section === "builtin" ? `<span class="doc-crumb-text">Built-in function</span>` : entry.section === "method" ? `<span class="doc-crumb-text">Array method</span>` : entry.section === "guide" ? `<span class="doc-crumb-text">Guide</span>` : `<span class="doc-crumb-text">Module</span>`;
+  const crumbs = entry.section === "member" && entry.module ? `<button type="button" class="doc-crumb" data-doc="${moduleId(entry.module)}">std.${escapeHtml(entry.module)}</button>` : entry.section === "builtin" ? `<span class="doc-crumb-text">Built-in function</span>` : entry.section === "method" ? `<span class="doc-crumb-text">Array method</span>` : entry.section === "guide" ? `<span class="doc-crumb-text">Language reference</span>` : `<span class="doc-crumb-text">Module</span>`;
   const usage =
     entry.section === "module" && entry.module
       ? `<pre class="doc-code"><code>${highlightSolder(`import std.${entry.module}`)}</code></pre>`
@@ -55,13 +55,16 @@ const entryHtml = (entry: DocEntry): string => {
         })()
       : "";
   const importHint = entry.section === "member" && entry.module ? `<p class="doc-import">Import with <code>import std.${escapeHtml(entry.module)}</code> and call as <code>${escapeHtml(entry.title)}</code>, or <code>import std.${escapeHtml(entry.title)}</code> to use it unqualified.</p>` : "";
-  return `<div class="doc-crumbs">${crumbs}</div><h2 class="doc-title">${escapeHtml(entry.title)}</h2>${usage}<div class="doc-body">${renderMarkdown(entry.markdown)}</div>${importHint}${members}`;
+  const chapter = guides.findIndex((g) => guideId(g.id) === entry.id);
+  const next = chapter >= 0 ? guides[chapter + 1] : undefined;
+  const nextLink = next ? `<button type="button" class="doc-next" data-doc="${guideId(next.id)}">Next: ${escapeHtml(next.title)}</button>` : "";
+  return `<div class="doc-crumbs">${crumbs}</div><h2 class="doc-title">${escapeHtml(entry.title)}</h2>${usage}<div class="doc-body">${renderMarkdown(entry.markdown)}</div>${importHint}${members}${nextLink}`;
 };
 
 export const createDocsPanel = (panel: HTMLElement, toggle: HTMLButtonElement, onOpen: () => void): { open: (id?: string) => void; close: () => void } => {
   panel.innerHTML = `<div class="docs-head">
   <button type="button" class="docs-back" aria-label="Back" hidden>Back</button>
-  <input type="search" class="docs-search" placeholder="Search functions, modules, constants" aria-label="Search documentation" />
+  <input type="search" class="docs-search" placeholder="Search the language, library and built-ins" aria-label="Search documentation" />
   <button type="button" class="docs-close" aria-label="Close documentation">Close</button>
 </div>
 <div class="docs-content" tabindex="-1"></div>`;

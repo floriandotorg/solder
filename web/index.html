@@ -6,7 +6,7 @@
     <meta name="description" content="Solder: a functional language for the IC10 chip in Stationeers. Write it, watch it compile live, copy it." />
     <meta name="color-scheme" content="dark" />
     <title>Solder, compiled live to IC10</title>
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='3' y='3' width='10' height='10' fill='%23f2b630'/%3E%3Cpath d='M5 0v3M8 0v3M11 0v3M5 13v3M8 13v3M11 13v3M0 5h3M0 8h3M0 11h3M13 5h3M13 8h3M13 11h3' stroke='%23f2b630' stroke-width='1.4'/%3E%3C/svg%3E" />
+    <link rel="icon" type="image/svg+xml" href="./src/logo.svg" />
   </head>
   <body>
     <header class="bar">
@@ -19,13 +19,13 @@
           <span>Example</span>
           <select id="examples"></select>
         </label>
+        <button id="chip-toggle" class="ghost" type="button" aria-expanded="true" aria-controls="chip-pane">IC10</button>
         <button id="agent-toggle" class="ghost" type="button" aria-expanded="false" aria-controls="agent-panel">Agent</button>
         <button id="docs-toggle" class="ghost" type="button" aria-expanded="false" aria-controls="docs-panel">Docs</button>
         <button id="share" class="ghost" type="button">Copy link</button>
-        <a id="docs" class="ghost" href="#" target="_blank" rel="noopener" hidden>Language reference</a>
       </nav>
     </header>
-    <main class="bench">
+    <main id="bench" class="bench">
       <section class="pane source" aria-labelledby="source-title">
         <div class="pane-head">
           <h2 id="source-title">Solder</h2>
@@ -33,11 +33,12 @@
         </div>
         <div id="editor" class="editor"></div>
       </section>
-      <section class="pane chip" aria-labelledby="chip-title">
+      <section id="chip-pane" class="pane chip" aria-labelledby="chip-title">
         <div class="pane-head">
           <h2 id="chip-title">IC10</h2>
           <span id="count" class="count"></span>
           <button id="copy" class="copy" type="button" disabled>Copy</button>
+          <button id="chip-close" class="docs-close" type="button" aria-label="Close the IC10 output">Close</button>
         </div>
         <div id="meter" class="meter" role="meter" aria-label="Lines used in the IC" aria-valuemin="0" aria-valuemax="128" aria-valuenow="0"></div>
         <div id="output" class="editor"></div>
@@ -50,7 +51,18 @@
       <button id="status" class="status-message" type="button" disabled></button>
       <span id="details" class="quiet"></span>
       <span id="version" class="version"></span>
+      <a id="source-link" class="source-link" href="#" target="_blank" rel="noopener" hidden>Source on GitHub</a>
     </footer>
+    <dialog id="confirm" class="confirm" aria-labelledby="confirm-title">
+      <form method="dialog">
+        <h2 id="confirm-title" class="confirm-title"></h2>
+        <p id="confirm-text" class="confirm-text"></p>
+        <div class="confirm-actions">
+          <button value="cancel" id="confirm-cancel" class="ghost" type="submit">Cancel</button>
+          <button value="ok" id="confirm-ok" class="copy" type="submit"></button>
+        </div>
+      </form>
+    </dialog>
     <script type="module" src="./src/main.ts"></script>
   </body>
 </html>

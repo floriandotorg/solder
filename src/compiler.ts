@@ -1,6 +1,6 @@
 import { generate, type Generated } from "./backend/generate";
 import { formatFunc, instUses, termUses, type Func } from "./ir/ir";
-import { game } from "./game";
+import { game, hashSource } from "./game";
 import type { Expr, Pattern, Program } from "./lang/ast";
 import { parse } from "./lang/parser";
 import { lowerProgram, type EnumEncoding } from "./lower/lower";
@@ -249,6 +249,32 @@ const encodingSearch = (program: Program, search: SearchOptions, maxBuilds: numb
   return { encoding, ...chosen, explored: explored + full.explored };
 };
 
+const hashCall = (token: string): string | undefined => {
+  if (!/^-?\d+$/.test(token)) {
+    return undefined;
+  }
+  const text = hashSource(Number(token));
+  return text !== undefined && /^[\x20-\x7e]*$/.test(text) && !text.includes('"') ? `HASH("${text}")` : undefined;
+};
+
+const nameHashes = (lines: string[]): string[] => {
+  const named = lines.map((line) => {
+    let length = line.length;
+    return line
+      .split(" ")
+      .map((token) => {
+        const call = hashCall(token);
+        if (!call || length + call.length - token.length > game.limits.lineLength) {
+          return token;
+        }
+        length += call.length - token.length;
+        return call;
+      })
+      .join(" ");
+  });
+  return named.join("\n").length <= game.limits.fileSize ? named : lines;
+};
+
 const betterResult = (a: Generated, b: Generated): boolean => a.lines.length < b.lines.length || (a.lines.length === b.lines.length && a.chars < b.chars);
 
 export const compile = (source: string, options: CompileOptions = {}): CompileResult => {
@@ -257,9 +283,9 @@ export const compile = (source: string, options: CompileOptions = {}): CompileRe
     const lowered = lowerProgram(program);
     simplifyCfg(lowered.func);
     const plain = generate(lowered.func);
-    return { code: plain.lines.join("\n"), lines: plain.lines.length, ir: formatFunc(lowered.func), encoding: new Map(), explored: 1 };
+    return { code: nameHashes(plain.lines).join("\n"), lines: plain.lines.length, ir: formatFunc(lowered.func), encoding: new Map(), explored: 1 };
   }
   const search = { ...DEFAULT_SEARCH, ...options.search };
   const result = options.encodings === false ? { encoding: new Map(), ...build(program, undefined, search) } : encodingSearch(program, search, options.effort ?? 120);
-  return { code: result.result.lines.join("\n"), lines: result.result.lines.length, ir: formatFunc(result.func), encoding: result.encoding, explored: result.explored };
+  return { code: nameHashes(result.result.lines).join("\n"), lines: result.result.lines.length, ir: formatFunc(result.func), encoding: result.encoding, explored: result.explored };
 };

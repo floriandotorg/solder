@@ -34,7 +34,7 @@ sgt r4 r0 50
 and sp sp r4
 sgt r4 r3 50
 and sp sp r4
-sb -1129453144 On sp
+sb HASH("StructureActiveVent") On sp
 move sp r1
 move r1 r0
 move r0 r3

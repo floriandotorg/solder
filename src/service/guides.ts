@@ -4,6 +4,182 @@ const guide = (id: string, title: string, summary: string, markdown: string): Gu
 
 export const guides: Guide[] = [
   guide(
+    "programs",
+    "Programs and devices",
+    "Declare devices by pin, by type, by name or by reference ID, then read and write their properties.",
+    `A program is a list of declarations: devices, constants, enums, structs, functions and imports, in any order. It starts at \`fn main\`.
+
+## Devices
+
+\`\`\`solder
+device sensor: GasSensor at d0           // the device on pin d0 (d0 to d5)
+device remote: LogicMemory id 4242       // one device by its reference ID
+devices panels: SolarPanel               // every device of this type on the network
+devices lobby: WallLight named "Lobby"   // every device of this type with this name
+\`\`\`
+
+\`self\` is the IC housing the chip sits in. A device type is the game's prefab name, with or without the \`Structure\` prefix: \`GasSensor\` or \`StructureGasSensor\`. The type decides which properties can be read and written. Using a property the device does not have is a compile error that lists the ones it has. Hover over a type or a property in the editor to see what it offers. Each pin, reference ID and device group can be declared only once; a second declaration of the same device is an error.
+
+## Reading and writing
+
+- \`sensor.Temperature\` reads a property, \`heater.On <- t < 290\` writes one.
+- \`panels.Charge.avg\` reads every device of a \`devices\` group at once. \`.sum\`, \`.avg\`, \`.min\` and \`.max\` choose how the values are combined, and \`panels.count\` is the number of devices.
+- \`panels.Horizontal <- 90\` writes to every device of the group.
+- \`sorter.slot(0).OccupantHash\` reads a slot, \`pumps.slot(0).Quantity.sum\` reads it on every device of a group.
+- \`self.mem(3) <- x\` and \`self.mem(3)\` write and read the chip's own memory.
+- \`sensor.present\` tells whether a device is connected to the pin.
+- \`WallLight.hash\` and \`hash("ItemIronOre")\` are prefab hashes, computed at compile time.
+
+\`On\`, \`Open\`, \`Lock\`, \`Activate\`, \`Power\`, \`Error\` and similar properties are \`bool\`, \`Color\` is the game enum \`Color\`, and everything else is \`num\`.
+
+\`\`\`solder
+device sensor: GasSensor at d0
+device heater: WallHeater at d1
+devices lights: WallLight
+
+fn main() {
+  heater.On <- sensor.Temperature < 290
+  lights.On <- sensor.present
+  self.Setting <- sensor.Pressure
+  yield
+  main()
+}
+\`\`\``,
+  ),
+  guide(
+    "values",
+    "Values and types",
+    "Numbers, booleans, enums, tuples and constants computed at compile time.",
+    `Every value has a type, and types are checked at compile time.
+
+- \`num\` is a floating point number: \`42\`, \`-1.5\`, \`.5\`, \`1e3\`, \`1_000\`, \`0xFF\`, \`0b101\`.
+- \`bool\` is \`true\` or \`false\`. Comparisons give a \`bool\`, and \`and\`, \`or\` and \`not\` need one. A \`bool\` can stand where a number is expected and counts as 1 or 0.
+- Enums, tuples, arrays, structs, functions and devices are values too. Arrays and structs have their own chapters.
+
+## Constants
+
+\`const\` values are computed at compile time. They can use other constants, call functions, use \`if\` and \`match\`, and hold tuples, arrays and structs:
+
+\`\`\`solder
+const TARGET = 293.15
+const BAND = TARGET * 0.01
+const LEVELS = [10, 50, 90]
+\`\`\`
+
+\`\`\`solder
+BAND // => 2.9315
+LEVELS[1] // => 50
+\`\`\`
+
+## Enums
+
+\`\`\`solder
+enum Mode { Idle, Heating, Cooling }
+enum Level { Low = 10, High = 20 }
+\`\`\`
+
+Enum values are compared with \`==\` and \`!=\` and taken apart with \`match\`. \`num(...)\` turns one into a number. As long as a program never does that for an enum without explicit values, the compiler picks the numbers itself, whichever give the shortest program.
+
+\`\`\`solder
+num(Level.High) // => 20
+Mode.Idle != Mode.Cooling // => true
+\`\`\`
+
+The game's own enums are built in: \`Color.Red\`, \`GasType.Oxygen\`, \`SortingClass.Ores\`, \`SlotClass.Ore\`, \`Vent.Outward\`, \`AirCon.Cold\`, \`Sound.Alarm2\` and more, 26 in total, taken from the game files. Autocompletion lists their values.
+
+## Tuples
+
+A tuple groups a few values without naming them. Take it apart with \`let\` or \`match\`:
+
+\`\`\`solder
+fn minMax(a: num, b: num) = (min(a, b), max(a, b))
+\`\`\`
+
+\`\`\`solder
+minMax(5, 2) // => (2, 5)
+\`\`\`
+
+## Type annotations
+
+Parameters, results and \`let\` bindings can carry a type: \`num\`, \`bool\`, an enum or struct name, \`[num]\` for an array, \`fn(num) -> num\` for a function. Annotations are optional. A parameter without one accepts any value that works in the function's body.`,
+  ),
+  guide(
+    "expressions",
+    "Expressions and statements",
+    "Operators, if, match with patterns and guards, let, lambdas, the statements that wait, and the built-in functions.",
+    `Everything that computes a value is an expression, including \`if\`, \`match\` and blocks.
+
+## Operators
+
+From loosest to tightest: \`or\`, \`and\`, comparisons (\`== != < <= > >=\`), \`|\`, \`^\`, \`&\`, shifts (\`<< >> >>>\`), \`+ -\`, \`* / %\`, then \`**\` and the prefix operators \`-\`, \`not\` and \`~\`. \`&&\`, \`||\` and \`!\` work as well.
+
+\`\`\`solder
+2 + 3 * 4 // => 14
+2 ** 10 // => 1024
+7 % 3 // => 1
+-2 ** 2 // => -4
+6 & 3 // => 2
+1 << 4 // => 16
+\`\`\`
+
+## if and match
+
+\`\`\`solder
+fn sign(x: num) = if x > 0 { 1 } else if x < 0 { -1 } else { 0 }
+
+fn band(p: num) = match round(p / 1000) {
+  0 => 1,
+  1..=3 => 2,
+  n if n > 10 => 4,
+  _ => 3,
+}
+\`\`\`
+
+\`\`\`solder
+sign(-5) // => -1
+band(2400) // => 2
+band(50000) // => 4
+\`\`\`
+
+Patterns are numbers, ranges (\`1..3\` without and \`1..=3\` with the end), enum values, tuples like \`(a, 0)\`, structs, \`_\` for anything, and names, which bind the value. A constant's name compares by value. \`if\` after a pattern adds a guard. \`if\` without \`else\` runs statements only when the condition holds: \`if t > 300 { alarm.On <- true }\`.
+
+## Blocks and let
+
+A block \`{ ... }\` runs its statements and gives the value of its last expression. \`let\` binds a name, or several with a tuple or struct pattern. Names cannot be reassigned. A changing value is a parameter of a function that calls itself, see Loops and state machines.
+
+\`\`\`solder
+fn area(w: num, h: num) = {
+  let (a, b) = (abs(w), abs(h))
+  a * b
+}
+\`\`\`
+
+\`\`\`solder
+area(-3, 4) // => 12
+\`\`\`
+
+## Statements
+
+- \`let x = ...\` binds a name.
+- \`device.Property <- value\` writes a property.
+- \`yield\` waits one game tick (0.5 s).
+- \`sleep 2\` waits two seconds.
+- \`wait condition\` waits until the condition is true, checking once per tick.
+- \`halt\` stops the chip.
+
+## Lambdas
+
+\`fn(x) => x + 1\` is a function without a name. It can be stored with \`let\`, passed to other functions and returned. See Functions as values.
+
+## Built-in functions
+
+\`abs sqrt round trunc ceil floor exp log sin cos tan asin acos atan atan2 pow sgn min max clamp lerp isnan approx rand num bits hash str\`, plus \`range\` and \`repeat\` for arrays. Each has an article under Built-in functions.
+
+## Comments
+
+\`//\` starts a comment. \`///\` documents the item below it and \`//!\` the whole file; the editor shows these on hover.`,
+  ),
+  guide(
     "loops",
     "Loops and state machines",
     "Repetition is tail recursion: a call in tail position becomes a jump, so functions are the states of a machine.",
@@ -190,5 +366,54 @@ fn main() {
 \`\`\`
 
 \`import std.math\` makes \`math.hypot\` available, \`as\` picks another name, \`import std.atmos.isBreathable\` imports one name, braces import several, and \`*\` imports everything. Library functions are inlined where you call them, so an import costs no lines and constant arguments are computed at compile time. Hover over a library name in the editor to see its documentation, or press F1.`,
+  ),
+  guide(
+    "compiler",
+    "How programs compile",
+    "What the output looks like, what the compiler optimizes, and which behavior it guarantees.",
+    `The compiler searches for the shortest IC10 program that does what the Solder program says.
+
+\`\`\`solder
+device sensor: GasSensor at d0
+device display: ConsoleLED5 at d1
+
+fn celsius(k: num) = k - 273.15
+
+fn main() {
+  display.Setting <- round(celsius(sensor.Temperature))
+  yield
+  main()
+}
+\`\`\`
+
+becomes
+
+\`\`\`ic10
+l r0 d0 Temperature
+sub r0 r0 273.15
+round r0 r0
+s d1 Setting r0
+yield
+j 0
+\`\`\`
+
+## Using the output
+
+Paste it into the IC editor unchanged. Jump targets are line numbers counted from 0, so a line added at the top would break every jump. A negative jump such as \`j -3\` is on purpose: it waits one tick, then continues at line 3. A chip holds 128 lines of at most 90 characters and 4096 characters in total, and the compiler warns when a program does not fit. Prefab hashes and device names appear as \`HASH("StructureWallLight")\` instead of long numbers. The game computes the same value, and where the call would make a line too long the number stays.
+
+## What it optimizes
+
+- Every call that is not a tail call is inlined. Functions, lambdas, tuples, arrays and structs exist only at compile time and cost nothing on the chip.
+- Everything that can be computed at compile time is computed, including library calls with constant arguments.
+- Tail calls become jumps. The parameters of loop functions live in registers.
+- It tries different numbers for each enum, different layouts and different instruction choices, and keeps the shortest result.
+
+## What it guarantees
+
+- Every write happens as often as the program says. Writes are never merged across ticks, because players or other chips may change values in between.
+- Reads and writes keep their order. Pure computations may move, even across \`yield\`.
+- Reads may happen earlier than written, except on devices the program checks with \`.present\`.
+- Comparisons with \`nan\` have no fixed result, so the compiler is free to invert conditions.
+- The numbers behind an enum are only fixed when the program converts it with \`num(...)\`.`,
   ),
 ];

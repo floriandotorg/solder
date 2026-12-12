@@ -41,8 +41,13 @@ export const createAgentPanel = (panel: HTMLElement, toggle: HTMLButtonElement, 
 </form>
 <div class="agent-log" aria-live="polite"></div>
 <form class="agent-input">
-  <textarea rows="3" placeholder="Describe what the program should do, or what to change" aria-label="Message to the agent"></textarea>
-  <button type="submit" class="copy agent-send">Send</button>
+  <div class="agent-composer">
+    <textarea rows="2" placeholder="Describe what the program should do, or what to change" aria-label="Message to the agent"></textarea>
+    <div class="agent-composer-bar">
+      <span class="agent-hint">Enter sends, Shift+Enter adds a line</span>
+      <button type="submit" class="agent-send">Send</button>
+    </div>
+  </div>
 </form>`;
   const settings = query(panel, ".agent-settings", HTMLFormElement);
   const settingsToggle = query(panel, ".agent-settings-toggle", HTMLButtonElement);
@@ -55,6 +60,7 @@ export const createAgentPanel = (panel: HTMLElement, toggle: HTMLButtonElement, 
   const inputForm = query(panel, ".agent-input", HTMLFormElement);
   const input = query(panel, ".agent-input textarea", HTMLTextAreaElement);
   const send = query(panel, ".agent-send", HTMLButtonElement);
+  const hint = query(panel, ".agent-hint", HTMLSpanElement);
   const newChat = query(panel, ".agent-new", HTMLButtonElement);
   const closeButton = query(panel, ".docs-close", HTMLButtonElement);
 
@@ -97,6 +103,11 @@ export const createAgentPanel = (panel: HTMLElement, toggle: HTMLButtonElement, 
     }
   };
 
+  const working = document.createElement("div");
+  working.className = "agent-working";
+  working.setAttribute("role", "status");
+  working.innerHTML = `<span class="agent-spinner" aria-hidden="true"></span><span>Working</span>`;
+
   const append = (className: string, html: string): HTMLElement => {
     const empty = log.querySelector(".agent-empty");
     empty?.remove();
@@ -104,13 +115,29 @@ export const createAgentPanel = (panel: HTMLElement, toggle: HTMLButtonElement, 
     node.className = className;
     node.innerHTML = html;
     log.append(node);
+    if (working.isConnected) {
+      log.append(working);
+    }
     log.scrollTop = log.scrollHeight;
     return node;
+  };
+
+  const fitInput = (): void => {
+    input.style.height = "auto";
+    input.style.height = `${Math.min(input.scrollHeight, 220)}px`;
   };
 
   const setRunning = (active: boolean): void => {
     send.textContent = active ? "Stop" : "Send";
     send.classList.toggle("agent-stop", active);
+    send.setAttribute("aria-label", active ? "Stop the agent" : "Send message");
+    hint.textContent = active ? "The agent is working on the program" : "Enter sends, Shift+Enter adds a line";
+    if (active) {
+      log.append(working);
+      log.scrollTop = log.scrollHeight;
+    } else {
+      working.remove();
+    }
     input.disabled = active;
     newChat.disabled = active;
   };
@@ -197,6 +224,8 @@ export const createAgentPanel = (panel: HTMLElement, toggle: HTMLButtonElement, 
     toggle.setAttribute("aria-expanded", "false");
   };
 
+  input.addEventListener("input", fitInput);
+
   settings.addEventListener("submit", (event) => {
     event.preventDefault();
     const key = keyInput.value.trim();
@@ -244,6 +273,7 @@ export const createAgentPanel = (panel: HTMLElement, toggle: HTMLButtonElement, 
     const text = input.value.trim();
     if (text) {
       input.value = "";
+      fitInput();
       void run(text);
     }
   });
