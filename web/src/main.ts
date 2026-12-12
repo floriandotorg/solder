@@ -13,6 +13,8 @@ import { game } from "../../src/game";
 import { completeAt, type CompletionKind } from "../../src/service/completions";
 import type { Diagnostic } from "../../src/service/diagnostics";
 import { hoverAt } from "../../src/service/hover";
+import type { CompileSummary } from "../../src/agent/tools";
+import { createAgentPanel } from "./agent-panel";
 import { createDocsPanel } from "./docs";
 import { highlighting, ic10, solder } from "./languages";
 import { highlightSolder, renderMarkdown } from "./markdown";
@@ -34,6 +36,8 @@ const ui = {
   docs: element("docs", HTMLAnchorElement),
   docsToggle: element("docs-toggle", HTMLButtonElement),
   docsPanel: element("docs-panel", HTMLElement),
+  agentToggle: element("agent-toggle", HTMLButtonElement),
+  agentPanel: element("agent-panel", HTMLElement),
   copy: element("copy", HTMLButtonElement),
   count: element("count", HTMLSpanElement),
   meter: element("meter", HTMLDivElement),
@@ -108,7 +112,7 @@ const completionType: Record<CompletionKind, string> = {
   module: "namespace",
 };
 
-const docsPanel = createDocsPanel(ui.docsPanel, ui.docsToggle);
+const docsPanel = createDocsPanel(ui.docsPanel, ui.docsToggle, () => agentPanel?.close());
 
 const docNode = (markdown: string, docId: string | undefined, title?: string, signature?: string): HTMLElement => {
   const node = document.createElement("div");
@@ -412,6 +416,52 @@ ui.status.addEventListener("click", () => {
   sourceView.dispatch({ selection: EditorSelection.range(lastError.from, lastError.to), scrollIntoView: true });
   sourceView.focus();
 });
+
+const compileForAgent = (source: string): Promise<CompileSummary> =>
+  new Promise((resolve) => {
+    const agentWorker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+    const finish = (summary: CompileSummary): void => {
+      agentWorker.terminate();
+      resolve(summary);
+    };
+    agentWorker.addEventListener("message", (event: MessageEvent<CompileResponse>) => {
+      const response = event.data;
+      switch (response.phase) {
+        case "draft":
+        case "final":
+          finish({ ok: true, lines: response.output.lines, chars: response.output.chars, code: response.output.code });
+          return;
+        case "error": {
+          const before = source.slice(0, response.diagnostic.from).split("\n");
+          finish({ ok: false, line: before.length, column: (before[before.length - 1]?.length ?? 0) + 1, message: response.diagnostic.message });
+          return;
+        }
+        case "crash":
+          finish({ ok: false, line: 1, column: 1, message: `internal compiler error: ${response.message}` });
+      }
+    });
+    agentWorker.postMessage({ id: 1, source, draftOnly: true });
+  });
+
+const replaceSource = (next: string): void => {
+  const current = sourceView.state.doc.toString();
+  let start = 0;
+  while (start < current.length && start < next.length && current[start] === next[start]) {
+    ++start;
+  }
+  let end = 0;
+  while (end < current.length - start && end < next.length - start && current[current.length - 1 - end] === next[next.length - 1 - end]) {
+    ++end;
+  }
+  sourceView.dispatch({
+    changes: { from: start, to: current.length - end, insert: next.slice(start, next.length - end) },
+    selection: { anchor: start + next.length - end - start },
+    scrollIntoView: true,
+    userEvent: "input.agent",
+  });
+};
+
+const agentPanel = createAgentPanel(ui.agentPanel, ui.agentToggle, { getSource: () => sourceView.state.doc.toString(), setSource: replaceSource, compile: compileForAgent }, () => docsPanel.close());
 
 const placeholder = document.createElement("option");
 placeholder.textContent = "choose";

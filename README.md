@@ -290,7 +290,8 @@ Result: 1177 devices with exact read and write permissions, 783 items with hashe
 | `src/interp` | IR interpreter (reference semantics) and differential fuzzing harness |
 | `src/std` | The standard library in Solder (`*.solder`), its doc catalog, and the generated source bundle (`bun run std` regenerates it) |
 | `src/service` | Language service for the editor: autocompletion, hover documentation, doc index, error positions |
-| `web` | Website: CodeMirror editor, compiler in a web worker, IC10 view with copy button |
+| `src/agent` | Coding agent: system prompt, tools, OpenRouter streaming client, agent loop |
+| `web` | Website: CodeMirror editor, compiler in a web worker, IC10 view with copy button, docs and agent panels |
 | `bench` | Benchmark programs, hand-optimized reference solutions, runner |
 | `tools` | Game data extraction, pass bisection |
 | `.github/workflows/pages.yml` | Tests, build and deploy to GitHub Pages |
@@ -301,6 +302,7 @@ Result: 1177 devices with exact read and write permissions, 783 items with hashe
 * `tests/equivalence.test.ts`: every example and benchmark is compiled and fuzzed tick by tick against the IR interpreter (random sensor values, edge values around program constants).
 * `tests/passes.test.ts`: every single optimization pass and search transformation is checked on its own against the reference semantics.
 * `tests/service.test.ts`: the editor's autocompletion, hover and error positions.
+* `tests/agent.test.ts`: the agent's tools, the stream parser, the agent loop with a scripted model, and that every example in the system prompt compiles.
 * `tests/data.test.ts`: arrays, structs, named arguments and their error messages.
 * `tests/std.test.ts`: doc tests. Every result shown in a library, built-in, array method or guide example is checked, every example program compiles, every hashed prefab exists in the game, and the generated library bundle is up to date.
 * `bun tools/bisect.ts file.solder` finds the pass that changes a program's behavior.
@@ -315,5 +317,17 @@ Result: 1177 devices with exact read and write permissions, 783 items with hashe
 * Errors are underlined in the editor. Clicking the message at the bottom jumps to the location.
 * The grid above the output shows the 128 lines of an IC. Output line numbers start at 0, as in the game.
 * "Copy link" packs the source code, compressed, into the URL. Without a link, the site remembers the last state in the browser.
+
+### Coding agent
+
+The Agent button opens a chat with an LLM that writes and changes the program in the editor. It runs entirely in the browser and talks to [OpenRouter](https://openrouter.ai) directly:
+
+* Enter an OpenRouter API key and pick a model under Settings. The key is stored in the browser's local storage and only sent to openrouter.ai. The model list is loaded from OpenRouter and shows the models that support tool calling.
+* The agent gets a compact language and game reference as its system prompt (about 3,400 tokens, `src/agent/prompt.ts`). Everything else it looks up with tools, so the library does not flood its context:
+  * `read_source`, `edit_source`, `write_source`: read and change the program. Every change is a normal editor transaction, so Ctrl+Z undoes it, and every change returns the compile result so the agent can fix its own errors.
+  * `compile_source`: the IC10 output and its line count.
+  * `search_docs`, `read_doc`: the standard library, built-ins, array methods and guides.
+  * `find_devices`, `device_info`: the game's device types and the properties each one can read and write.
+* Answers stream in as they are written. Stop cancels a running request, New chat starts over.
 
 The site is deployed to [floriandotorg.github.io/solder](https://floriandotorg.github.io/solder/) by `.github/workflows/pages.yml`. Every push to `main` runs type checking and tests, builds the site and deploys it to GitHub Pages. Pull requests are only tested and built. In a fork, set **Settings, Pages, Build and deployment, Source** to **GitHub Actions** once.

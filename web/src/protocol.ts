@@ -1,6 +1,6 @@
 import type { Diagnostic } from "../../src/service/diagnostics";
 
-export type CompileRequest = { id: number; source: string };
+export type CompileRequest = { id: number; source: string; draftOnly?: boolean };
 
 export type CompiledOutput = { code: string; lines: number; chars: number; ms: number; encoding: string };
 

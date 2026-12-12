@@ -19,6 +19,7 @@
           <span>Example</span>
           <select id="examples"></select>
         </label>
+        <button id="agent-toggle" class="ghost" type="button" aria-expanded="false" aria-controls="agent-panel">Agent</button>
         <button id="docs-toggle" class="ghost" type="button" aria-expanded="false" aria-controls="docs-panel">Docs</button>
         <button id="share" class="ghost" type="button">Copy link</button>
         <a id="docs" class="ghost" href="#" target="_blank" rel="noopener" hidden>Language reference</a>
@@ -43,6 +44,7 @@
         <p class="hint">Paste it into the IC editor unchanged. Jump targets are line numbers, and <code>j -3</code> means: wait one tick, then continue at line 3.</p>
       </section>
       <aside id="docs-panel" class="docs" aria-label="Documentation" hidden></aside>
+      <aside id="agent-panel" class="docs agent" aria-label="Coding agent" hidden></aside>
     </main>
     <footer class="status">
       <button id="status" class="status-message" type="button" disabled></button>

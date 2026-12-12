@@ -36,3 +36,11 @@ export const docEntry = (id: string): DocEntry | undefined => docIndex().get(id)
 export const stdModuleNames = (): string[] => stdCatalog().map((m) => m.name);
 
 export const moduleMembers = (module: string): DocMember[] => stdCatalog().find((m) => m.name === module)?.members ?? [];
+
+export const searchDocs = (query: string, limit = 80): DocEntry[] => {
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const first = terms[0] ?? "";
+  const matches = [...docIndex().values()].filter((e) => terms.every((t) => `${e.id} ${e.title} ${e.summary}`.toLowerCase().includes(t)));
+  const rank = (e: DocEntry): number => (e.title.toLowerCase() === first || e.id.toLowerCase().endsWith(`.${first}`) ? 0 : e.title.toLowerCase().includes(first) ? 1 : 2);
+  return matches.sort((a, b) => rank(a) - rank(b) || a.title.localeCompare(b.title)).slice(0, limit);
+};

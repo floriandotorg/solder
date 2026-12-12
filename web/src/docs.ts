@@ -1,6 +1,6 @@
 import { arrayFunctionDocs, arrayMethodDocs, builtinDocs } from "../../src/service/builtins";
 import { guides } from "../../src/service/guides";
-import { builtinId, docEntry, docIndex, guideId, memberId, methodId, moduleId, type DocEntry } from "../../src/service/docindex";
+import { builtinId, docEntry, guideId, memberId, methodId, moduleId, searchDocs, type DocEntry } from "../../src/service/docindex";
 import { stdCatalog } from "../../src/std/docs";
 import { highlightSolder, renderMarkdown } from "./markdown";
 
@@ -26,13 +26,11 @@ const homeHtml = (): string => {
 };
 
 const searchHtml = (query: string): string => {
-  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const matches = [...docIndex().values()].filter((e) => terms.every((t) => `${e.title} ${e.summary}`.toLowerCase().includes(t)));
-  const ranked = matches.sort((a, b) => Number(!a.title.toLowerCase().includes(terms[0] ?? "")) - Number(!b.title.toLowerCase().includes(terms[0] ?? "")) || a.title.localeCompare(b.title)).slice(0, 80);
+  const ranked = searchDocs(query);
   if (ranked.length === 0) {
     return `<p class="doc-intro">Nothing matches "${escapeHtml(query)}". Try a shorter word, like "pressure" or "celsius".</p>`;
   }
-  return `<ul class="doc-list">${ranked.map((e) => link(e.id, e.title, e.summary, e.section === "module" ? undefined : e.signature)).join("")}</ul>`;
+  return `<ul class="doc-list">${ranked.map((e) => link(e.id, e.title, e.summary, e.section === "module" || e.section === "guide" ? undefined : e.signature)).join("")}</ul>`;
 };
 
 const entryHtml = (entry: DocEntry): string => {
@@ -59,7 +57,7 @@ const entryHtml = (entry: DocEntry): string => {
   return `<div class="doc-crumbs">${crumbs}</div><h2 class="doc-title">${escapeHtml(entry.title)}</h2>${usage}<div class="doc-body">${renderMarkdown(entry.markdown)}</div>${importHint}${members}`;
 };
 
-export const createDocsPanel = (panel: HTMLElement, toggle: HTMLButtonElement): { open: (id?: string) => void; close: () => void } => {
+export const createDocsPanel = (panel: HTMLElement, toggle: HTMLButtonElement, onOpen: () => void): { open: (id?: string) => void; close: () => void } => {
   panel.innerHTML = `<div class="docs-head">
   <button type="button" class="docs-back" aria-label="Back" hidden>Back</button>
   <input type="search" class="docs-search" placeholder="Search functions, modules, constants" aria-label="Search documentation" />
@@ -95,6 +93,7 @@ export const createDocsPanel = (panel: HTMLElement, toggle: HTMLButtonElement): 
   };
 
   const open = (id?: string): void => {
+    onOpen();
     panel.hidden = false;
     toggle.setAttribute("aria-expanded", "true");
     if (id) {
