@@ -107,7 +107,7 @@ fn main(p: Point = Point(0, 0)) {
 
   test("struct errors", () => {
     expect(() => compile(`${point}\nfn main() { self.Setting <- Point(1).x }`)).toThrow(/Point is missing 'y'/);
-    expect(() => compile(`${point}\nfn main() { self.Setting <- Point(1, 2).z }`)).toThrow(/Point has no field 'z' \(fields: x, y\)/);
+    expect(() => compile(`${point}\nfn main() { self.Setting <- Point(1, 2).z }`)).toThrow(/Point has no field or method 'z' \(available: x, y\)/);
     expect(() => compile(`${point}\nfn main() { self.Setting <- Point(x: 1, z: 2).x }`)).toThrow(/Point has no field 'z'/);
     expect(() => compile(`${point}\nfn main() { self.Setting <- Point(Color.Red, 2).x }`)).toThrow(/field 'x' of Point must be num/);
     expect(() => compile(`${point}\nfn f(p: Point) = p.x\nfn main() { self.Setting <- f((1, 2)) }`)).toThrow(/must be Point/);
@@ -170,5 +170,63 @@ describe("currying and placeholders", () => {
     expect(() => compile(`${prelude}\nfn main() { self.Setting <- add(1, 2, 3) }`)).toThrow(/add expects 2 arguments, got 3/);
     expect(() => compile("fn main() { self.Setting <- _ }")).toThrow(/'_' is only allowed as a function argument/);
     expect(() => compile(`${prelude}\nfn main() { self.Setting <- add(1) }`)).toThrow(/found function add \(did you leave out arguments\?/);
+  });
+});
+
+describe("struct methods and operators", () => {
+  const vec = `struct V { x: num, y: num }
+impl V {
+  fn zero() = V(0, 0)
+  fn length(self) = sqrt(self.x * self.x + self.y * self.y)
+  fn scaled(self, k: num = 2) = V(self.x * k, self.y * k)
+  fn add(self, o: V) = V(self.x + o.x, self.y + o.y)
+  fn sub(self, o: V) = V(self.x - o.x, self.y - o.y)
+  fn mul(self, k: num) = V(self.x * k, self.y * k)
+  fn rmul(self, k: num) = V(self.x * k, self.y * k)
+  fn neg(self) = V(-self.x, -self.y)
+  fn sumTo(self, n: num, acc: num) = if n <= 0 { acc } else { self.sumTo(n - 1, acc + self.x) }
+}`;
+
+  test("instance methods, defaults, static functions", () => {
+    expect(evaluate("V(3, 4).length()", vec)).toBe("5");
+    expect(evaluate("V(3, 4).scaled().x + V(3, 4).scaled(k: 10).y", vec)).toBe("46");
+    expect(evaluate("V.zero().length()", vec)).toBe("0");
+    expect(evaluate("V.length(V(6, 8))", vec)).toBe("10");
+  });
+
+  test("operators call methods", () => {
+    expect(evaluate("(V(1, 2) + V(3, 4)).y", vec)).toBe("6");
+    expect(evaluate("(V(5, 5) - V(1, 2)).y", vec)).toBe("3");
+    expect(evaluate("(V(1, 2) * 3).y + (2 * V(1, 2)).x", vec)).toBe("8");
+    expect(evaluate("(-V(1, 2)).x", vec)).toBe("-1");
+    expect(evaluate("(V(1, 1) + V(1, 1) * 2 - V(0, 3)).length()", vec)).toBe("3");
+  });
+
+  test("structural equality and custom eq", () => {
+    expect(evaluate("V(1, 2) == V(1, 2)", vec)).toBe("1");
+    expect(evaluate("V(1, 2) != V(1, 3)", vec)).toBe("1");
+    expect(evaluate("(1, 2) == (1, 2)")).toBe("1");
+    expect(evaluate("[1, 2] == [1, 3]")).toBe("0");
+    expect(evaluate("A(1, 5) == A(1, 9)", "struct A { id: num, noise: num }\nimpl A {\n  fn eq(self, o: A) = self.id == o.id\n}")).toBe("1");
+  });
+
+  test("methods as values, curried, in map, and recursive", () => {
+    expect(evaluate("[V(3, 4), V(6, 8)].map(V.length).sum()", vec)).toBe("15");
+    expect(evaluate("[1, 2, 3].map(V(10, 0).scaled).map(fn(v) => v.x).sum()", vec)).toBe("60");
+    expect(evaluate("V(2, 0).sumTo(4, 0)", vec)).toBe("8");
+  });
+
+  test("methods with runtime values compile to plain arithmetic", () => {
+    const source = `${vec}\ndevice s: GasSensor at d0\nfn main() {\n  let v = V(s.Pressure, s.Temperature) * 2 + V(1, 1)\n  self.Setting <- v.x + v.y\n}`;
+    const handWritten = "device s: GasSensor at d0\nfn main() {\n  self.Setting <- (s.Pressure * 2 + 1) + (s.Temperature * 2 + 1)\n}";
+    expect(compile(source).lines).toBe(compile(handWritten).lines);
+  });
+
+  test("method errors", () => {
+    expect(() => compile(`${vec}\nfn main() { self.Setting <- V(1, 2).size() }`)).toThrow(/V has no field or method 'size' \(available: x, y, zero\(\), length\(\)/);
+    expect(() => compile(`${vec}\nfn main() { self.Setting <- (V(1, 2) / 2).x }`)).toThrow(/V does not support \/: define a method div\(self, other\)/);
+    expect(() => compile(`${vec}\nfn main() { self.Setting <- V(1, 2).zero().x }`)).toThrow(/V.zero has no self parameter/);
+    expect(() => compile("struct A { x: num }\nimpl A {\n  fn x(self) = 1\n}\nfn main() { }")).toThrow(/A.x clashes with the field x/);
+    expect(() => compile("impl Nope {\n  fn f() = 1\n}\nfn main() { }")).toThrow(/no struct Nope is declared/);
   });
 });

@@ -8,7 +8,7 @@ export type Completion = { label: string; kind: CompletionKind; detail?: string;
 
 export type CompletionResult = { from: number; options: Completion[] };
 
-const KEYWORDS = ["fn", "let", "match", "if", "else", "enum", "struct", "const", "device", "devices", "import", "yield", "sleep", "wait", "halt", "and", "or", "not", "true", "false", "self"];
+const KEYWORDS = ["fn", "let", "match", "if", "else", "enum", "struct", "impl", "const", "device", "devices", "import", "yield", "sleep", "wait", "halt", "and", "or", "not", "true", "false", "self"];
 
 const BATCH_MODES = ["avg", "sum", "min", "max"];
 const PINS = ["d0", "d1", "d2", "d3", "d4", "d5", "db"];
@@ -20,6 +20,7 @@ export type Declarations = {
   modules: Map<string, string>;
   imported: Map<string, { module: string; member: string }>;
   structs: Map<string, { name: string; type: string }[]>;
+  methods: Map<string, { name: string; signature: string; instance: boolean; docId?: string }[]>;
   arrays: Set<string>;
   structVars: Map<string, string>;
   enums: Map<string, string[]>;
@@ -116,6 +117,56 @@ export const declarations = (source: string): Declarations => {
       );
     }
   }
+  const methods = new Map<string, { name: string; signature: string; instance: boolean; docId?: string }[]>();
+  for (const m of text.matchAll(/\bimpl\s+([A-Za-z_]\w*)\s*\{/g)) {
+    const [, name] = m;
+    if (!name || m.index === undefined) {
+      continue;
+    }
+    let depth = 0;
+    let end = text.length;
+    for (let n = m.index + m[0].length - 1; n < text.length; ++n) {
+      if (text[n] === "{") {
+        ++depth;
+      } else if (text[n] === "}" && --depth === 0) {
+        end = n;
+        break;
+      }
+    }
+    const body = text.slice(m.index + m[0].length, end);
+    const list = methods.get(name) ?? [];
+    for (const fn of body.matchAll(/\bfn\s+([A-Za-z_]\w*)\s*\(([^)]*)\)([^={\n]*)/g)) {
+      const [, method, params, ret] = fn;
+      if (method) {
+        list.push({ name: method, signature: `${method}(${(params ?? "").trim()})${(ret ?? "").trim()}`, instance: /^\s*self\b/.test(params ?? "") });
+      }
+    }
+    methods.set(name, list);
+  }
+  for (const [alias, module] of modules) {
+    for (const member of moduleMembers(module)) {
+      const [structName, method] = member.name.split(".");
+      if (method && structName) {
+        const key = `${alias}.${structName}`;
+        const list = methods.get(key) ?? [];
+        list.push({ name: method, signature: member.signature.replace(/^fn\s+/, ""), instance: /\(\s*self\b/.test(member.signature), docId: memberId(module, member.name) });
+        methods.set(key, list);
+      }
+      if (member.kind === "struct" && !structs.has(`${alias}.${member.name}`)) {
+        structs.set(`${alias}.${member.name}`, (/\{([^}]*)\}/.exec(member.signature)?.[1] ?? "").split(",").map((f) => ({ name: f.trim(), type: "num" })).filter((f) => f.name));
+      }
+    }
+  }
+  for (const [name, { module, member }] of imported) {
+    const struct = moduleMembers(module).find((m) => m.name === member && m.kind === "struct");
+    if (struct) {
+      structs.set(name, (/\{([^}]*)\}/.exec(struct.signature)?.[1] ?? "").split(",").map((f) => ({ name: f.trim(), type: "num" })).filter((f) => f.name));
+      const list = moduleMembers(module)
+        .filter((m) => m.name.startsWith(`${member}.`))
+        .map((m) => ({ name: m.name.slice(member.length + 1), signature: m.signature.replace(/^fn\s+/, ""), instance: /\(\s*self\b/.test(m.signature), docId: memberId(module, m.name) }));
+      methods.set(name, list);
+    }
+  }
   const arrays = new Set<string>();
   const structVars = new Map<string, string>();
   for (const m of text.matchAll(/\blet\s+([A-Za-z_]\w*)\s*=\s*([^\n]*)/g)) {
@@ -123,7 +174,7 @@ export const declarations = (source: string): Declarations => {
     if (!name || value === undefined) {
       continue;
     }
-    const constructed = /^([A-Za-z_]\w*)\s*\(/.exec(value)?.[1];
+    const constructed = /^([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\(/.exec(value)?.[1];
     if (/^\[/.test(value) || /^(range|repeat)\s*\(/.test(value) || new RegExp(`\\.(${[...ARRAY_RETURNING].join("|")})\\s*\\(`).test(value)) {
       arrays.add(name);
     } else if (constructed && structs.has(constructed)) {
@@ -136,7 +187,7 @@ export const declarations = (source: string): Declarations => {
       }
     }
   }
-  for (const m of text.matchAll(/([A-Za-z_]\w*)\s*:\s*(\[|[A-Za-z_]\w*)/g)) {
+  for (const m of text.matchAll(/([A-Za-z_]\w*)\s*:\s*(\[|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)/g)) {
     const [, name, type] = m;
     if (!name || !type) {
       continue;
@@ -147,7 +198,7 @@ export const declarations = (source: string): Declarations => {
       structVars.set(name, type);
     }
   }
-  return { devices, modules, imported, structs, arrays, structVars, enums, functions, constants, locals: [...locals] };
+  return { devices, modules, imported, structs, methods, arrays, structVars, enums, functions, constants, locals: [...locals] };
 };
 
 const logicInfo = (name: string): string | undefined => game.logicDescriptions[name];
@@ -212,8 +263,15 @@ const arrayMethodCompletions = (): Completion[] =>
     .filter((d) => d.name !== "index")
     .map((d) => ({ label: d.name, kind: d.name === "length" ? "property" : "function", detail: d.signature.replace(/^xs\./, ""), info: d.doc, docId: methodId(d.name) }));
 
-const structFieldCompletions = (fields: { name: string; type: string }[]): Completion[] => [
+const methodCompletions = (list: { name: string; signature: string; docId?: string }[]): Completion[] =>
+  list.map((m) => {
+    const entry = m.docId ? docEntry(m.docId) : undefined;
+    return { label: m.name, kind: "function", detail: m.signature, info: entry?.markdown, docId: m.docId };
+  });
+
+const structFieldCompletions = (fields: { name: string; type: string }[], methods: { name: string; signature: string; instance: boolean; docId?: string }[] = []): Completion[] => [
   ...fields.map((f): Completion => ({ label: f.name, kind: "property", detail: f.type || "field" })),
+  ...methodCompletions(methods.filter((m) => m.instance)),
   { label: "with", kind: "function", detail: "with(field: value, ...)", info: "A copy with some fields changed, e.g. `p.with(x: 3)`." },
 ];
 
@@ -233,6 +291,10 @@ const expressionKind = (before: string, decls: Declarations): ValueKind | undefi
         const callee = /([A-Za-z_]\w*)\s*$/.exec(text.slice(0, n))?.[1];
         if (callee && ARRAY_RETURNING.has(callee)) {
           return { k: "array" };
+        }
+        const qualified = /([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*$/.exec(text.slice(0, n))?.[1];
+        if (qualified && decls.structs.has(qualified)) {
+          return { k: "struct", name: qualified };
         }
         if (callee && decls.structs.has(callee)) {
           return { k: "struct", name: callee };
@@ -261,7 +323,11 @@ const members = (before: string, after: string, decls: Declarations): Completion
     return arrayMethodCompletions();
   }
   if (kind?.k === "struct") {
-    return structFieldCompletions(decls.structs.get(kind.name) ?? []);
+    return structFieldCompletions(decls.structs.get(kind.name) ?? [], decls.methods.get(kind.name));
+  }
+  const typeName = /([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\.\s*$/.exec(before)?.[1];
+  if (typeName && decls.methods.has(typeName) && decls.structs.has(typeName)) {
+    return methodCompletions(decls.methods.get(typeName) ?? []);
   }
   const m = memberChain.exec(before);
   if (!m?.[1]) {

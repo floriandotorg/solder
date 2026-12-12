@@ -1,7 +1,7 @@
 import { parse } from "../lang/parser";
 import { stdModules } from ".";
 
-export type DocMember = { module: string; name: string; kind: "fn" | "const"; signature: string; summary: string; doc: string };
+export type DocMember = { module: string; name: string; kind: "fn" | "const" | "struct"; signature: string; summary: string; doc: string };
 
 export type DocModule = { name: string; summary: string; doc: string; members: DocMember[] };
 
@@ -56,8 +56,9 @@ const moduleDoc = (name: string, source: string): DocModule => {
     moduleLines.push(line.slice(3).replace(/^ /, ""));
   }
   const members: DocMember[] = [];
-  for (const item of parse(source, `std/${name}.solder`).items) {
-    if (item.k !== "fn" && item.k !== "const") {
+  const items = parse(source, `std/${name}.solder`).items.flatMap((item) => (item.k === "impl" ? item.fns.map((fn) => ({ ...fn, name: `${item.name}.${fn.name}` })) : [item]));
+  for (const item of items) {
+    if (item.k !== "fn" && item.k !== "const" && item.k !== "struct") {
       continue;
     }
     const doc = docLines(lines, item.span.line - 1, "///").join("\n").trim();
@@ -65,8 +66,8 @@ const moduleDoc = (name: string, source: string): DocModule => {
       continue;
     }
     const lineText = lines[item.span.line - 1] ?? "";
-    const signature = item.k === "fn" ? fnHeader(source, offsetOfLine(source, item.span.line) + lineText.indexOf("fn")) : lineText.trim();
-    members.push({ module: name, name: item.name, kind: item.k, signature, summary: summaryOf(doc), doc });
+    const signature = item.k === "fn" ? fnHeader(source, offsetOfLine(source, item.span.line) + lineText.indexOf("fn")) : item.k === "struct" ? `struct ${item.name} { ${item.fields.map((f) => f.name).join(", ")} }` : lineText.trim();
+    members.push({ module: name, name: item.name, kind: item.k === "struct" ? "struct" : item.k, signature, summary: summaryOf(doc), doc });
   }
   const doc = moduleLines.join("\n").trim();
   return { name, summary: summaryOf(doc), doc, members };

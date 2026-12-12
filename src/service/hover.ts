@@ -44,6 +44,11 @@ export const hoverAt = (source: string, offset: number): Hover | undefined => {
     if (module) {
       return fromEntry(memberId(module, word), from, to);
     }
+    const struct = decls.structVars.get(qualifier) ?? (decls.structs.has(qualifier) ? qualifier : undefined);
+    const method = struct ? decls.methods.get(struct)?.find((m) => m.name === word) : undefined;
+    if (method) {
+      return method.docId ? fromEntry(method.docId, from, to) : { from, to, title: `${struct}.${word}`, signature: `fn ${method.signature}`, markdown: method.instance ? "A method of this struct." : "A function of this struct." };
+    }
     const device = decls.devices.get(qualifier);
     const description = game.logicDescriptions[word];
     if (!device && ARRAY_METHOD_NAMES.has(word)) {

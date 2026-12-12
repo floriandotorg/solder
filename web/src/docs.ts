@@ -50,7 +50,8 @@ const entryHtml = (entry: DocEntry): string => {
           const functions = items.filter((m) => m.kind === "fn");
           const list = (title: string, list: typeof items): string =>
             list.length ? `<h3>${title}</h3><ul class="doc-list">${list.map((m) => link(memberId(m.module, m.name), m.name, m.summary, m.kind === "fn" ? m.signature.replace(/^fn\s+/, "") : undefined)).join("")}</ul>` : "";
-          return list("Functions", functions) + list("Constants", constants);
+          const types = items.filter((m) => m.kind === "struct");
+          return list("Types", types) + list("Functions", functions) + list("Constants", constants);
         })()
       : "";
   const importHint = entry.section === "member" && entry.module ? `<p class="doc-import">Import with <code>import std.${escapeHtml(entry.module)}</code> and call as <code>${escapeHtml(entry.title)}</code>, or <code>import std.${escapeHtml(entry.title)}</code> to use it unqualified.</p>` : "";

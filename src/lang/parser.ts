@@ -1,4 +1,4 @@
-import { CompileError, type DeviceBinding, type Expr, type ImportName, type Item, type MatchArm, type Param, type Pattern, type Program, type Span, type Stmt, type TypeExpr } from "./ast";
+import { CompileError, type DeviceBinding, type Expr, type FnItem, type ImportName, type Item, type MatchArm, type Param, type Pattern, type Program, type Span, type Stmt, type TypeExpr } from "./ast";
 import { lex, type Token } from "./lexer";
 
 const BINARY_LEVELS: string[][] = [["or", "||"], ["and", "&&"], ["==", "!=", "<", "<=", ">", ">="], ["|"], ["^"], ["&"], ["<<", ">>", ">>>"], ["+", "-"], ["*", "/", "%"]];
@@ -115,9 +115,31 @@ class Parser {
         return this.importItem();
       case "struct":
         return this.structItem();
+      case "impl":
+        return this.implItem();
       default:
         throw new CompileError(`unknown declaration '${token.value}'`, token.span);
     }
+  }
+
+  private implItem(): Item {
+    this.next();
+    const { name, span } = this.ident();
+    this.expectOp("{");
+    this.skipNewlines();
+    const fns: FnItem[] = [];
+    while (!this.isOp("}")) {
+      if (!this.isId("fn")) {
+        throw new CompileError(`expected 'fn' inside impl ${name}`, this.peek().span);
+      }
+      const item = this.fnItem();
+      if (item.k === "fn") {
+        fns.push(item);
+      }
+      this.skipNewlines();
+    }
+    this.expectOp("}");
+    return { k: "impl", name, fns, span };
   }
 
   private structItem(): Item {

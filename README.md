@@ -202,6 +202,26 @@ fn main() {
 }
 ```
 
+Functions belong to a struct through an `impl` block. Methods take `self` first and are called on values; the others are called on the type. Operators call methods, so structs can behave like numbers:
+
+```solder
+struct Money { amount: num }
+
+impl Money {
+  fn zero() = Money(0)
+  fn add(self, other: Money) = Money(self.amount + other.amount)
+  fn mul(self, k: num) = Money(self.amount * k)
+  fn rmul(self, k: num) = Money(self.amount * k)
+}
+
+fn main() {
+  let total = Money(3) + 2 * Money(5) + Money.zero()
+  self.Setting <- total.amount
+}
+```
+
+`+ - * / %` call `add sub mul div mod`, unary `-` calls `neg`, and with a number on the left (`2 * m`) the right operand's `rmul` (`radd`, `rsub`, ...) is called. `==` compares field by field unless the struct defines `eq`. Inside a method `self` is the struct value, not the IC housing.
+
 Field types are checked on construction, struct patterns work in `let` and `match`, and structs can be loop state, array elements and fields of other structs. Each field lives in its own register; a struct costs nothing extra.
 
 ### Functions as parameters

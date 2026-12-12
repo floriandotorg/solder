@@ -20,7 +20,9 @@ export type ModuleScope = {
   exports: Set<string>;
 };
 
-export type StructDef = { name: string; scope: ModuleScope; fields: { name: string; type?: TypeExpr }[]; span: Span };
+export type FnVal = { k: "fn"; decl: FnLike; env: Env; id: number; bound?: { self: CVal; method: FnVal } };
+
+export type StructDef = { name: string; scope: ModuleScope; fields: { name: string; type?: TypeExpr }[]; methods: Map<string, FnVal>; span: Span };
 
 export type Env = { vars: Map<string, CVal>; parent?: Env; scope?: ModuleScope };
 
@@ -40,7 +42,7 @@ export type FnLike = { name: string; params: Param[]; body: Expr; span: Span };
 export type CVal =
   | { k: "scalar"; ty: Scalar; op: Operand }
   | DeviceVal
-  | { k: "fn"; decl: FnLike; env: Env; id: number }
+  | FnVal
   | { k: "tuple"; items: CVal[] }
   | { k: "unit" }
   | { k: "never" }
@@ -74,7 +76,7 @@ export const describeValue = (v: CVal): string => {
     case "device":
       return `device ${v.typeName}`;
     case "fn":
-      return `function ${v.decl.name}`;
+      return v.bound ? `method ${v.decl.name}` : `function ${v.decl.name}`;
     case "tuple":
       return `(${v.items.map(describeValue).join(", ")})`;
     case "unit":

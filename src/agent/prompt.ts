@@ -75,7 +75,7 @@ Repetition is tail recursion: a call in tail position is a jump, so functions ar
 
 Arrays have a length known at compile time; elements can be sensor readings, devices, tuples, structs or functions. Methods: ${arrayMethodDocs.map((d) => (d.name === "index" ? "xs[i]" : d.name)).join(", ")}. \`range(5)\`, \`range(2, 8, 2)\` and \`repeat(0, 4)\` create arrays. \`filter\` keeps the length and remembers which elements passed; reductions only see kept ones; indexing a filtered array is not allowed.
 
-\`struct Point { x: num, y: num }\`, then \`Point(1, 2)\` or \`Point(y: 2, x: 1)\`, \`p.x\`, \`p.with(x: 3)\`.
+\`struct Point { x: num, y: num }\`, then \`Point(1, 2)\` or \`Point(y: 2, x: 1)\`, \`p.x\`, \`p.with(x: 3)\`. Methods live in \`impl Point { fn length(self) = ...  fn origin() = Point(0, 0) }\`: call \`p.length()\` and \`Point.origin()\`. Operators call methods (\`+\` add, \`-\` sub, \`*\` mul, \`/\` div, unary \`-\` neg, \`2 * p\` calls rmul); \`==\` compares field by field. Inside methods \`self\` is the struct, not the IC housing.
 
 ## Built-in functions
 

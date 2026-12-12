@@ -67,6 +67,9 @@ export type Item =
   | { k: "const"; name: string; value: Expr; span: Span }
   | { k: "device"; name: string; type: string; binding: DeviceBinding; span: Span }
   | { k: "fn"; name: string; params: Param[]; ret?: TypeExpr; body: Expr; span: Span }
-  | { k: "struct"; name: string; fields: { name: string; type?: TypeExpr; span: Span }[]; span: Span };
+  | { k: "struct"; name: string; fields: { name: string; type?: TypeExpr; span: Span }[]; span: Span }
+  | { k: "impl"; name: string; fns: FnItem[]; span: Span };
+
+export type FnItem = { k: "fn"; name: string; params: Param[]; ret?: TypeExpr; body: Expr; span: Span };
 
 export type Program = { items: Item[] };

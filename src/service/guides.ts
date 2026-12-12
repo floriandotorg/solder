@@ -112,7 +112,7 @@ How it compiles: every operation is unrolled, so an array costs exactly the inst
   guide(
     "structs",
     "Structs",
-    "Named data types with fields, construction by position or name, updates with with, and destructuring.",
+    "Named data types with fields, methods and operators, construction by position or name, updates with with, and destructuring.",
     `A struct groups values under one name:
 
 \`\`\`solder
@@ -142,6 +142,30 @@ fn main() {
   self.Setting <- describe(Point(a, b))
 }
 \`\`\`
+
+Functions belong to a struct through an \`impl\` block. A function whose first parameter is \`self\` is a method, called on a value; the others are called on the type. Operators call methods: \`+\` calls \`add\`, \`-\` \`sub\`, \`*\` \`mul\`, \`/\` \`div\`, \`%\` \`mod\`, unary \`-\` \`neg\`. When a number stands on the left (\`2 * v\`), the right operand's \`rmul\` (\`radd\`, \`rsub\`, ...) is called. \`==\` compares field by field unless the struct defines \`eq\`.
+
+\`\`\`solder
+struct Money { amount: num }
+
+impl Money {
+  fn zero() = Money(0)
+  fn add(self, other: Money) = Money(self.amount + other.amount)
+  fn mul(self, k: num) = Money(self.amount * k)
+  fn rmul(self, k: num) = Money(self.amount * k)
+  fn isEmpty(self) = self.amount == 0
+}
+\`\`\`
+
+\`\`\`solder
+(Money(3) + Money(4)).amount // => 7
+(2 * Money(5)).amount // => 10
+Money.zero().isEmpty() // => true
+Money(1) == Money(1) // => true
+[Money(1), Money(2)].map(fn(m) => m * 10).fold(Money.zero(), fn(a, b) => a + b).amount // => 30
+\`\`\`
+
+Inside a method, \`self\` is the struct value, so the IC housing is not reachable as \`self\` there; pass it in as a device parameter if a method needs it.
 
 Structs work as loop state, in arrays, in tuples and in other structs. Field types are checked when a struct is created, and a parameter typed \`p: Point\` only accepts a \`Point\`. Like everything else, structs exist only at compile time: each field becomes its own register value, so they cost nothing extra.`,
   ),

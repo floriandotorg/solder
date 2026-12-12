@@ -207,3 +207,19 @@ describe("arrays and structs in the editor", () => {
     expect(hoverAt(source.slice(0, offset) + source.slice(offset + 1), offset)?.docId).toBe("array.sum");
   });
 });
+
+describe("struct methods in the editor", () => {
+  const source = "struct V { x: num, y: num }\nimpl V {\n  fn zero() = V(0, 0)\n  fn length(self): num = sqrt(self.x * self.x + self.y * self.y)\n}\n";
+
+  test("instance methods after values, static functions after the type", () => {
+    expect(labels(`${source}fn main() { let v = V(1, 2)\n  v.| }`)).toEqual(["x", "y", "length", "with"]);
+    expect(labels(`${source}fn main() { V.| }`)).toEqual(["zero", "length"]);
+    expect(at(`${source}fn main() { let v = V(1, 2)\n  v.| }`)?.options.find((o) => o.label === "length")?.detail).toBe("length(self): num");
+  });
+
+  test("hover on a method", () => {
+    const text = `${source}fn main() { let v = V(1, 2)\n  self.Setting <- v.len|gth() }`;
+    const offset = text.indexOf("|");
+    expect(hoverAt(text.slice(0, offset) + text.slice(offset + 1), offset)?.signature).toBe("fn length(self): num");
+  });
+});

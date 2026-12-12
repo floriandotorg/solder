@@ -1,7 +1,7 @@
 import { HighlightStyle, StreamLanguage, syntaxHighlighting, type StringStream } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 
-const KEYWORDS = new Set(["fn", "let", "match", "if", "else", "enum", "struct", "const", "device", "devices", "import", "as", "yield", "sleep", "wait", "halt", "and", "or", "not", "at", "id", "named", "self"]);
+const KEYWORDS = new Set(["fn", "let", "match", "if", "else", "enum", "struct", "impl", "const", "device", "devices", "import", "as", "yield", "sleep", "wait", "halt", "and", "or", "not", "at", "id", "named", "self"]);
 const BUILTINS = new Set(["abs", "sqrt", "round", "trunc", "ceil", "floor", "exp", "log", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sgn", "min", "max", "clamp", "lerp", "isnan", "approx", "rand", "num", "bits", "hash", "str", "range", "repeat", "num", "bool"]);
 
 type SolderState = { inBlockComment: boolean; afterDot: boolean; afterFn: boolean; depth: number; continued: boolean };

@@ -4,7 +4,7 @@ import { CompileError, type Expr, type Item, type MatchArm, type Param, type Pat
 import { Func, konst, vref, type Block, type BatchRef, type DeviceRef, type Inst, type Operand } from "../ir/ir";
 import { stdModules } from "../std";
 import { parse } from "../lang/parser";
-import { BOOL, NUM, bindingKey, describeValue, scalarName, scopeOf, staticKey, type CVal, type Cont, type DeviceVal, type Env, type FnLike, type ModuleScope, type Scalar, type Shape, type StructDef } from "./values";
+import { BOOL, NUM, bindingKey, describeValue, scalarName, scopeOf, staticKey, type CVal, type Cont, type DeviceVal, type Env, type FnLike, type FnVal, type ModuleScope, type Scalar, type Shape, type StructDef } from "./values";
 
 const ARRAY_METHODS = new Set(["map", "filter", "forEach", "fold", "reduce", "sum", "product", "min", "max", "average", "count", "any", "all", "none", "contains", "indexOf", "find", "first", "last", "reverse", "take", "drop", "append", "prepend", "concat", "set", "zip", "withIndex", "sort"]);
 const BOOL_PROPS = new Set(["On", "Open", "Lock", "Activate", "Power", "Error"]);
@@ -17,6 +17,7 @@ const BINARY_BUILTINS = new Set(["pow", "atan2"]);
 const TERNARY_BUILTINS = new Set(["lerp", "clamp"]);
 const CURRY_ARITY: Record<string, number> = { min: 2, max: 2, approx: 3, bits: 3, isnan: 1, pow: 2, atan2: 2 };
 const OTHER_BUILTINS = new Set(["min", "max", "isnan", "approx", "rand", "num", "bits", "hash", "str", "range", "repeat"]);
+const OPERATOR_METHODS: Record<string, string> = { "+": "add", "-": "sub", "*": "mul", "/": "div", "%": "mod", "**": "pow" };
 const ARITH: Record<string, string> = { "+": "add", "-": "sub", "*": "mul", "/": "div", "%": "mod", "**": "pow" };
 const BITWISE: Record<string, string> = { "&": "and", "|": "or", "^": "xor", "<<": "sll", ">>": "sra", ">>>": "srl" };
 const COMPARE: Record<string, string> = { "<": "slt", "<=": "sle", ">": "sgt", ">=": "sge", "==": "seq", "!=": "sne" };
@@ -110,9 +111,7 @@ class Lowerer {
   ) {}
 
   run(): LowerResult {
-    for (const item of this.program.items) {
-      this.declare(item, this.mainScope);
-    }
+    this.declareAll(this.program.items, this.mainScope);
     const main = this.globals.vars.get("main");
     if (!main || main.k !== "fn") {
       throw new CompileError("program needs a 'fn main()'");
@@ -131,7 +130,45 @@ class Lowerer {
     return { func: this.func, devices: this.devices, presenceChecked: this.presenceChecked, enums, observedEnums: this.observedEnums };
   }
 
+  private declareAll(items: Item[], scope: ModuleScope): void {
+    for (const item of items) {
+      if (item.k !== "impl") {
+        this.declare(item, scope);
+      }
+    }
+    for (const item of items) {
+      if (item.k === "impl") {
+        this.declareImpl(item, scope);
+      }
+    }
+  }
+
+  private declareImpl(item: Extract<Item, { k: "impl" }>, scope: ModuleScope): void {
+    const def = scope.structs.get(item.name);
+    if (!def || def.scope !== scope) {
+      throw new CompileError(`impl ${item.name}: no struct ${item.name} is declared in this file`, item.span);
+    }
+    for (const fn of item.fns) {
+      if (fn.name === "with" || def.fields.some((f) => f.name === fn.name)) {
+        throw new CompileError(`${item.name}.${fn.name} clashes with ${fn.name === "with" ? "the built-in with" : `the field ${fn.name}`}`, fn.span);
+      }
+      if (def.methods.has(fn.name)) {
+        throw new CompileError(`${item.name}.${fn.name} is declared twice`, fn.span);
+      }
+      fn.params.forEach((p, n) => {
+        if (n > 0 && p.name === "self") {
+          throw new CompileError("self must be the first parameter of a method", p.span);
+        }
+      });
+      def.methods.set(fn.name, { k: "fn", decl: { ...fn, name: `${item.name}.${fn.name}` }, env: scope.env, id: this.fnId(fn) });
+    }
+  }
+
   private declare(item: Item, scope: ModuleScope): void {
+    if (item.k === "impl") {
+      this.declareImpl(item, scope);
+      return;
+    }
     if (item.k === "import") {
       this.declareImport(item, scope);
       return;
@@ -153,7 +190,7 @@ class Lowerer {
           }
           seen.add(field.name);
         }
-        scope.structs.set(item.name, { name: item.name, scope, fields: item.fields.map((f) => ({ name: f.name, type: f.type })), span: item.span });
+        scope.structs.set(item.name, { name: item.name, scope, fields: item.fields.map((f) => ({ name: f.name, type: f.type })), methods: new Map(), span: item.span });
         return;
       }
       case "enum": {
@@ -276,9 +313,7 @@ class Lowerer {
     this.modules.set(name, "loading");
     const file = `std/${member}.solder`;
     const scope = createScope(name, file);
-    for (const item of parse(source, file).items) {
-      this.declare(item, scope);
-    }
+    this.declareAll(parse(source, file).items, scope);
     this.modules.set(name, scope);
     return scope;
   }
@@ -553,10 +588,25 @@ class Lowerer {
         if (name === "with") {
           return { k: "method", receiver: target, name };
         }
+        const method = target.def.methods.get(name);
+        if (method) {
+          if (method.decl.params[0]?.name !== "self") {
+            throw new CompileError(`${method.decl.name} has no self parameter; call it as ${method.decl.name}(...)`, span);
+          }
+          return this.bindMethod(target, method);
+        }
         if (!value) {
-          throw new CompileError(`${target.def.name} has no field '${name}' (fields: ${target.def.fields.map((f) => f.name).join(", ")})`, span);
+          const members = [...target.def.fields.map((f) => f.name), ...[...target.def.methods.keys()].map((m) => `${m}()`)];
+          throw new CompileError(`${target.def.name} has no field or method '${name}' (available: ${members.join(", ")})`, span);
         }
         return value;
+      }
+      case "structType": {
+        const method = target.def.methods.get(name);
+        if (!method) {
+          throw new CompileError(`${target.def.name} has no function '${name}'${target.def.methods.size ? ` (available: ${[...target.def.methods.keys()].join(", ")})` : ""}`, span);
+        }
+        return method;
       }
       case "array":
         if (name === "length") {
@@ -734,16 +784,16 @@ class Lowerer {
     if (values.some((a) => a.k === "never")) {
       return { k: "never" };
     }
-    const args = this.orderArgs(callee.decl, values, expr.names, expr.span);
+    const args = this.orderArgs(callee, values, expr.names, expr.span);
     const calleeScope = scopeOf(callee.env);
     const callerFile = scopeOf(env).file;
     const invoke = (cont: Cont): void => {
       if (calleeScope.file === undefined || calleeScope.file === callerFile) {
-        this.callFunction(callee, args, cont, expr.span);
+        this.invoke(callee, args, cont, expr.span);
         return;
       }
       try {
-        this.callFunction(callee, args, cont, expr.span);
+        this.invoke(callee, args, cont, expr.span);
       } catch (e) {
         if (e instanceof CompileError && e.span?.file !== callerFile) {
           throw new CompileError(`in ${calleeScope.name}.${callee.decl.name}: ${e.message}`, expr.span);
@@ -775,8 +825,8 @@ class Lowerer {
       paramNames = Array.from({ length: arity }, (_, n) => `#${n}`);
       required = arity;
     } else if (callee.k === "fn") {
-      paramNames = callee.decl.params.map((p) => p.name);
-      required = callee.decl.params.filter((p) => !p.init).length;
+      paramNames = paramsOf(callee).map((p) => p.name);
+      required = paramsOf(callee).filter((p) => !p.init).length;
     } else {
       if (holes > 0) {
         throw new CompileError(`'_' cannot be used when calling ${describeValue(callee)}`, expr.span);
@@ -797,7 +847,7 @@ class Lowerer {
       }
       slots[index] = arg.k === "hole" ? "hole" : arg;
     }
-    const missing = slots.map((slot, n) => slot === "hole" || (slot === undefined && n < required && (callee.k === "builtin" || !callee.decl.params[n]?.init)));
+    const missing = slots.map((slot, n) => slot === "hole" || (slot === undefined && n < required && (callee.k === "builtin" || !paramsOf(callee)[n]?.init)));
     if (!missing.some(Boolean)) {
       return undefined;
     }
@@ -824,7 +874,16 @@ class Lowerer {
     return { k: "fn", decl, env: { vars, parent: env }, id: this.fnId(decl) * 1000003 + ++this.closureCounter };
   }
 
-  private orderArgs(decl: FnLike, values: CVal[], names: (string | undefined)[] | undefined, span: Span): (CVal | undefined)[] {
+  private invoke(fn: FnVal, args: (CVal | undefined)[], cont: Cont, span: Span): void {
+    if (fn.bound) {
+      this.callFunction(fn.bound.method, [fn.bound.self, ...args], cont, span);
+      return;
+    }
+    this.callFunction(fn, args, cont, span);
+  }
+
+  private orderArgs(fn: FnVal, values: CVal[], names: (string | undefined)[] | undefined, span: Span): (CVal | undefined)[] {
+    const decl = { name: fn.decl.name, params: paramsOf(fn) };
     if (!names) {
       return values;
     }
@@ -899,12 +958,12 @@ class Lowerer {
       throw new CompileError(`${describeValue(f)} is not a function`, span);
     }
     const cont = this.newCont();
-    this.callFunction(f, args, cont, span);
+    this.invoke(f, args, cont, span);
     return this.resume(cont);
   }
 
   private takesIndex(f: CVal): boolean {
-    return f.k === "fn" && f.decl.params.length >= 2;
+    return f.k === "fn" && paramsOf(f).length >= 2;
   }
 
   private truth(value: CVal, what: string, span: Span): Operand {
@@ -1107,7 +1166,7 @@ class Lowerer {
         }
         return items.reduce<CVal>((acc, item, n) => {
           const p = present[n] ?? konst(1);
-          const step = (): CVal => this.apply(f, f.k === "fn" && f.decl.params.length >= 3 ? [acc, item, { k: "scalar", ty: NUM, op: konst(n) }] : [acc, item], span);
+          const step = (): CVal => this.apply(f, f.k === "fn" && paramsOf(f).length >= 3 ? [acc, item, { k: "scalar", ty: NUM, op: konst(n) }] : [acc, item], span);
           return p.k === "c" && p.v === 1 ? step() : this.when(p, step, () => acc, span);
         }, init);
       }
@@ -1386,9 +1445,10 @@ class Lowerer {
     if (value.k !== "fn") {
       throw new CompileError(`${what} must be a function, found ${describeValue(value)}`, type.span);
     }
-    const required = value.decl.params.filter((p) => !p.init).length;
-    if (arity < required || arity > value.decl.params.length) {
-      throw new CompileError(`${what} must take ${arity} argument${arity === 1 ? "" : "s"}, but ${value.decl.name} takes ${required === value.decl.params.length ? required : `${required} to ${value.decl.params.length}`}`, type.span);
+    const params = paramsOf(value);
+    const required = params.filter((p) => !p.init).length;
+    if (arity < required || arity > params.length) {
+      throw new CompileError(`${what} must take ${arity} argument${arity === 1 ? "" : "s"}, but ${value.decl.name} takes ${required === params.length ? required : `${required} to ${params.length}`}`, type.span);
     }
   }
 
@@ -1649,8 +1709,20 @@ class Lowerer {
 
   private unary(expr: Extract<Expr, { k: "unary" }>, env: Env): CVal {
     switch (expr.op) {
-      case "-":
-        return { k: "scalar", ty: NUM, op: this.op("sub", [konst(0), this.numeric(expr.operand, env, "operand of -")]) };
+      case "-": {
+        const operand = this.value(expr.operand, env);
+        if (operand.k === "record") {
+          const negate = operand.def.methods.get("neg");
+          if (!negate) {
+            throw new CompileError(`${operand.def.name} does not support unary -: define a method neg(self) in impl ${operand.def.name}`, expr.span);
+          }
+          return this.apply(this.bindMethod(operand, negate), [], expr.span);
+        }
+        if (operand.k === "never") {
+          return operand;
+        }
+        return { k: "scalar", ty: NUM, op: this.op("sub", [konst(0), this.numericValue(operand, "operand of -", expr.span)]) };
+      }
       case "~":
         return { k: "scalar", ty: NUM, op: this.op("not", [this.numeric(expr.operand, env, "operand of ~")]) };
       case "not":
@@ -1666,31 +1738,108 @@ class Lowerer {
       return this.logical(expr, env);
     }
     const arith = ARITH[op];
-    if (arith) {
-      const a = this.numeric(expr.left, env, `left side of ${op}`);
-      const b = this.numeric(expr.right, env, `right side of ${op}`);
-      return { k: "scalar", ty: NUM, op: this.op(arith, [a, b]) };
-    }
     const bitwise = BITWISE[op];
-    if (bitwise) {
-      const a = this.numeric(expr.left, env, `left side of ${op}`);
-      const b = this.numeric(expr.right, env, `right side of ${op}`);
-      return { k: "scalar", ty: NUM, op: this.op(bitwise, [a, b]) };
-    }
     const compare = COMPARE[op];
-    if (compare) {
-      const a = this.scalarOf(expr.left, env, `left side of ${op}`);
-      const b = this.scalarOf(expr.right, env, `right side of ${op}`);
-      if (op !== "==" && op !== "!=") {
-        if (a.ty.k === "enum" || b.ty.k === "enum") {
-          throw new CompileError(`enums can only be compared with == and !=`, expr.span);
-        }
-      } else if ((a.ty.k === "enum" || b.ty.k === "enum") && scalarName(a.ty) !== scalarName(b.ty)) {
-        throw new CompileError(`cannot compare ${scalarName(a.ty)} with ${scalarName(b.ty)}`, expr.span);
-      }
-      return { k: "scalar", ty: BOOL, op: this.op(compare, [a.op, b.op]) };
+    if (!arith && !bitwise && !compare) {
+      throw new CompileError(`unknown operator ${op}`, expr.span);
     }
-    throw new CompileError(`unknown operator ${op}`, expr.span);
+    const left = this.value(expr.left, env);
+    const right = this.value(expr.right, env);
+    if (left.k === "never" || right.k === "never") {
+      return { k: "never" };
+    }
+    if (left.k === "record" || right.k === "record" || ((op === "==" || op === "!=") && (left.k === "tuple" || left.k === "array"))) {
+      return this.overloaded(op, left, right, expr.span);
+    }
+    if (arith || bitwise) {
+      const a = this.numericValue(left, `left side of ${op}`, expr.left.span);
+      const b = this.numericValue(right, `right side of ${op}`, expr.right.span);
+      return { k: "scalar", ty: NUM, op: this.op(arith ?? bitwise ?? "add", [a, b]) };
+    }
+    const a = this.scalarValue(left, `left side of ${op}`, expr.left.span);
+    const b = this.scalarValue(right, `right side of ${op}`, expr.right.span);
+    if (op !== "==" && op !== "!=") {
+      if (a.ty.k === "enum" || b.ty.k === "enum") {
+        throw new CompileError(`enums can only be compared with == and !=`, expr.span);
+      }
+    } else if ((a.ty.k === "enum" || b.ty.k === "enum") && scalarName(a.ty) !== scalarName(b.ty)) {
+      throw new CompileError(`cannot compare ${scalarName(a.ty)} with ${scalarName(b.ty)}`, expr.span);
+    }
+    return { k: "scalar", ty: BOOL, op: this.op(compare ?? "seq", [a.op, b.op]) };
+  }
+
+  private scalarValue(v: CVal, what: string, span: Span): Extract<CVal, { k: "scalar" }> {
+    if (v.k !== "scalar") {
+      const hint = v.k === "fn" ? " (did you leave out arguments? A call with too few arguments returns a function)" : "";
+      throw new CompileError(`${what} must be a value, found ${describeValue(v)}${hint}`, span);
+    }
+    return v;
+  }
+
+  private numericValue(v: CVal, what: string, span: Span): Operand {
+    const scalar = this.scalarValue(v, what, span);
+    if (scalar.ty.k === "enum") {
+      throw new CompileError(`${what} is enum ${scalar.ty.name}, convert it with num(...) first`, span);
+    }
+    return scalar.op;
+  }
+
+  private bindMethod(record: Extract<CVal, { k: "record" }>, method: FnVal): FnVal {
+    return { k: "fn", decl: method.decl, env: method.env, id: method.id * 1000003 + ++this.closureCounter, bound: { self: record, method } };
+  }
+
+  private overloaded(op: string, left: CVal, right: CVal, span: Span): CVal {
+    if (op === "==" || op === "!=") {
+      const custom = left.k === "record" ? left.def.methods.get("eq") : undefined;
+      const equal = custom && left.k === "record" ? this.truth(this.apply(this.bindMethod(left, custom), [right], span), `${left.def.name}.eq`, span) : this.structuralEqual(left, right, span);
+      return { k: "scalar", ty: BOOL, op: op === "==" ? equal : this.op("seqz", [equal]) };
+    }
+    const name = OPERATOR_METHODS[op];
+    if (!name) {
+      const subject = left.k === "record" ? left : right;
+      throw new CompileError(`${describeValue(subject)} does not support ${op}`, span);
+    }
+    if (left.k === "record") {
+      const method = left.def.methods.get(name);
+      if (method) {
+        return this.apply(this.bindMethod(left, method), [right], span);
+      }
+    }
+    if (right.k === "record") {
+      const method = right.def.methods.get(`r${name}`);
+      if (method) {
+        return this.apply(this.bindMethod(right, method), [left], span);
+      }
+    }
+    const subject = left.k === "record" ? left : right;
+    throw new CompileError(`${describeValue(subject)} does not support ${op}: define ${left.k === "record" ? `a method ${name}(self, other)` : `a method r${name}(self, other)`} in impl ${describeValue(subject)}`, span);
+  }
+
+  private structuralEqual(a: CVal, b: CVal, span: Span): Operand {
+    if (a.k === "scalar" && b.k === "scalar") {
+      if ((a.ty.k === "enum" || b.ty.k === "enum") && scalarName(a.ty) !== scalarName(b.ty)) {
+        throw new CompileError(`cannot compare ${scalarName(a.ty)} with ${scalarName(b.ty)}`, span);
+      }
+      return this.op("seq", [a.op, b.op]);
+    }
+    const all = (pairs: [CVal, CVal][]): Operand => pairs.reduce<Operand>((acc, [x, y]) => this.op("and", [acc, this.structuralEqual(x, y, span)]), konst(1));
+    if (a.k === "record" && b.k === "record" && a.def === b.def) {
+      return all(a.fields.map((f, n): [CVal, CVal] => [f, b.fields[n] ?? f]));
+    }
+    if (a.k === "tuple" && b.k === "tuple" && a.items.length === b.items.length) {
+      return all(a.items.map((item, n): [CVal, CVal] => [item, b.items[n] ?? item]));
+    }
+    if (a.k === "array" && b.k === "array" && a.items.length === b.items.length) {
+      if (isMasked(a.present) || isMasked(b.present)) {
+        throw new CompileError("filtered arrays cannot be compared with ==", span);
+      }
+      return all(a.items.map((item, n): [CVal, CVal] => [item, b.items[n] ?? item]));
+    }
+    const ka = staticKey(a);
+    if (ka !== undefined && staticKey(b) !== undefined) {
+      return konst(ka === staticKey(b) ? 1 : 0);
+    }
+    throw new CompileError(`cannot compare ${describeValue(a)} with ${describeValue(b)}`, span);
   }
 
   private logical(expr: Extract<Expr, { k: "binary" }>, env: Env): CVal {
@@ -2029,6 +2178,8 @@ const isSimple = (expr: Expr): boolean => {
       return false;
   }
 };
+
+const paramsOf = (fn: FnVal): Param[] => (fn.bound ? fn.decl.params.slice(1) : fn.decl.params);
 
 const BOOL_SHAPE: Shape = { k: "scalar", ty: BOOL, index: 0 };
 
