@@ -381,8 +381,10 @@ Hashes are not stored: a prefab's hash is the CRC32 of its name, as in the game.
 * Hovering over a library function, module, built-in, device type or device property shows its documentation. F1 opens the full article for the name under the cursor, and the Docs button opens the searchable language reference together with the whole standard library and all built-ins.
 * Errors are underlined in the editor. Clicking the message at the bottom jumps to the location.
 * The grid above the output shows the 128 lines of an IC. Output line numbers start at 0, as in the game.
-* The example menu loads example programs, or "empty" for a blank editor. It asks before replacing a program you have changed.
-* "Copy link" packs the source code, compressed, into the URL. Without a link, the site remembers the last state in the browser.
+* Several programs can be open at once in tabs. "+" opens a new tab, a double click on a tab renames it, the cross or a middle click closes it (after asking, if the tab holds a program of your own). Each tab keeps its own undo history. All tabs and their contents are stored in the browser, so they are still there when you come back.
+* The example menu opens an example in a new tab, or in the current one if it is empty. "empty" opens a blank tab.
+* "Copy link" packs the program of the current tab, compressed, into the URL. Opening such a link adds the program as a new tab instead of replacing anything; if the same program is already open, its tab is selected.
+* The agent works on the tab it was started in, even if you switch to another tab while it runs.
 
 ### Coding agent
 

@@ -1,0 +1,214 @@
+import type { EditorState } from "@codemirror/state";
+import type { EditorView } from "@codemirror/view";
+import { parseStoredTabs, uniqueName } from "./tab-store";
+
+const STORAGE_KEY = "solder.tabs";
+const LEGACY_KEY = "solder.source";
+const NEW_TAB_NAME = "untitled";
+
+type Tab = { id: string; name: string; state: EditorState; scroll: number };
+
+export type Tabs = {
+  activeId: () => string;
+  source: (id: string) => string | undefined;
+  setSource: (id: string, source: string) => void;
+  open: (name: string, source: string) => void;
+  activate: (id: string) => void;
+  findBySource: (source: string) => string | undefined;
+  renameActive: (name: string) => void;
+  save: () => void;
+};
+
+type Options = {
+  bar: HTMLElement;
+  view: EditorView;
+  makeState: (source: string) => EditorState;
+  fallback: { name: string; source: string };
+  confirmClose: (name: string, source: string) => Promise<boolean>;
+  onSwitch: () => void;
+};
+
+const newId = (): string => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+
+const escapeHtml = (text: string): string => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+export const createTabs = ({ bar, view, makeState, fallback, confirmClose, onSwitch }: Options): Tabs => {
+  const stored = parseStoredTabs(localStorage.getItem(STORAGE_KEY), localStorage.getItem(LEGACY_KEY), { id: newId(), ...fallback });
+  const tabs: Tab[] = stored.tabs.map((t) => ({ id: t.id, name: t.name, state: makeState(t.source), scroll: 0 }));
+  const first = tabs.find((t) => t.id === stored.active) ?? tabs[0];
+  if (!first) {
+    throw new Error("no tab to show");
+  }
+  let active: Tab = first;
+  view.setState(active.state);
+
+  const stateOf = (tab: Tab): EditorState => (tab === active ? view.state : tab.state);
+  const find = (id: string): Tab | undefined => tabs.find((t) => t.id === id);
+
+  const save = (): void => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ tabs: tabs.map((t) => ({ id: t.id, name: t.name, source: stateOf(t).doc.toString() })), active: active.id }));
+    localStorage.removeItem(LEGACY_KEY);
+  };
+
+  const render = (): void => {
+    bar.innerHTML =
+      tabs
+        .map((t) => {
+          const name = escapeHtml(t.name);
+          return `<div class="tab${t === active ? " active" : ""}" data-tab="${t.id}"><button type="button" class="tab-name" role="tab" aria-selected="${t === active}" title="${name} (double-click to rename)">${name}</button><button type="button" class="tab-close" aria-label="Close ${name}" title="Close">×</button></div>`;
+        })
+        .join("") + `<button type="button" class="tab-new" aria-label="New tab" title="New tab">+</button>`;
+    bar.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  };
+
+  const show = (tab: Tab): void => {
+    if (tab !== active) {
+      active.state = view.state;
+      active.scroll = view.scrollDOM.scrollTop;
+      active = tab;
+      view.setState(tab.state);
+      view.scrollDOM.scrollTop = tab.scroll;
+    }
+    render();
+    save();
+    onSwitch();
+    view.focus();
+  };
+
+  const activate = (id: string): void => {
+    const tab = find(id);
+    if (tab && tab !== active) {
+      show(tab);
+    }
+  };
+
+  const open = (name: string, source: string): void => {
+    const tab: Tab = { id: newId(), name: uniqueName(tabs.map((t) => t.name), name), state: makeState(source), scroll: 0 };
+    tabs.splice(tabs.indexOf(active) + 1, 0, tab);
+    show(tab);
+  };
+
+  const close = async (id: string): Promise<void> => {
+    const tab = find(id);
+    if (!tab || !(await confirmClose(tab.name, stateOf(tab).doc.toString()))) {
+      return;
+    }
+    const index = tabs.indexOf(tab);
+    tabs.splice(index, 1);
+    if (tabs.length === 0) {
+      const fresh: Tab = { id: newId(), name: NEW_TAB_NAME, state: makeState(""), scroll: 0 };
+      tabs.push(fresh);
+      active = fresh;
+      view.setState(fresh.state);
+      show(fresh);
+      return;
+    }
+    if (tab === active) {
+      const next = tabs[Math.min(index, tabs.length - 1)] ?? tabs[0];
+      if (next) {
+        active = next;
+        view.setState(next.state);
+        view.scrollDOM.scrollTop = next.scroll;
+        show(next);
+      }
+      return;
+    }
+    render();
+    save();
+  };
+
+  const rename = (tab: Tab, element: HTMLElement): void => {
+    const input = document.createElement("input");
+    input.className = "tab-rename";
+    input.value = tab.name;
+    input.setAttribute("aria-label", "Tab name");
+    input.size = Math.max(6, tab.name.length + 1);
+    element.replaceWith(input);
+    input.select();
+    let done = false;
+    const finish = (commit: boolean): void => {
+      if (done) {
+        return;
+      }
+      done = true;
+      const name = input.value.trim();
+      if (commit && name) {
+        tab.name = name;
+        save();
+      }
+      render();
+    };
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        finish(true);
+        view.focus();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        finish(false);
+        view.focus();
+      }
+    });
+    input.addEventListener("blur", () => finish(true));
+    input.addEventListener("input", () => {
+      input.size = Math.max(6, input.value.length + 1);
+    });
+  };
+
+  bar.addEventListener("click", (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest(".tab-new")) {
+      open(NEW_TAB_NAME, "");
+      return;
+    }
+    const id = target?.closest<HTMLElement>(".tab")?.dataset.tab;
+    if (!id) {
+      return;
+    }
+    if (target?.closest(".tab-close")) {
+      void close(id);
+    } else if (target?.closest(".tab-name")) {
+      activate(id);
+    }
+  });
+  bar.addEventListener("auxclick", (event) => {
+    const id = event.target instanceof Element ? event.target.closest<HTMLElement>(".tab")?.dataset.tab : undefined;
+    if (event.button === 1 && id) {
+      event.preventDefault();
+      void close(id);
+    }
+  });
+  bar.addEventListener("dblclick", (event) => {
+    const element = event.target instanceof Element ? event.target.closest<HTMLElement>(".tab-name") : null;
+    const tab = element ? find(element.closest<HTMLElement>(".tab")?.dataset.tab ?? "") : undefined;
+    if (element && tab) {
+      rename(tab, element);
+    }
+  });
+
+  render();
+
+  return {
+    activeId: () => active.id,
+    source: (id) => {
+      const tab = find(id);
+      return tab ? stateOf(tab).doc.toString() : undefined;
+    },
+    setSource: (id, source) => {
+      const tab = find(id);
+      if (tab && tab !== active) {
+        tab.state = tab.state.update({ changes: { from: 0, to: tab.state.doc.length, insert: source } }).state;
+        save();
+      }
+    },
+    open,
+    activate,
+    findBySource: (source) => tabs.find((t) => stateOf(t).doc.toString() === source)?.id,
+    renameActive: (name) => {
+      active.name = uniqueName(tabs.filter((t) => t !== active).map((t) => t.name), name);
+      render();
+      save();
+    },
+    save,
+  };
+};

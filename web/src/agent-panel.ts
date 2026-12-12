@@ -21,7 +21,7 @@ const query = <T extends Element>(root: ParentNode, selector: string, type: { ne
   return found;
 };
 
-export const createAgentPanel = (panel: HTMLElement, toggle: HTMLButtonElement, context: AgentContext, onOpen: () => void): { open: () => void; close: () => void } => {
+export const createAgentPanel = (panel: HTMLElement, toggle: HTMLButtonElement, contextForRun: () => AgentContext, onOpen: () => void): { open: () => void; close: () => void } => {
   panel.innerHTML = `<div class="docs-head agent-head">
   <h2 class="agent-title">Agent</h2>
   <button type="button" class="docs-back agent-settings-toggle" aria-expanded="false">Settings</button>
@@ -172,7 +172,7 @@ export const createAgentPanel = (panel: HTMLElement, toggle: HTMLButtonElement, 
       await session.send(text, {
         apiKey,
         model,
-        context,
+        context: contextForRun(),
         signal: running.signal,
         onEvent: (event) => {
           if (event.k === "assistant") {

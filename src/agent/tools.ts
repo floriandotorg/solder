@@ -67,7 +67,7 @@ const describeCompile = (summary: CompileSummary, source: string, withCode: bool
   return withCode ? `${head}\n\n${summary.code}` : head;
 };
 
-const compileLabel = (summary: CompileSummary): string => (summary.ok ? `compiles to ${summary.lines} lines` : `error in line ${summary.line}`);
+const compileLabel = (summary: CompileSummary): string => (summary.ok ? `compiles to ${summary.lines} ${summary.lines === 1 ? "line" : "lines"}` : `error in line ${summary.line}`);
 
 const firstSentence = (text: string): string => /^(.*?[.!?])(\s|$)/.exec(text.replace(/\s+/g, " ").trim())?.[1] ?? text.slice(0, 140);
 

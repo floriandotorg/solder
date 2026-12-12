@@ -13,12 +13,13 @@ import { game } from "../../src/game";
 import { completeAt, type CompletionKind } from "../../src/service/completions";
 import type { Diagnostic } from "../../src/service/diagnostics";
 import { hoverAt } from "../../src/service/hover";
-import type { CompileSummary } from "../../src/agent/tools";
+import type { AgentContext, CompileSummary } from "../../src/agent/tools";
 import { createAgentPanel } from "./agent-panel";
 import { createDocsPanel } from "./docs";
 import { highlighting, ic10, solder } from "./languages";
 import { highlightSolder, renderMarkdown } from "./markdown";
 import { setupResizers } from "./resize";
+import { createTabs } from "./tabs";
 import type { CompiledOutput, CompileResponse } from "./protocol";
 
 const element = <T extends HTMLElement>(id: string, type: { new (): T }): T => {
@@ -55,10 +56,10 @@ const ui = {
   details: element("details", HTMLSpanElement),
   version: element("version", HTMLSpanElement),
   cursor: element("cursor", HTMLSpanElement),
+  tabs: element("tabs", HTMLDivElement),
 };
 
 const LINE_LIMIT = game.limits.lines;
-const STORAGE_KEY = "solder.source";
 
 const loadExamples = (): Map<string, string> => {
   const modules: Record<string, unknown> = {
@@ -108,19 +109,17 @@ const decodeShare = async (encoded: string): Promise<string> => {
   return new Response(stream).text();
 };
 
-let sharedSource: string | undefined;
-
-const initialSource = async (): Promise<string> => {
+const sharedFromUrl = async (): Promise<string | undefined> => {
   const shared = /^#code=(.+)$/.exec(location.hash)?.[1];
-  if (shared) {
-    try {
-      sharedSource = await decodeShare(shared);
-      return sharedSource;
-    } catch {
-      history.replaceState(null, "", location.pathname);
-    }
+  history.replaceState(null, "", location.pathname + location.search);
+  if (!shared) {
+    return undefined;
   }
-  return localStorage.getItem(STORAGE_KEY) ?? examples.get("thermostat") ?? "fn main() {\n  yield\n  main()\n}\n";
+  try {
+    return await decodeShare(shared);
+  } catch {
+    return undefined;
+  }
 };
 
 const completionType: Record<CompletionKind, string> = {
@@ -235,10 +234,15 @@ const theme = EditorView.theme(
 let compileTimer: ReturnType<typeof setTimeout> | undefined;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
-const sourceView = new EditorView({
-  parent: ui.editor,
-  state: EditorState.create({
-    doc: "",
+const showCursor = (state: EditorState): void => {
+  const head = state.selection.main.head;
+  const line = state.doc.lineAt(head);
+  ui.cursor.textContent = `Line ${line.number}, column ${head - line.from + 1}`;
+};
+
+const makeState = (doc: string): EditorState =>
+  EditorState.create({
+    doc,
     extensions: [
       lineNumbers(),
       highlightActiveLineGutter(),
@@ -261,17 +265,16 @@ const sourceView = new EditorView({
       EditorView.contentAttributes.of({ "aria-label": "Solder source" }),
       EditorView.updateListener.of((update) => {
         if (update.selectionSet || update.docChanged) {
-          const head = update.state.selection.main.head;
-          const line = update.state.doc.lineAt(head);
-          ui.cursor.textContent = `Line ${line.number}, column ${head - line.from + 1}`;
+          showCursor(update.state);
         }
         if (update.docChanged) {
           scheduleCompile();
         }
       }),
     ],
-  }),
-});
+  });
+
+const sourceView = new EditorView({ parent: ui.editor, state: makeState("") });
 
 const outputView = new EditorView({
   parent: ui.output,
@@ -399,13 +402,13 @@ const requestCompile = (): void => {
 };
 
 const scheduleCompile = (): void => {
-  if (location.hash.startsWith("#code=") && sourceView.state.doc.toString() !== sharedSource) {
+  if (location.hash.startsWith("#code=")) {
     history.replaceState(null, "", location.pathname + location.search);
   }
   clearTimeout(compileTimer);
   compileTimer = setTimeout(requestCompile, 120);
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => localStorage.setItem(STORAGE_KEY, sourceView.state.doc.toString()), 400);
+  saveTimer = setTimeout(() => tabs.save(), 400);
 };
 
 const flash = (button: HTMLButtonElement, text: string): void => {
@@ -444,7 +447,6 @@ ui.copy.addEventListener("click", async () => {
 ui.share.addEventListener("click", async () => {
   const encoded = await encodeShare(sourceView.state.doc.toString());
   const url = `${location.origin}${location.pathname}#code=${encoded}`;
-  sharedSource = sourceView.state.doc.toString();
   history.replaceState(null, "", url);
   flash(ui.share, (await copyText(url)) ? "Link copied" : "Link is in the address bar");
 });
@@ -501,7 +503,30 @@ const replaceSource = (next: string): void => {
   });
 };
 
-const agentPanel = createAgentPanel(ui.agentPanel, ui.agentToggle, { getSource: () => sourceView.state.doc.toString(), setSource: replaceSource, compile: compileForAgent }, () => docsPanel.close());
+const hasOwnWork = (source: string): boolean => !isBlank(source) && ![...examples.values()].includes(source);
+
+const tabs = createTabs({
+  bar: ui.tabs,
+  view: sourceView,
+  makeState,
+  fallback: { name: "thermostat", source: examples.get("thermostat") ?? "fn main() {\n  yield\n  main()\n}\n" },
+  confirmClose: async (name, source) => !hasOwnWork(source) || (await confirmReplace(`Close "${name}"?`, "Its program is only stored in this tab and will be lost.", "Close tab")),
+  onSwitch: () => {
+    showCursor(sourceView.state);
+    requestCompile();
+  },
+});
+
+const agentContext = (): AgentContext => {
+  const id = tabs.activeId();
+  return {
+    getSource: () => tabs.source(id) ?? "",
+    setSource: (next) => (tabs.activeId() === id ? replaceSource(next) : tabs.setSource(id, next)),
+    compile: compileForAgent,
+  };
+};
+
+const agentPanel = createAgentPanel(ui.agentPanel, ui.agentToggle, agentContext, () => docsPanel.close());
 
 const CHIP_STORAGE = "solder.chip.hidden";
 
@@ -546,21 +571,23 @@ for (const name of examples.keys()) {
   addOption(name, name);
 }
 
-const hasOwnWork = (source: string): boolean => !isBlank(source) && ![...examples.values()].includes(source);
-
-ui.examples.addEventListener("change", async () => {
+ui.examples.addEventListener("change", () => {
   const name = ui.examples.value;
   ui.examples.value = "";
   const source = name === EMPTY_EXAMPLE ? "" : examples.get(name);
   if (source === undefined) {
     return;
   }
-  const current = sourceView.state.doc.toString();
-  if (hasOwnWork(current) && !(await confirmReplace(name === EMPTY_EXAMPLE ? "Start with an empty program?" : `Load the example "${name}"?`, "This replaces the program in the editor. You can still undo it there.", name === EMPTY_EXAMPLE ? "Clear editor" : "Replace program"))) {
-    return;
+  const open = source === "" ? undefined : tabs.findBySource(source);
+  if (open) {
+    tabs.activate(open);
+  } else if (isBlank(sourceView.state.doc.toString())) {
+    sourceView.dispatch({ changes: { from: 0, to: sourceView.state.doc.length, insert: source }, selection: { anchor: 0 }, scrollIntoView: true });
+    tabs.renameActive(name === EMPTY_EXAMPLE ? "untitled" : name);
+    sourceView.focus();
+  } else {
+    tabs.open(name === EMPTY_EXAMPLE ? "untitled" : name, source);
   }
-  sourceView.dispatch({ changes: { from: 0, to: current.length, insert: source }, selection: { anchor: 0 }, scrollIntoView: true });
-  sourceView.focus();
 });
 
 if (__REPOSITORY__) {
@@ -571,10 +598,18 @@ if (__REPOSITORY__) {
 ui.version.textContent = `Game data from Stationeers ${game.gameVersion.replace(/^Update\s+/, "")}`;
 ui.version.title = `${game.devices.length} devices, ${game.items.length} items, ${Object.keys(game.logicTypes).length} logic types, extracted from the game files`;
 
-void initialSource().then((source) => {
-  sourceView.dispatch({ changes: { from: 0, to: sourceView.state.doc.length, insert: source }, selection: { anchor: 0 } });
-  if (isBlank(source)) {
-    requestCompile();
+showCursor(sourceView.state);
+requestCompile();
+sourceView.focus();
+
+void sharedFromUrl().then((shared) => {
+  if (shared === undefined) {
+    return;
   }
-  sourceView.focus();
+  const open = tabs.findBySource(shared);
+  if (open) {
+    tabs.activate(open);
+  } else {
+    tabs.open("shared", shared);
+  }
 });
