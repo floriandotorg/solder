@@ -1,5 +1,6 @@
-//! Control logic: hysteresis, dead bands, edge detection, latches, filters, rate
-//! limiters and a PID controller.
+//! Control logic as IC10 scripts use it: two-point (hysteresis) control for heaters,
+//! coolers and generators, dead bands, edge detection for buttons, and P and PID
+//! controllers.
 //!
 //! Controllers that need memory take their previous state as an argument and return
 //! the new one. Keep the state in a parameter of your main loop:
@@ -66,24 +67,6 @@ fn risingEdge(previous: bool, current: bool): bool = current and not previous
 /// ```
 fn fallingEdge(previous: bool, current: bool): bool = previous and not current
 
-/// True on any change of a signal.
-///
-/// ```solder
-/// control.changed(3, 4) // => true
-/// control.changed(4, 4) // => false
-/// ```
-fn changed(previous: num, current: num): bool = previous != current
-
-/// A set/reset latch: `set` switches it on, `reset` switches it off (reset wins),
-/// otherwise it keeps its state. Good for alarms that must be acknowledged.
-///
-/// ```solder
-/// control.latch(false, true, false) // => true
-/// control.latch(true, false, false) // => true
-/// control.latch(true, true, true) // => false
-/// ```
-fn latch(state: bool, set: bool, reset: bool): bool = (state or set) and not reset
-
 /// Flips a state each time `trigger` rises, like a push button that toggles a light.
 /// Pass the trigger value of the previous tick as `previousTrigger`.
 ///
@@ -93,24 +76,6 @@ fn latch(state: bool, set: bool, reset: bool): bool = (state or set) and not res
 /// control.toggleOnPress(true, false, true) // => false
 /// ```
 fn toggleOnPress(state: bool, previousTrigger: bool, trigger: bool): bool = if trigger and not previousTrigger { not state } else { state }
-
-/// An exponential moving average: smooths a noisy signal. `alpha` between 0 and 1;
-/// smaller is smoother but slower.
-///
-/// ```solder
-/// control.smooth(100, 200, 0.25) // => 125
-/// ```
-fn smooth(average: num, sample: num, alpha: num): num = average + (sample - average) * alpha
-
-/// Moves `current` toward `target` by at most `maxStep`. Use it to ramp pumps,
-/// doors or settings smoothly instead of jumping.
-///
-/// ```solder
-/// control.approach(10, 50, 15) // => 25
-/// control.approach(45, 50, 15) // => 50
-/// control.approach(50, 10, 15) // => 35
-/// ```
-fn approach(current: num, target: num, maxStep: num): num = current + clamp(target - current, -maxStep, maxStep)
 
 /// A proportional controller: `gain * (target - value)`, clamped to `[lo, hi]`.
 ///
@@ -134,12 +99,3 @@ fn pid(state: (num, num), error: num, kp: num, ki: num, kd: num, lo: num, hi: nu
   let output = clamp(kp * error + ki * next + kd * (error - previous), lo, hi)
   (output, (next, error))
 }
-
-/// Splits a demand between a small and a big actuator: the small one covers demand up
-/// to `smallCapacity`, the big one takes the rest. Returns `(small, big)`.
-///
-/// ```solder
-/// control.split(30, 50)._0 // => 30
-/// control.split(80, 50)._1 // => 30
-/// ```
-fn split(demand: num, smallCapacity: num): (num, num) = (min(demand, smallCapacity), max(demand - smallCapacity, 0))

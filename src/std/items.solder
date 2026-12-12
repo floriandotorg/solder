@@ -1,6 +1,6 @@
-//! Prefab hashes of ores, ingots, ices and other common items, and checks for whole
-//! groups of them. Use these with sorters, vending machines, stackers and slot reads
-//! (`OccupantHash`).
+//! Prefab hashes of ores and ingots, checks for whole groups of them, and the furnace
+//! recipes of every ingot. Use the hashes with sorters, vending machines and slot reads
+//! (`OccupantHash`), and the recipes to control a furnace.
 //!
 //! Every hash is computed from the prefab name at compile time, so the constants cost
 //! nothing.
@@ -220,75 +220,12 @@ const WASPALOY_INGOT = hash("ItemWaspaloyIngot")
 /// ```
 const ICE = hash("ItemIce")
 
-/// Oxygen ice.
-///
-/// ```solder
-/// items.OXYGEN_ICE == hash("ItemPureIceOxygen") // => true
-/// ```
-const OXYGEN_ICE = hash("ItemPureIceOxygen")
-
-/// Nitrogen ice.
-///
-/// ```solder
-/// items.NITROGEN_ICE == hash("ItemPureIceNitrogen") // => true
-/// ```
-const NITROGEN_ICE = hash("ItemPureIceNitrogen")
-
-/// Carbon dioxide ice.
-///
-/// ```solder
-/// items.CARBON_DIOXIDE_ICE == hash("ItemPureIceCarbonDioxide") // => true
-/// ```
-const CARBON_DIOXIDE_ICE = hash("ItemPureIceCarbonDioxide")
-
-/// Volatiles (methane) ice.
-///
-/// ```solder
-/// items.VOLATILES_ICE == hash("ItemPureIceVolatiles") // => true
-/// ```
-const VOLATILES_ICE = hash("ItemPureIceVolatiles")
-
-/// Pollutant ice.
-///
-/// ```solder
-/// items.POLLUTANT_ICE == hash("ItemPureIcePollutant") // => true
-/// ```
-const POLLUTANT_ICE = hash("ItemPureIcePollutant")
-
-/// Nitrous oxide ice.
-///
-/// ```solder
-/// items.NITROUS_ICE == hash("ItemPureIceNitrous") // => true
-/// ```
-const NITROUS_ICE = hash("ItemPureIceNitrous")
-
-/// Hydrogen ice.
-///
-/// ```solder
-/// items.HYDROGEN_ICE == hash("ItemPureIceHydrogen") // => true
-/// ```
-const HYDROGEN_ICE = hash("ItemPureIceHydrogen")
-
 /// Charcoal.
 ///
 /// ```solder
 /// items.CHARCOAL == hash("ItemCharcoal") // => true
 /// ```
 const CHARCOAL = hash("ItemCharcoal")
-
-/// Biomass.
-///
-/// ```solder
-/// items.BIOMASS == hash("ItemBiomass") // => true
-/// ```
-const BIOMASS = hash("ItemBiomass")
-
-/// Flour.
-///
-/// ```solder
-/// items.FLOUR == hash("ItemFlour") // => true
-/// ```
-const FLOUR = hash("ItemFlour")
 
 /// Whether an item hash is a raw ore (iron, copper, gold, silver, lead, nickel,
 /// silicon, cobalt, uranium or coal).
@@ -322,14 +259,6 @@ fn isAlloy(h: num): bool = h == STEEL_INGOT or h == SOLDER_INGOT or h == ELECTRU
 /// ```
 fn isIngot(h: num): bool = isPureIngot(h) or isAlloy(h)
 
-/// Whether an item hash is ice of any kind.
-///
-/// ```solder
-/// items.isIce(items.OXYGEN_ICE) // => true
-/// items.isIce(items.IRON_ORE) // => false
-/// ```
-fn isIce(h: num): bool = h == ICE or h == OXYGEN_ICE or h == NITROGEN_ICE or h == CARBON_DIOXIDE_ICE or h == VOLATILES_ICE or h == POLLUTANT_ICE or h == NITROUS_ICE or h == HYDROGEN_ICE
-
 /// The ingot a pure ore smelts into, or 0 if the hash is not a smeltable ore.
 ///
 /// ```solder
@@ -347,11 +276,50 @@ fn ingotOf(ore: num): num = match ore {
   _ => 0,
 }
 
-/// The minimum furnace temperature in K to smelt an ore (at 100 kPa or more), or
-/// `nan` if unknown.
+/// The temperature (K) and pressure (kPa) ranges in which a furnace makes an ingot,
+/// from the game's recipe files. An upper bound of 99999 means "no limit".
 ///
 /// ```solder
-/// items.smeltingTemperature(items.LEAD_ORE) // => 400
-/// items.smeltingTemperature(items.SILICON_ORE) // => 900
+/// items.recipe(items.STEEL_INGOT).minPressure // => 1000
 /// ```
-fn smeltingTemperature(ore: num): num = if ore == LEAD_ORE { 400 } else if ore == COPPER_ORE or ore == GOLD_ORE or ore == SILVER_ORE { 600 } else if ore == IRON_ORE or ore == NICKEL_ORE { 800 } else if ore == SILICON_ORE { 900 } else { 0 / 0 }
+struct Recipe { minTemperature: num, maxTemperature: num, minPressure: num, maxPressure: num }
+
+impl Recipe {
+  /// Whether a furnace at this temperature and pressure makes the ingot.
+  ///
+  /// ```solder
+  /// items.recipe(items.INVAR_INGOT).allows(1300, 19000) // => true
+  /// items.recipe(items.INVAR_INGOT).allows(1300, 10000) // => false
+  /// ```
+  fn allows(self, temperature: num, pressure: num): bool = temperature >= self.minTemperature and temperature <= self.maxTemperature and pressure >= self.minPressure and pressure <= self.maxPressure
+}
+
+/// The furnace recipe for an ingot hash. Meant for an ingot known at compile time
+/// (then it costs nothing); with a hash read at runtime every recipe becomes a
+/// comparison. Unknown hashes give a recipe that allows nothing.
+///
+/// ```solder
+/// items.recipe(items.SOLDER_INGOT).maxTemperature // => 550
+/// items.recipe(items.IRON_INGOT).minTemperature // => 800
+/// items.recipe(items.WASPALOY_INGOT).minPressure // => 50000
+/// ```
+fn recipe(ingot: num): Recipe = match ingot {
+  IRON_INGOT => Recipe(800, 99999, 100, 99999),
+  NICKEL_INGOT => Recipe(800, 99999, 100, 99999),
+  COPPER_INGOT => Recipe(600, 99999, 100, 99999),
+  GOLD_INGOT => Recipe(600, 99999, 100, 99999),
+  SILVER_INGOT => Recipe(600, 99999, 100, 99999),
+  LEAD_INGOT => Recipe(400, 99999, 100, 99999),
+  SILICON_INGOT => Recipe(900, 99999, 100, 99999),
+  STEEL_INGOT => Recipe(900, 99999, 1000, 99999),
+  ELECTRUM_INGOT => Recipe(600, 99999, 800, 2400),
+  INVAR_INGOT => Recipe(1200, 1500, 18000, 20000),
+  CONSTANTAN_INGOT => Recipe(1000, 99999, 20000, 99999),
+  SOLDER_INGOT => Recipe(350, 550, 1000, 99999),
+  ASTROLOY_INGOT => Recipe(1000, 99999, 30000, 40000),
+  HASTELLOY_INGOT => Recipe(950, 1000, 25000, 30000),
+  INCONEL_INGOT => Recipe(600, 99999, 23500, 24000),
+  WASPALOY_INGOT => Recipe(400, 800, 50000, 99999),
+  STELLITE_INGOT => Recipe(1800, 99999, 10000, 20000),
+  _ => Recipe(99999, 0, 99999, 0),
+}

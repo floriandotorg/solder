@@ -30,42 +30,6 @@ const TICK_SECONDS = 0.5
 /// ```
 const TICKS_PER_SECOND = 2
 
-/// Game ticks per minute.
-///
-/// ```solder
-/// time.TICKS_PER_MINUTE // => 120
-/// ```
-const TICKS_PER_MINUTE = 120
-
-/// Game ticks per hour.
-///
-/// ```solder
-/// time.TICKS_PER_HOUR // => 7200
-/// ```
-const TICKS_PER_HOUR = 7200
-
-/// The default length of a day in seconds (20 minutes). Worlds can be configured
-/// between 300 and 86400 seconds.
-///
-/// ```solder
-/// time.DEFAULT_DAY_SECONDS // => 1200
-/// ```
-const DEFAULT_DAY_SECONDS = 1200
-
-/// The number of ticks in a default day.
-///
-/// ```solder
-/// time.DEFAULT_DAY_TICKS // => 2400
-/// ```
-const DEFAULT_DAY_TICKS = 2400
-
-/// How many IC lines run per tick before the chip pauses on its own.
-///
-/// ```solder
-/// time.LINES_PER_TICK // => 128
-/// ```
-const LINES_PER_TICK = 128
-
 /// Converts seconds to ticks.
 ///
 /// ```solder
@@ -79,20 +43,6 @@ fn ticks(seconds: num): num = seconds * TICKS_PER_SECOND
 /// time.seconds(20) // => 10
 /// ```
 fn seconds(ticks: num): num = ticks * TICK_SECONDS
-
-/// Converts minutes to ticks.
-///
-/// ```solder
-/// time.minutes(2) // => 240
-/// ```
-fn minutes(minutes: num): num = minutes * TICKS_PER_MINUTE
-
-/// Converts hours to ticks.
-///
-/// ```solder
-/// time.hours(1) // => 7200
-/// ```
-fn hours(hours: num): num = hours * TICKS_PER_HOUR
 
 /// Advances a tick counter by one, wrapping around after `period` ticks. Use it as
 /// the state of your main loop to drive anything periodic.
@@ -119,13 +69,6 @@ fn every(counter: num, period: num): bool = counter % period == 0
 /// ```
 fn blink(counter: num, onTicks: num, offTicks: num): bool = counter % (onTicks + offTicks) < onTicks
 
-/// The fraction of the current period that has passed, from 0 to just below 1.
-///
-/// ```solder
-/// time.phase(30, 120) // => 0.25
-/// ```
-fn phase(counter: num, period: num): num = counter % period / period
-
 /// Waits the given number of ticks. Costs a few lines for the loop, unlike `sleep`
 /// it counts game ticks exactly.
 ///
@@ -145,20 +88,4 @@ fn waitTicks(n: num) {
     yield
     waitTicks(n - 1)
   }
-}
-
-/// Waits the given number of seconds, rounded to whole ticks.
-///
-/// ```solder
-/// import std.time
-/// device light: WallLight at d0
-/// fn main() {
-///   light.On <- true
-///   time.waitSeconds(3)
-///   light.On <- false
-///   halt
-/// }
-/// ```
-fn waitSeconds(seconds: num) {
-  waitTicks(round(seconds * TICKS_PER_SECOND))
 }

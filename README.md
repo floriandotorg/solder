@@ -266,7 +266,7 @@ The standard library is written in Solder itself (`src/std/*.solder`) and import
 import std.math                      // use as math.hypot(3, 4)
 import std.temperature as t          // use as t.toCelsius(k)
 import std.atmos.isBreathable        // one name, unqualified
-import std.control.{latch, smooth}   // several names
+import std.control.{deadband, pid}   // several names
 import std.time.*                    // everything
 ```
 
@@ -274,21 +274,23 @@ Library functions are inlined where you call them, so an import costs no lines a
 
 | Module | Contents |
 |---|---|
-| `std.math` | Constants (`PI`, `E`, `DEG`, ...), roots, logarithms, hyperbolic and degree-based trigonometry, angle wrapping, interpolation (`remap`, `smoothstep`, ...), rounding to steps, `median3`, integer functions (`gcd`, `factorial`, `isPrime`, ...) |
+| `std.math` | Scaling into ranges and percentages (`remap`, `inverseLerp`, `percent`), rounding for displays, `between`, `min3`/`max3`, degree-based trigonometry for aiming, angle wrapping |
 | `std.vector` | `Vec2` and `Vec3` with operators (`a + b`, `2 * v`, `-v`, `==`), `dot`, `cross`, `length`, `distance`, `normalize`, `angle`, `rotate`, `lerp`, `project`, `reflect`, `limit`, componentwise `min`/`max` |
-| `std.temperature` | Kelvin, Celsius, Fahrenheit and Rankine conversion; the game's limits for lungs, suits and water |
-| `std.atmos` | Pressure units, the ideal gas law with the game's gas constant, partial pressures, breathability and toxin checks for a gas sensor, specific heats, and the game's phase change curves for every gas |
-| `std.time` | Ticks and seconds, periodic counters, blink patterns, `waitTicks`, `waitSeconds` |
-| `std.control` | Hysteresis for heating and cooling, dead bands, edge detection, latches, smoothing, rate limiting, P and PID controllers |
-| `std.power` | Battery capacities, per-tick and watt units, charge ratio of a battery or a whole network, runtime estimates, backup generator logic |
-| `std.solar` | Panel angle ranges, aiming and sun tracking with calibration offsets, total output |
-| `std.plants` | The game's temperature, pressure, light and gas requirements for crops, air checks, grow light schedules |
-| `std.items` | Prefab hashes of ores, ingots, alloys and ices, group checks (`isOre`, `isAlloy`, ...), ingot and smelting temperature for an ore |
-| `std.color` | Colors from states and levels (`status`, `traffic`, `level`, `heat`, `rainbow`) |
-| `std.bitwise` | Single bits, bit fields, packing two values into one number |
-| `std.random` | Ranges, whole numbers, chances, coin flips, jitter, random colors |
+| `std.temperature` | `celsius(20)` (computed at compile time) and `toCelsius` |
+| `std.atmos` | The ideal gas law with the game's gas constant, partial pressures, breathability and toxins for a gas sensor, gas mixer settings for a mole ratio or a target temperature, specific heats, and the game's phase change curves |
+| `std.control` | Hysteresis for heating and cooling, dead bands, edge detection, toggle buttons, P and PID controllers |
+| `std.power` | Charge of a battery or the whole network, surplus, backup generator with hysteresis |
+| `std.solar` | Sun tracking with calibration offsets and the `90 - V` flip, parking at night, day detection |
+| `std.weather` | Storm warnings from a weather station |
+| `std.plants` | The game's temperature, pressure and light requirements, grow light schedules, harvest checks for hydroponics |
+| `std.items` | Prefab hashes of ores and ingots, group checks (`isOre`, `isAlloy`, ...), the ingot of an ore, furnace recipes for every ingot |
+| `std.sorter` | Logic Sorter instructions: match by hash, sorting class, slot type or stack size |
+| `std.color` | Colors from states, levels and thresholds |
+| `std.time` | Ticks and seconds, periodic counters, blink patterns, `waitTicks` |
+| `std.random` | Random ranges, whole numbers and chances |
 
-The game constants (gas constant 8.3144, phase change coefficients, survival limits, plant requirements, battery capacities, pipe limits) were read from the decompiled game code of version 0.2.6429.27802.
+The library was chosen by analysing about 2,000 public IC10 scripts from 50 GitHub repositories: it covers what those scripts compute again and again (battery hysteresis, solar offsets, gas mixer settings, sorter instructions, furnace recipes, storm warnings) and leaves out math that real scripts never use. The game constants (gas constant 8.3144, phase change coefficients, survival limits, plant requirements, furnace recipes, sorter encoding) come from the decompiled game code and data files of version 0.2.6429.27802.
+
 
 Constants can hold structs, tuples and arrays too, as long as everything in them is known at compile time: `const HOME = Vec3(120, 4, -35)`.
 

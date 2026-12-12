@@ -1,0 +1,60 @@
+//! Storm warnings from a weather station. The station must be powered and outside;
+//! otherwise it reports no storm.
+//!
+//! ```solder
+//! import std.weather
+//! import std.solar
+//!
+//! device station: WeatherStation at d0
+//! devices panels: SolarPanel
+//! devices alarms: FlashingLight
+//!
+//! fn main() {
+//!   alarms.On <- weather.stormWithin(station, 60)
+//!   if weather.inStorm(station) {
+//!     solar.park(panels)
+//!   }
+//!   yield
+//!   main()
+//! }
+//! ```
+
+/// Whether a storm has been announced but has not started yet.
+///
+/// ```solder
+/// import std.weather
+/// device station: WeatherStation at d0
+/// devices lights: FlashingLight
+/// fn main() { lights.On <- weather.stormIncoming(station) }
+/// ```
+fn stormIncoming(station): bool = station.Mode == 1
+
+/// Whether a storm is going on right now.
+///
+/// ```solder
+/// import std.weather
+/// device station: WeatherStation at d0
+/// devices doors: BlastDoor
+/// fn main() { doors.Lock <- weather.inStorm(station) }
+/// ```
+fn inStorm(station): bool = station.Mode == 2
+
+/// Whether a storm starts within the given number of seconds, or is already going on.
+///
+/// ```solder
+/// import std.weather
+/// device station: WeatherStation at d0
+/// devices lights: FlashingLight
+/// fn main() { lights.On <- weather.stormWithin(station, 120) }
+/// ```
+fn stormWithin(station, seconds: num): bool = inStorm(station) or (stormIncoming(station) and station.NextWeatherEventTime <= seconds)
+
+/// The seconds until the announced storm starts, or 0 if none is announced.
+///
+/// ```solder
+/// import std.weather
+/// device station: WeatherStation at d0
+/// device display: ConsoleLED5 at d1
+/// fn main() { display.Setting <- weather.secondsUntilStorm(station) }
+/// ```
+fn secondsUntilStorm(station): num = station.NextWeatherEventTime

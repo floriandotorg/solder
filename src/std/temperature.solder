@@ -1,206 +1,48 @@
-//! Temperature conversion and the temperature limits that matter in Stationeers.
-//!
-//! The game measures every temperature in kelvin. These helpers convert to and
-//! from Celsius, Fahrenheit and Rankine, and name the thresholds the game itself
-//! uses for players, lungs and water. All values come from the game code.
+//! Kelvin and Celsius. The game measures every temperature in kelvin; players think
+//! in Celsius. `celsius(20)` is computed at compile time, so thresholds written in
+//! Celsius cost nothing.
 //!
 //! ```solder
-//! import std.temperature
+//! import std.temperature.{celsius, toCelsius}
 //!
 //! device room: GasSensor at d0
-//! device display: ConsoleLED5 at d1
+//! device heater: WallHeater at d1
+//! device display: ConsoleLED5 at d2
 //!
 //! fn main() {
-//!   display.Setting <- temperature.toCelsius(room.Temperature)
+//!   heater.On <- room.Temperature < celsius(20)
+//!   display.Setting <- toCelsius(room.Temperature)
 //!   yield
 //!   main()
 //! }
 //! ```
 
-/// 0 °C in kelvin. Also the freezing point of water in the game.
+/// 0 °C in kelvin. Also the temperature at which water freezes in the game.
 ///
 /// ```solder
 /// temperature.ZERO_CELSIUS // => 273.15
 /// ```
 const ZERO_CELSIUS = 273.15
 
-/// Absolute zero, 0 K.
-///
-/// ```solder
-/// temperature.ABSOLUTE_ZERO // => 0
-/// ```
-const ABSOLUTE_ZERO = 0
-
-/// The temperature at which water freezes in the game, 273.15 K. Fixed, independent of pressure.
-///
-/// ```solder
-/// temperature.WATER_FREEZING // => 273.15
-/// ```
-const WATER_FREEZING = 273.15
-
-/// The temperature at which polluted water freezes in the game, 276.15 K.
-///
-/// ```solder
-/// temperature.POLLUTED_WATER_FREEZING // => 276.15
-/// ```
-const POLLUTED_WATER_FREEZING = 276.15
-
-/// The temperature at which water boils at one atmosphere (101.325 kPa) in the game, 384.01 K.
-/// The game's curve differs from real water (373.15 K). See `atmos.condensationTemperature`
-/// for other pressures.
-///
-/// ```solder
-/// temperature.WATER_BOILING // => 384.01
-/// ```
-const WATER_BOILING = 384.01
-
-/// A comfortable room temperature, 20 °C.
+/// A comfortable room temperature, 20 °C in kelvin.
 ///
 /// ```solder
 /// temperature.ROOM // => 293.15
 /// ```
 const ROOM = 293.15
 
-/// Human body temperature in the game, 310.15 K (37 °C).
+/// Converts degrees Celsius to kelvin. With a constant argument the result is computed
+/// at compile time.
 ///
 /// ```solder
-/// temperature.BODY // => 310.15
+/// temperature.celsius(20) // => 293.15
+/// temperature.celsius(-10) // => 263.15
 /// ```
-const BODY = 310.15
+fn celsius(degrees: num): num = degrees + ZERO_CELSIUS
 
-/// Below this, breathing damages a human's lungs: 263.15 K (-10 °C).
-///
-/// ```solder
-/// temperature.LUNG_MIN // => 263.15
-/// ```
-const LUNG_MIN = 263.15
-
-/// Above this, breathing damages a human's lungs: 323.15 K (50 °C).
-///
-/// ```solder
-/// temperature.LUNG_MAX // => 323.15
-/// ```
-const LUNG_MAX = 323.15
-
-/// Below this, breathing damages a Zrilian's lungs: 253.15 K (-20 °C).
-///
-/// ```solder
-/// temperature.ZRILIAN_LUNG_MIN // => 253.15
-/// ```
-const ZRILIAN_LUNG_MIN = 253.15
-
-/// Above this, breathing damages a Zrilian's lungs: 353.15 K (80 °C).
-///
-/// ```solder
-/// temperature.ZRILIAN_LUNG_MAX // => 353.15
-/// ```
-const ZRILIAN_LUNG_MAX = 353.15
-
-/// The lowest temperature a suit can be set to, 273.15 K.
-///
-/// ```solder
-/// temperature.SUIT_MIN // => 273.15
-/// ```
-const SUIT_MIN = 273.15
-
-/// The highest temperature a suit can be set to, 333.15 K.
-///
-/// ```solder
-/// temperature.SUIT_MAX // => 333.15
-/// ```
-const SUIT_MAX = 333.15
-
-/// Converts kelvin to degrees Celsius.
+/// Converts kelvin to degrees Celsius, for example for a display.
 ///
 /// ```solder
 /// temperature.toCelsius(300) // => 26.85
 /// ```
 fn toCelsius(kelvin: num): num = kelvin - ZERO_CELSIUS
-
-/// Converts degrees Celsius to kelvin.
-///
-/// ```solder
-/// temperature.fromCelsius(20) // => 293.15
-/// ```
-fn fromCelsius(celsius: num): num = celsius + ZERO_CELSIUS
-
-/// Converts kelvin to degrees Fahrenheit.
-///
-/// ```solder
-/// temperature.toFahrenheit(273.15) // => 32
-/// ```
-fn toFahrenheit(kelvin: num): num = (kelvin - ZERO_CELSIUS) * 1.8 + 32
-
-/// Converts degrees Fahrenheit to kelvin.
-///
-/// ```solder
-/// temperature.fromFahrenheit(212) // => 373.15
-/// ```
-fn fromFahrenheit(fahrenheit: num): num = (fahrenheit - 32) / 1.8 + ZERO_CELSIUS
-
-/// Converts kelvin to degrees Rankine.
-///
-/// ```solder
-/// temperature.toRankine(100) // => 180
-/// ```
-fn toRankine(kelvin: num): num = kelvin * 1.8
-
-/// Converts degrees Rankine to kelvin.
-///
-/// ```solder
-/// temperature.fromRankine(180) // => 100
-/// ```
-fn fromRankine(rankine: num): num = rankine / 1.8
-
-/// Converts degrees Celsius to degrees Fahrenheit.
-///
-/// ```solder
-/// temperature.celsiusToFahrenheit(100) // => 212
-/// ```
-fn celsiusToFahrenheit(celsius: num): num = celsius * 1.8 + 32
-
-/// Converts degrees Fahrenheit to degrees Celsius.
-///
-/// ```solder
-/// temperature.fahrenheitToCelsius(-40) // => -40
-/// ```
-fn fahrenheitToCelsius(fahrenheit: num): num = (fahrenheit - 32) / 1.8
-
-/// Converts a temperature difference in kelvin (or °C) to a difference in °F.
-///
-/// ```solder
-/// temperature.deltaToFahrenheit(10) // => 18
-/// ```
-fn deltaToFahrenheit(kelvin: num): num = kelvin * 1.8
-
-/// Whether a human can breathe air of this temperature without lung damage.
-///
-/// ```solder
-/// temperature.isBreathable(293.15) // => true
-/// temperature.isBreathable(330) // => false
-/// ```
-fn isBreathable(kelvin: num): bool = kelvin >= LUNG_MIN and kelvin <= LUNG_MAX
-
-/// Whether water freezes at this temperature.
-///
-/// ```solder
-/// temperature.isFreezing(270) // => true
-/// ```
-fn isFreezing(kelvin: num): bool = kelvin <= WATER_FREEZING
-
-/// The game's status color for a temperature: red below -10 °C or above 80 °C,
-/// orange below 0 °C or above 50 °C, green otherwise.
-///
-/// ```solder
-/// temperature.statusColor(293.15) == Color.Green // => true
-/// temperature.statusColor(330) == Color.Orange // => true
-/// ```
-fn statusColor(kelvin: num): Color {
-  if kelvin < 263.15 or kelvin > 353.15 {
-    Color.Red
-  } else if kelvin < 273.15 or kelvin > 323.15 {
-    Color.Orange
-  } else {
-    Color.Green
-  }
-}

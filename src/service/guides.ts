@@ -179,7 +179,7 @@ Structs work as loop state, in arrays, in tuples and in other structs. Field typ
 import std.math
 import std.temperature as t
 import std.atmos.isBreathable
-import std.control.{latch, smooth}
+import std.control.{deadband, risingEdge}
 import std.time.*
 
 device room: GasSensor at d0

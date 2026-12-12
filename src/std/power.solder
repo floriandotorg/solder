@@ -1,8 +1,7 @@
-//! Power and energy: units, battery capacities, charge and runtime estimates.
+//! Battery and generator management, the most common IC10 program: read the charge,
+//! compare generation with demand, and start a backup generator with hysteresis.
 //!
-//! The game's power values are joules per tick (0.5 s), not watts: a device that
-//! "uses 100" draws 100 J every tick, which is 200 W. Battery charge is stored in
-//! joules. These helpers convert between the two views.
+//! The game's power values are joules per tick (0.5 s), not watts.
 //!
 //! ```solder
 //! import std.power
@@ -10,144 +9,31 @@
 //! device battery: Battery at d0
 //! device generator: SolidFuelGenerator at d1
 //!
-//! fn main() {
-//!   generator.On <- power.chargeRatio(battery) < 0.3
+//! fn main(running: bool = false) {
+//!   let on = power.backupGenerator(running, power.chargeRatio(battery), 0.2, 0.9)
+//!   generator.On <- on
 //!   yield
-//!   main()
+//!   main(on)
 //! }
 //! ```
 
-/// Capacity of a station battery (`StructureBattery`) in joules.
-///
-/// ```solder
-/// power.STATION_BATTERY // => 3600000
-/// ```
-const STATION_BATTERY = 3600000
-
-/// Capacity of a large station battery (`StructureBatteryLarge`) in joules.
-///
-/// ```solder
-/// power.STATION_BATTERY_LARGE // => 9000001
-/// ```
-const STATION_BATTERY_LARGE = 9000001
-
-/// Capacity of a small station battery (`StructureBatterySmall`) in joules.
-///
-/// ```solder
-/// power.STATION_BATTERY_SMALL // => 1800000
-/// ```
-const STATION_BATTERY_SMALL = 1800000
-
-/// Capacity of a small battery cell in joules.
-///
-/// ```solder
-/// power.CELL // => 36000
-/// ```
-const CELL = 36000
-
-/// Capacity of a large battery cell in joules.
-///
-/// ```solder
-/// power.CELL_LARGE // => 288000
-/// ```
-const CELL_LARGE = 288000
-
-/// Capacity of a nuclear battery cell in joules.
-///
-/// ```solder
-/// power.CELL_NUCLEAR // => 2304000
-/// ```
-const CELL_NUCLEAR = 2304000
-
-/// The most a standard solar panel generates per tick.
-///
-/// ```solder
-/// power.SOLAR_PANEL_MAX // => 500
-/// ```
-const SOLAR_PANEL_MAX = 500
-
-/// What a solid fuel generator produces per tick.
-///
-/// ```solder
-/// power.SOLID_FUEL_GENERATOR // => 20000
-/// ```
-const SOLID_FUEL_GENERATOR = 20000
-
-/// Converts a per-tick power value from the game to watts.
-///
-/// ```solder
-/// power.toWatts(100) // => 200
-/// ```
-fn toWatts(perTick: num): num = perTick * 2
-
-/// Converts watts to the game's per-tick power value.
-///
-/// ```solder
-/// power.fromWatts(1000) // => 500
-/// ```
-fn fromWatts(watts: num): num = watts / 2
-
-/// Converts watts to kilowatts.
-///
-/// ```solder
-/// power.kilowatts(2500) // => 2.5
-/// ```
-fn kilowatts(watts: num): num = watts / 1000
-
-/// Converts joules to kilowatt hours.
-///
-/// ```solder
-/// power.toKilowattHours(3600000) // => 1
-/// ```
-fn toKilowattHours(joules: num): num = joules / 3600000
-
-/// Converts kilowatt hours to joules.
-///
-/// ```solder
-/// power.fromKilowattHours(2.5) // => 9000000
-/// ```
-fn fromKilowattHours(kwh: num): num = kwh * 3600000
-
-/// How many ticks a stored charge lasts at a given drain per tick.
-///
-/// ```solder
-/// power.ticksLeft(36000, 100) // => 360
-/// ```
-fn ticksLeft(charge: num, drainPerTick: num): num = charge / drainPerTick
-
-/// How many seconds a stored charge lasts at a given drain per tick.
-///
-/// ```solder
-/// power.secondsLeft(36000, 100) // => 180
-/// ```
-fn secondsLeft(charge: num, drainPerTick: num): num = charge / drainPerTick / 2
-
-/// How many ticks it takes to fill a battery from `charge` to `capacity` with a net
-/// gain per tick.
-///
-/// ```solder
-/// power.ticksToFull(1000, 36000, 500) // => 70
-/// ```
-fn ticksToFull(charge: num, capacity: num, gainPerTick: num): num = (capacity - charge) / gainPerTick
-
-/// The charge of a battery as a fraction from 0 to 1. Works with any device that has
-/// `Charge` and `Maximum`.
+/// The charge of a battery as a fraction from 0 to 1 (its `Ratio`).
 ///
 /// ```solder
 /// import std.power
 /// device battery: Battery at d0
 /// fn main() { self.Setting <- power.chargeRatio(battery) }
 /// ```
-fn chargeRatio(battery): num = battery.Charge / battery.Maximum
+fn chargeRatio(battery): num = battery.Ratio
 
-/// The total charge of all batteries of a type on the network as a fraction from 0 to 1.
+/// The average charge of all batteries of a type on the network, from 0 to 1.
 ///
 /// ```solder
 /// import std.power
 /// devices batteries: Battery
 /// fn main() { self.Setting <- power.networkCharge(batteries) }
 /// ```
-fn networkCharge(batteries): num = batteries.Charge.sum / batteries.Maximum.sum
+fn networkCharge(batteries): num = batteries.Ratio.avg
 
 /// Whether more power is generated than consumed.
 ///

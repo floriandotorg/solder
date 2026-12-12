@@ -1,9 +1,9 @@
-//! Atmospherics: pressure units, the ideal gas law as the game computes it, partial
-//! pressures, breathability, and the phase change curves of every gas.
+//! Atmospherics as the game computes it: the ideal gas law with the game's own gas
+//! constant, partial pressures, breathability, gas mixer settings, mixing temperatures,
+//! and the phase change curves of every gas.
 //!
-//! The game measures pressure in kPa, temperature in K, volume in litres and
-//! amounts in moles. All constants and curves come from the game code, so results
-//! match what the simulation does (including its own gas constant, 8.3144).
+//! The game measures pressure in kPa, temperature in K, volume in litres and amounts
+//! in moles. All constants and curves come from the game code.
 //!
 //! ```solder
 //! import std.atmos
@@ -32,14 +32,6 @@ const R = 8.3144
 /// atmos.ONE_ATMOSPHERE // => 101.325
 /// ```
 const ONE_ATMOSPHERE = 101.325
-
-/// The Armstrong limit, 6.3 kPa. Below it no liquid can exist and the game treats
-/// the pressure as critically low.
-///
-/// ```solder
-/// atmos.ARMSTRONG_LIMIT // => 6.3
-/// ```
-const ARMSTRONG_LIMIT = 6.3
 
 /// The oxygen partial pressure a human needs for full lung efficiency, 16 kPa.
 ///
@@ -84,103 +76,12 @@ const SAFE_PRESSURE_MIN = 20
 /// ```
 const SAFE_PRESSURE_MAX = 607.95
 
-/// Below this pressure a human cannot breathe at all, 0.5 kPa.
-///
-/// ```solder
-/// atmos.NO_BREATHING // => 0.5
-/// ```
-const NO_BREATHING = 0.5
-
 /// The pressure at which a gas pipe bursts, 60795 kPa.
 ///
 /// ```solder
 /// atmos.GAS_PIPE_MAX // => 60795
 /// ```
 const GAS_PIPE_MAX = 60795
-
-/// The pressure at which a liquid pipe bursts, 6079.5 kPa.
-///
-/// ```solder
-/// atmos.LIQUID_PIPE_MAX // => 6079.5
-/// ```
-const LIQUID_PIPE_MAX = 6079.5
-
-/// The safe pressure of a pipe network that contains a gas tank storage or suit storage, 8106 kPa.
-///
-/// ```solder
-/// atmos.TANK_NETWORK_SAFE // => 8106
-/// ```
-const TANK_NETWORK_SAFE = 8106
-
-/// The volume of one gas pipe segment, 10 litres.
-///
-/// ```solder
-/// atmos.GAS_PIPE_VOLUME // => 10
-/// ```
-const GAS_PIPE_VOLUME = 10
-
-/// The volume of one liquid pipe segment, 20 litres.
-///
-/// ```solder
-/// atmos.LIQUID_PIPE_VOLUME // => 20
-/// ```
-const LIQUID_PIPE_VOLUME = 20
-
-/// The volume of one world grid cell (a room tile), 8000 litres.
-///
-/// ```solder
-/// atmos.GRID_VOLUME // => 8000
-/// ```
-const GRID_VOLUME = 8000
-
-/// Converts kPa to atmospheres.
-///
-/// ```solder
-/// atmos.toAtmospheres(202.65) // => 2
-/// ```
-fn toAtmospheres(kpa: num): num = kpa / ONE_ATMOSPHERE
-
-/// Converts atmospheres to kPa.
-///
-/// ```solder
-/// atmos.fromAtmospheres(1) // => 101.325
-/// ```
-fn fromAtmospheres(atm: num): num = atm * ONE_ATMOSPHERE
-
-/// Converts kPa to bar.
-///
-/// ```solder
-/// atmos.toBar(250) // => 2.5
-/// ```
-fn toBar(kpa: num): num = kpa / 100
-
-/// Converts bar to kPa.
-///
-/// ```solder
-/// atmos.fromBar(1.5) // => 150
-/// ```
-fn fromBar(bar: num): num = bar * 100
-
-/// Converts kPa to pounds per square inch.
-///
-/// ```solder
-/// atmos.toPsi(101.325) // => 14.695948775513449
-/// ```
-fn toPsi(kpa: num): num = kpa / 6.894757293168361
-
-/// Converts pounds per square inch to kPa.
-///
-/// ```solder
-/// atmos.fromPsi(14.695948775513449) // => 101.325
-/// ```
-fn fromPsi(psi: num): num = psi * 6.894757293168361
-
-/// Converts kPa to millimetres of mercury.
-///
-/// ```solder
-/// atmos.toMmHg(101.325) // => 760
-/// ```
-fn toMmHg(kpa: num): num = kpa * 760 / ONE_ATMOSPHERE
 
 /// The amount of gas in moles for a pressure (kPa), volume (L) and temperature (K): `n = pV / (RT)`.
 ///
@@ -203,13 +104,6 @@ fn pressure(n: num, volume: num, temperature: num): num = n * R * temperature / 
 /// ```
 fn temperatureOf(pressure: num, volume: num, n: num): num = pressure * volume / (n * R)
 
-/// The volume in litres that `n` moles take at `pressure` kPa and `temperature` K.
-///
-/// ```solder
-/// atmos.volumeOf(100, 249.432, 300) // => 1000
-/// ```
-fn volumeOf(n: num, pressure: num, temperature: num): num = n * R * temperature / pressure
-
 /// How many moles must be added to a volume to raise its pressure to `target` kPa
 /// at constant temperature. Negative means moles must be removed.
 ///
@@ -225,34 +119,12 @@ fn molesToReach(current: num, target: num, volume: num, temperature: num): num =
 /// ```
 fn partialPressure(total: num, ratio: num): num = total * ratio
 
-/// The ratio a gas needs in a mixture to reach a given partial pressure.
-///
-/// ```solder
-/// atmos.ratioFor(16, 80) // => 0.2
-/// ```
-fn ratioFor(partial: num, total: num): num = partial / total
-
-/// The temperature after mixing two gas amounts with the same specific heat.
-/// Each amount is given as moles and temperature.
-///
-/// ```solder
-/// atmos.mixTemperature(10, 300, 30, 200) // => 225
-/// ```
-fn mixTemperature(n1: num, t1: num, n2: num, t2: num): num = (n1 * t1 + n2 * t2) / (n1 + n2)
-
 /// The temperature after mixing two gases with different specific heats (J/(mol K)).
 ///
 /// ```solder
 /// atmos.mixTemperatureWith(1, 400, 21.1, 1, 300, 72) // => 322.66380236305047
 /// ```
 fn mixTemperatureWith(n1: num, t1: num, heat1: num, n2: num, t2: num, heat2: num): num = (n1 * heat1 * t1 + n2 * heat2 * t2) / (n1 * heat1 + n2 * heat2)
-
-/// The thermal energy of a gas amount in joules, as the game computes it: `T * Cp * n`.
-///
-/// ```solder
-/// atmos.energy(300, atmos.specificHeat(GasType.Oxygen), 10) // => 63300
-/// ```
-fn energy(temperature: num, heat: num, n: num): num = temperature * heat * n
 
 /// The specific heat in J/(mol K) the game uses for a gas.
 ///
@@ -388,26 +260,6 @@ fn condenses(gas: GasType, pressure: num, temperature: num): bool {
   pressure >= lowest and temperature < condensationTemperature(gas, pressure)
 }
 
-/// Whether a substance freezes at this temperature.
-///
-/// ```solder
-/// atmos.freezes(GasType.Water, 270) // => true
-/// ```
-fn freezes(gas: GasType, temperature: num): bool = temperature <= liquidRange(gas)._0
-
-/// The temperature in K at which a fuel ignites on its own, or `nan` if it does not.
-/// Nitrous oxide lowers this by 250 K and ozone by 150 K (when at least 1 mol is present).
-///
-/// ```solder
-/// atmos.autoIgnition(GasType.Methane) // => 573.15
-/// ```
-fn autoIgnition(gas: GasType): num = match gas {
-  GasType.Methane | GasType.Hydrogen => 573.15,
-  GasType.LiquidAlcohol => 673.15,
-  GasType.Hydrazine => 520.81,
-  _ => 0 / 0,
-}
-
 /// The oxygen partial pressure in kPa measured by a gas sensor (or any device with
 /// `Pressure` and `RatioOxygen`).
 ///
@@ -453,28 +305,27 @@ fn isBreathable(sensor): bool {
   p >= SAFE_PRESSURE_MIN and p <= SAFE_PRESSURE_MAX and p * sensor.RatioOxygen >= MIN_OXYGEN and t >= 263.15 and t <= 323.15 and toxins(sensor) < TOXIN_DAMAGE and p * sensor.RatioNitrousOxide <= N2O_LIMIT
 }
 
-/// Lung efficiency for an oxygen partial pressure in kPa, as the game computes it:
-/// `clamp(ppO2 / 16, 0, 1.5)`. 1 means full efficiency.
+/// The gas mixer `Setting` (0 to 100) that gives a mixture with the mole fraction `ratio`
+/// from input 1. Gas flows by volume, so the colder input carries more moles; this
+/// formula corrects for that. Both inputs need the same pressure.
 ///
 /// ```solder
-/// atmos.lungEfficiency(8) // => 0.5
-/// atmos.lungEfficiency(40) // => 1.5
+/// atmos.mixerSetting(0.5, 300, 300) // => 50
+/// atmos.mixerSetting(0.5, 300, 150) // => 66.66666666666667
 /// ```
-fn lungEfficiency(oxygenPressure: num): num = clamp(oxygenPressure / MIN_OXYGEN, 0, 1.5)
+///
+/// Fuel needs two parts volatiles to one part oxygen: with volatiles on input 1,
+///
+/// ```solder
+/// atmos.mixerSetting(2 / 3, 250, 250) // => 66.66666666666667
+/// ```
+fn mixerSetting(ratio: num, temperature1: num, temperature2: num): num = 100 * ratio * temperature1 / (ratio * temperature1 + (1 - ratio) * temperature2)
 
-/// The game's status color for a room pressure in kPa: red below 6.3 or above 607.95,
-/// orange below 20 or above 303.975, green otherwise.
+/// The gas mixer `Setting` (0 to 100) that mixes two inputs of the same gas to the
+/// `target` temperature. Both inputs need the same pressure, and the target must lie
+/// between the two input temperatures.
 ///
 /// ```solder
-/// atmos.pressureColor(101.325) == Color.Green // => true
-/// atmos.pressureColor(10) == Color.Orange // => true
+/// atmos.mixerSettingForTemperature(200, 400, 300) // => 33.333333333333336
 /// ```
-fn pressureColor(kpa: num): Color {
-  if kpa < ARMSTRONG_LIMIT or kpa > SAFE_PRESSURE_MAX {
-    Color.Red
-  } else if kpa < SAFE_PRESSURE_MIN or kpa > SAFE_PRESSURE_MAX / 2 {
-    Color.Orange
-  } else {
-    Color.Green
-  }
-}
+fn mixerSettingForTemperature(temperature1: num, temperature2: num, target: num): num = 100 * temperature1 * (temperature2 - target) / (target * (temperature2 - temperature1))

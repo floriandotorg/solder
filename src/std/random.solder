@@ -4,11 +4,11 @@
 //! ```solder
 //! import std.random
 //!
-//! devices leds: ConsoleLED5
+//! devices lights: FlashingLight
 //!
 //! fn main() {
-//!   leds.Color <- random.color()
-//!   sleep 1
+//!   lights.On <- random.chance(0.3)
+//!   sleep random.integer(1, 5)
 //!   main()
 //! }
 //! ```
@@ -37,44 +37,3 @@ fn integer(lo: num, hi: num): num = floor(lo + rand() * (hi - lo + 1))
 /// fn main() { lights.On <- random.chance(0.1) }
 /// ```
 fn chance(probability: num): bool = rand() < probability
-
-/// A coin flip.
-///
-/// ```solder
-/// import std.random
-/// devices lights: WallLight
-/// fn main() { lights.On <- random.coin() }
-/// ```
-fn coin(): bool = rand() < 0.5
-
-/// A random sign, -1 or 1.
-///
-/// ```solder
-/// import std.random
-/// fn main() { self.Setting <- random.sign() }
-/// ```
-fn sign(): num = if rand() < 0.5 { -1 } else { 1 }
-
-/// A random value near `center`, at most `spread` away in either direction.
-///
-/// ```solder
-/// import std.random
-/// fn main() { self.Setting <- random.jitter(100, 5) }
-/// ```
-fn jitter(center: num, spread: num): num = center + (rand() * 2 - 1) * spread
-
-/// A random bright color: red, orange, yellow, green, blue or purple.
-///
-/// ```solder
-/// import std.random
-/// devices leds: ConsoleLED5
-/// fn main() { leds.Color <- random.color() }
-/// ```
-fn color(): Color = match floor(rand() * 6) {
-  0 => Color.Red,
-  1 => Color.Orange,
-  2 => Color.Yellow,
-  3 => Color.Green,
-  4 => Color.Blue,
-  _ => Color.Purple,
-}

@@ -1,0 +1,62 @@
+//! Instructions for the Logic Sorter. A logic sorter decides where each item goes by
+//! the instructions in its memory: an item that matches any filter goes to the second
+//! output. Write instructions with `sorter.mem(index) <- instruction`.
+//!
+//! The encoding is taken from the game code: the instruction type in the lowest byte,
+//! then the prefab hash, or the comparison and the value.
+//!
+//! ```solder
+//! import std.sorter
+//! import std.items
+//!
+//! device logicSorter: LogicSorter at d0
+//!
+//! fn main() {
+//!   logicSorter.mem(0) <- sorter.matchHash(items.IRON_ORE)
+//!   logicSorter.mem(1) <- sorter.matchHash(items.COPPER_ORE)
+//!   logicSorter.mem(2) <- sorter.matchClass(SortingClass.Ores)
+//! }
+//! ```
+
+/// An instruction that matches items with this prefab hash.
+///
+/// ```solder
+/// sorter.matchHash(5) // => 1281
+/// sorter.matchHash(-1) // => 1099511627521
+/// ```
+fn matchHash(prefabHash: num): num = ((prefabHash & 0xFFFFFFFF) << 8) | num(SorterInstruction.FilterPrefabHashEquals)
+
+/// An instruction that matches every item except those with this prefab hash.
+///
+/// ```solder
+/// sorter.skipHash(5) // => 1282
+/// ```
+fn skipHash(prefabHash: num): num = ((prefabHash & 0xFFFFFFFF) << 8) | num(SorterInstruction.FilterPrefabHashNotEquals)
+
+/// An instruction that matches items of a sorting class, such as `SortingClass.Ores`.
+///
+/// ```solder
+/// sorter.matchClass(SortingClass.Ores) == (num(SortingClass.Ores) << 16) + 3 // => true
+/// ```
+fn matchClass(class: SortingClass): num = (num(class) << 16) | (num(ConditionOperation.Equals) << 8) | num(SorterInstruction.FilterSortingClassCompare)
+
+/// An instruction that matches items that fit a slot type, such as `SlotClass.Ore`.
+///
+/// ```solder
+/// sorter.matchSlotType(SlotClass.Ore) == (num(SlotClass.Ore) << 16) + 4 // => true
+/// ```
+fn matchSlotType(slotType: SlotClass): num = (num(slotType) << 16) | (num(ConditionOperation.Equals) << 8) | num(SorterInstruction.FilterSlotTypeCompare)
+
+/// An instruction that matches stacks with more than `quantity` items.
+///
+/// ```solder
+/// sorter.moreThan(10) // => 655621
+/// ```
+fn moreThan(quantity: num): num = (quantity << 16) | (num(ConditionOperation.Greater) << 8) | num(SorterInstruction.FilterQuantityCompare)
+
+/// An instruction that matches stacks with fewer than `quantity` items.
+///
+/// ```solder
+/// sorter.fewerThan(10) // => 655877
+/// ```
+fn fewerThan(quantity: num): num = (quantity << 16) | (num(ConditionOperation.Less) << 8) | num(SorterInstruction.FilterQuantityCompare)

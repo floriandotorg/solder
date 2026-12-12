@@ -54,40 +54,12 @@ fn level(ratio: num): Color {
   }
 }
 
-/// A temperature in K as a color: blue when colder than `cold`, red when hotter than
-/// `hot`, green in between.
+/// A warning color for a value with two thresholds: green below `warning`, orange from
+/// `warning`, red from `alarm`. The most common display color rule.
 ///
 /// ```solder
-/// color.heat(250, 273.15, 323.15) == Color.Blue // => true
-/// color.heat(293.15, 273.15, 323.15) == Color.Green // => true
+/// color.threshold(50, 80, 95) == Color.Green // => true
+/// color.threshold(85, 80, 95) == Color.Orange // => true
+/// color.threshold(99, 80, 95) == Color.Red // => true
 /// ```
-fn heat(kelvin: num, cold: num, hot: num): Color = if kelvin < cold { Color.Blue } else if kelvin > hot { Color.Red } else { Color.Green }
-
-/// Cycles through the rainbow colors red, orange, yellow, green, blue, purple by index.
-///
-/// ```solder
-/// color.rainbow(2) == Color.Yellow // => true
-/// color.rainbow(7) == Color.Orange // => true
-/// ```
-fn rainbow(index: num): Color = match index % 6 {
-  0 => Color.Red,
-  1 => Color.Orange,
-  2 => Color.Yellow,
-  3 => Color.Green,
-  4 => Color.Blue,
-  _ => Color.Purple,
-}
-
-/// Picks one of two colors.
-///
-/// ```solder
-/// color.pick(true, Color.White, Color.Black) == Color.White // => true
-/// ```
-fn pick(condition: bool, whenTrue: Color, whenFalse: Color): Color = if condition { whenTrue } else { whenFalse }
-
-/// The numeric value the game uses for a color, for writing to `Setting` or memory.
-///
-/// ```solder
-/// color.code(Color.Red) // => 4
-/// ```
-fn code(c: Color): num = num(c)
+fn threshold(value: num, warning: num, alarm: num): Color = if value >= alarm { Color.Red } else if value >= warning { Color.Orange } else { Color.Green }
