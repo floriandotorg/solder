@@ -12,7 +12,6 @@ fn main(count: num = 0) {
   } else {
     vent.On <- false
   }
-  vent.Temperature <- 10
   let next = if count >= 9 { 0 } else { count + 1 }
   self.Setting <- next
   yield
