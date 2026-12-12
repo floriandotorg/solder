@@ -230,3 +230,17 @@ impl V {
     expect(() => compile("impl Nope {\n  fn f() = 1\n}\nfn main() { }")).toThrow(/no struct Nope is declared/);
   });
 });
+
+describe("compound constants", () => {
+  test("constants can be structs, tuples and arrays", () => {
+    const prelude = "struct P { x: num, y: num }\nconst HOME = P(3, 4)\nconst PAIR = (1, HOME)\nconst LEVELS = [10, 20, 30].map(fn(v) => v * 2)";
+    expect(evaluate("HOME.x + PAIR._1.y + LEVELS[2]", prelude)).toBe("67");
+  });
+
+  test("library vectors as constants and in runtime math", () => {
+    expect(evaluate("ORIGIN.distance(vector.Vec3(2, 3, 6))", "import std.vector\nconst ORIGIN = vector.Vec3.zero()")).toBe("7");
+    const source = "import std.vector.{Vec2}\ndevice s: GasSensor at d0\nfn main() {\n  let v = Vec2(s.Pressure, s.Temperature)\n  self.Setting <- (v * 2 - Vec2(1, 1)).dot(Vec2(1, 0))\n}";
+    const handWritten = "device s: GasSensor at d0\nfn main() {\n  self.Setting <- (s.Pressure * 2 - 1) * 1 + (s.Temperature * 2 - 1) * 0\n}";
+    expect(compile(source).lines).toBe(compile(handWritten).lines);
+  });
+});

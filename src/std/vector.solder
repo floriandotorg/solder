@@ -1,0 +1,395 @@
+//! 2D and 3D vectors with the usual vector math: arithmetic with operators, dot and
+//! cross products, lengths, distances, normalizing, rotating, interpolating and
+//! projecting.
+//!
+//! Vectors are structs, so they cost nothing by themselves: every component is a plain
+//! number and every operation compiles to the arithmetic you would write by hand.
+//! Angles are in degrees.
+//!
+//! ```solder
+//! import std.vector.{Vec3}
+//!
+//! device robot: Robot at d0
+//! device display: ConsoleLED5 at d1
+//!
+//! const HOME = Vec3(120, 4, -35)
+//!
+//! fn main() {
+//!   let position = Vec3(robot.PositionX, robot.PositionY, robot.PositionZ)
+//!   let velocity = Vec3(robot.VelocityX, robot.VelocityY, robot.VelocityZ)
+//!   display.Setting <- if velocity.length() > 0.1 { position.distance(HOME) } else { 0 }
+//!   yield
+//!   main()
+//! }
+//! ```
+
+/// A vector in the plane with components `x` and `y`. Supports `+`, `-`, `*` and `/`
+/// with numbers, unary `-` and `==`.
+///
+/// ```solder
+/// vector.Vec2(3, 4).length() // => 5
+/// (vector.Vec2(1, 2) + vector.Vec2(3, 4)).y // => 6
+/// (2 * vector.Vec2(1, 2)).y // => 4
+/// ```
+struct Vec2 { x: num, y: num }
+
+impl Vec2 {
+  /// The zero vector `(0, 0)`.
+  ///
+  /// ```solder
+  /// vector.Vec2.zero().length() // => 0
+  /// ```
+  fn zero(): Vec2 = Vec2(0, 0)
+
+  /// A vector of the given length pointing at an angle in degrees, counterclockwise from the x axis.
+  ///
+  /// ```solder
+  /// vector.Vec2.fromAngle(90).y // => 1
+  /// vector.Vec2.fromAngle(0, 5).x // => 5
+  /// ```
+  fn fromAngle(degrees: num, length: num = 1): Vec2 = Vec2(length * cos(degrees * 0.017453292519943295), length * sin(degrees * 0.017453292519943295))
+
+  /// The sum of two vectors. Also available as `a + b`.
+  ///
+  /// ```solder
+  /// vector.Vec2(1, 2).add(vector.Vec2(3, 4)).x // => 4
+  /// ```
+  fn add(self, other: Vec2): Vec2 = Vec2(self.x + other.x, self.y + other.y)
+
+  /// The difference of two vectors. Also available as `a - b`.
+  ///
+  /// ```solder
+  /// (vector.Vec2(5, 5) - vector.Vec2(1, 2)).y // => 3
+  /// ```
+  fn sub(self, other: Vec2): Vec2 = Vec2(self.x - other.x, self.y - other.y)
+
+  /// The vector scaled by a number. Also available as `v * k` and `k * v`.
+  ///
+  /// ```solder
+  /// (vector.Vec2(1, 2) * 3).y // => 6
+  /// ```
+  fn mul(self, k: num): Vec2 = Vec2(self.x * k, self.y * k)
+
+  /// The vector scaled by a number on the left, as in `k * v`.
+  ///
+  /// ```solder
+  /// (3 * vector.Vec2(1, 2)).x // => 3
+  /// ```
+  fn rmul(self, k: num): Vec2 = Vec2(self.x * k, self.y * k)
+
+  /// The vector divided by a number. Also available as `v / k`.
+  ///
+  /// ```solder
+  /// (vector.Vec2(4, 8) / 4).y // => 2
+  /// ```
+  fn div(self, k: num): Vec2 = Vec2(self.x / k, self.y / k)
+
+  /// The vector pointing the other way. Also available as `-v`.
+  ///
+  /// ```solder
+  /// (-vector.Vec2(1, -2)).y // => 2
+  /// ```
+  fn neg(self): Vec2 = Vec2(-self.x, -self.y)
+
+  /// The dot product: positive when both point the same way, 0 when perpendicular.
+  ///
+  /// ```solder
+  /// vector.Vec2(1, 2).dot(vector.Vec2(3, 4)) // => 11
+  /// ```
+  fn dot(self, other: Vec2): num = self.x * other.x + self.y * other.y
+
+  /// The z component of the 3D cross product: positive if `other` is counterclockwise from this vector.
+  ///
+  /// ```solder
+  /// vector.Vec2(1, 0).cross(vector.Vec2(0, 1)) // => 1
+  /// ```
+  fn cross(self, other: Vec2): num = self.x * other.y - self.y * other.x
+
+  /// The length (magnitude) of the vector.
+  ///
+  /// ```solder
+  /// vector.Vec2(6, 8).length() // => 10
+  /// ```
+  fn length(self): num = sqrt(self.x * self.x + self.y * self.y)
+
+  /// The squared length. Cheaper than `length` when you only compare distances.
+  ///
+  /// ```solder
+  /// vector.Vec2(3, 4).lengthSquared() // => 25
+  /// ```
+  fn lengthSquared(self): num = self.x * self.x + self.y * self.y
+
+  /// The distance between two points.
+  ///
+  /// ```solder
+  /// vector.Vec2(1, 1).distance(vector.Vec2(4, 5)) // => 5
+  /// ```
+  fn distance(self, other: Vec2): num = (other - self).length()
+
+  /// The vector scaled to length 1.
+  ///
+  /// ```solder
+  /// vector.Vec2(3, 4).normalize().x // => 0.6
+  /// ```
+  fn normalize(self): Vec2 = self / self.length()
+
+  /// The angle of the vector in degrees, counterclockwise from the x axis, from -180 to 180.
+  ///
+  /// ```solder
+  /// vector.Vec2(-1, 1).angle() // => 135
+  /// ```
+  fn angle(self): num = atan2(self.y, self.x) * 57.29577951308232
+
+  /// The signed angle in degrees to turn this vector onto `other`, from -180 to 180.
+  ///
+  /// ```solder
+  /// vector.Vec2(1, 0).angleTo(vector.Vec2(0, -1)) // => -90
+  /// ```
+  fn angleTo(self, other: Vec2): num = atan2(self.cross(other), self.dot(other)) * 57.29577951308232
+
+  /// The vector rotated counterclockwise by `degrees`.
+  ///
+  /// ```solder
+  /// vector.Vec2(1, 0).rotate(90).y // => 1
+  /// ```
+  fn rotate(self, degrees: num): Vec2 {
+    let c = cos(degrees * 0.017453292519943295)
+    let s = sin(degrees * 0.017453292519943295)
+    Vec2(self.x * c - self.y * s, self.x * s + self.y * c)
+  }
+
+  /// The vector turned by 90 degrees counterclockwise.
+  ///
+  /// ```solder
+  /// vector.Vec2(2, 0).perpendicular().y // => 2
+  /// ```
+  fn perpendicular(self): Vec2 = Vec2(-self.y, self.x)
+
+  /// The point between this one and `other`: `t = 0` gives this vector, `t = 1` gives `other`.
+  ///
+  /// ```solder
+  /// vector.Vec2(0, 0).lerp(vector.Vec2(10, 20), 0.25).y // => 5
+  /// ```
+  fn lerp(self, other: Vec2, t: num): Vec2 = self + (other - self) * t
+
+  /// The part of this vector that points along `onto`.
+  ///
+  /// ```solder
+  /// vector.Vec2(3, 4).project(vector.Vec2(2, 0)).x // => 3
+  /// ```
+  fn project(self, onto: Vec2): Vec2 = onto * (self.dot(onto) / onto.lengthSquared())
+
+  /// The vector mirrored at a surface with the given unit normal, like a bouncing ball.
+  ///
+  /// ```solder
+  /// vector.Vec2(1, -1).reflect(vector.Vec2(0, 1)).y // => 1
+  /// ```
+  fn reflect(self, normal: Vec2): Vec2 = self - normal * (2 * self.dot(normal))
+
+  /// The vector shortened to at most `maximum` length, keeping its direction.
+  ///
+  /// ```solder
+  /// vector.Vec2(30, 40).limit(5).x // => 3
+  /// vector.Vec2(3, 4).limit(10).x // => 3
+  /// ```
+  fn limit(self, maximum: num): Vec2 = self * min(1, maximum / self.length())
+
+  /// The componentwise minimum of two vectors.
+  ///
+  /// ```solder
+  /// vector.Vec2(1, 5).min(vector.Vec2(3, 2)).y // => 2
+  /// ```
+  fn min(self, other: Vec2): Vec2 = Vec2(min(self.x, other.x), min(self.y, other.y))
+
+  /// The componentwise maximum of two vectors.
+  ///
+  /// ```solder
+  /// vector.Vec2(1, 5).max(vector.Vec2(3, 2)).x // => 3
+  /// ```
+  fn max(self, other: Vec2): Vec2 = Vec2(max(self.x, other.x), max(self.y, other.y))
+
+  /// The vector with both components made positive.
+  ///
+  /// ```solder
+  /// vector.Vec2(-3, 4).abs().x // => 3
+  /// ```
+  fn abs(self): Vec2 = Vec2(abs(self.x), abs(self.y))
+}
+
+/// A vector in space with components `x`, `y` and `z`. Supports `+`, `-`, `*` and `/`
+/// with numbers, unary `-` and `==`.
+///
+/// ```solder
+/// vector.Vec3(2, 3, 6).length() // => 7
+/// (vector.Vec3(1, 2, 3) + vector.Vec3(1, 1, 1)).z // => 4
+/// ```
+struct Vec3 { x: num, y: num, z: num }
+
+impl Vec3 {
+  /// The zero vector `(0, 0, 0)`.
+  ///
+  /// ```solder
+  /// vector.Vec3.zero().length() // => 0
+  /// ```
+  fn zero(): Vec3 = Vec3(0, 0, 0)
+
+  /// A vector from spherical angles in degrees: `azimuth` turns counterclockwise in the
+  /// x-y plane from the x axis, `elevation` tilts up toward z.
+  ///
+  /// ```solder
+  /// vector.Vec3.fromAngles(90, 0).y // => 1
+  /// vector.Vec3.fromAngles(0, 90, 2).z // => 2
+  /// ```
+  fn fromAngles(azimuth: num, elevation: num, length: num = 1): Vec3 {
+    let a = azimuth * 0.017453292519943295
+    let e = elevation * 0.017453292519943295
+    Vec3(length * cos(e) * cos(a), length * cos(e) * sin(a), length * sin(e))
+  }
+
+  /// The sum of two vectors. Also available as `a + b`.
+  ///
+  /// ```solder
+  /// vector.Vec3(1, 2, 3).add(vector.Vec3(1, 1, 1)).y // => 3
+  /// ```
+  fn add(self, other: Vec3): Vec3 = Vec3(self.x + other.x, self.y + other.y, self.z + other.z)
+
+  /// The difference of two vectors. Also available as `a - b`.
+  ///
+  /// ```solder
+  /// (vector.Vec3(5, 5, 5) - vector.Vec3(1, 2, 3)).z // => 2
+  /// ```
+  fn sub(self, other: Vec3): Vec3 = Vec3(self.x - other.x, self.y - other.y, self.z - other.z)
+
+  /// The vector scaled by a number. Also available as `v * k` and `k * v`.
+  ///
+  /// ```solder
+  /// (vector.Vec3(1, 2, 3) * 2).z // => 6
+  /// ```
+  fn mul(self, k: num): Vec3 = Vec3(self.x * k, self.y * k, self.z * k)
+
+  /// The vector scaled by a number on the left, as in `k * v`.
+  ///
+  /// ```solder
+  /// (2 * vector.Vec3(1, 2, 3)).y // => 4
+  /// ```
+  fn rmul(self, k: num): Vec3 = Vec3(self.x * k, self.y * k, self.z * k)
+
+  /// The vector divided by a number. Also available as `v / k`.
+  ///
+  /// ```solder
+  /// (vector.Vec3(2, 4, 6) / 2).z // => 3
+  /// ```
+  fn div(self, k: num): Vec3 = Vec3(self.x / k, self.y / k, self.z / k)
+
+  /// The vector pointing the other way. Also available as `-v`.
+  ///
+  /// ```solder
+  /// (-vector.Vec3(1, 2, 3)).z // => -3
+  /// ```
+  fn neg(self): Vec3 = Vec3(-self.x, -self.y, -self.z)
+
+  /// The dot product: positive when both point the same way, 0 when perpendicular.
+  ///
+  /// ```solder
+  /// vector.Vec3(1, 2, 3).dot(vector.Vec3(4, 5, 6)) // => 32
+  /// ```
+  fn dot(self, other: Vec3): num = self.x * other.x + self.y * other.y + self.z * other.z
+
+  /// The cross product: a vector perpendicular to both, following the right-hand rule.
+  ///
+  /// ```solder
+  /// vector.Vec3(1, 0, 0).cross(vector.Vec3(0, 1, 0)).z // => 1
+  /// ```
+  fn cross(self, other: Vec3): Vec3 = Vec3(self.y * other.z - self.z * other.y, self.z * other.x - self.x * other.z, self.x * other.y - self.y * other.x)
+
+  /// The length (magnitude) of the vector.
+  ///
+  /// ```solder
+  /// vector.Vec3(1, 2, 2).length() // => 3
+  /// ```
+  fn length(self): num = sqrt(self.x * self.x + self.y * self.y + self.z * self.z)
+
+  /// The squared length. Cheaper than `length` when you only compare distances.
+  ///
+  /// ```solder
+  /// vector.Vec3(1, 2, 2).lengthSquared() // => 9
+  /// ```
+  fn lengthSquared(self): num = self.x * self.x + self.y * self.y + self.z * self.z
+
+  /// The distance between two points.
+  ///
+  /// ```solder
+  /// vector.Vec3(1, 1, 1).distance(vector.Vec3(3, 4, 7)) // => 7
+  /// ```
+  fn distance(self, other: Vec3): num = (other - self).length()
+
+  /// The vector scaled to length 1.
+  ///
+  /// ```solder
+  /// vector.Vec3(0, 3, 4).normalize().z // => 0.8
+  /// ```
+  fn normalize(self): Vec3 = self / self.length()
+
+  /// The angle between two vectors in degrees, from 0 to 180.
+  ///
+  /// ```solder
+  /// vector.Vec3(1, 0, 0).angleTo(vector.Vec3(0, 0, 5)) // => 90
+  /// ```
+  fn angleTo(self, other: Vec3): num = atan2(self.cross(other).length(), self.dot(other)) * 57.29577951308232
+
+  /// The point between this one and `other`: `t = 0` gives this vector, `t = 1` gives `other`.
+  ///
+  /// ```solder
+  /// vector.Vec3(0, 0, 0).lerp(vector.Vec3(10, 20, 30), 0.5).z // => 15
+  /// ```
+  fn lerp(self, other: Vec3, t: num): Vec3 = self + (other - self) * t
+
+  /// The part of this vector that points along `onto`.
+  ///
+  /// ```solder
+  /// vector.Vec3(3, 4, 5).project(vector.Vec3(0, 0, 2)).z // => 5
+  /// ```
+  fn project(self, onto: Vec3): Vec3 = onto * (self.dot(onto) / onto.lengthSquared())
+
+  /// The vector mirrored at a surface with the given unit normal.
+  ///
+  /// ```solder
+  /// vector.Vec3(1, -1, 0).reflect(vector.Vec3(0, 1, 0)).y // => 1
+  /// ```
+  fn reflect(self, normal: Vec3): Vec3 = self - normal * (2 * self.dot(normal))
+
+  /// The vector shortened to at most `maximum` length, keeping its direction.
+  ///
+  /// ```solder
+  /// vector.Vec3(0, 30, 40).limit(5).z // => 4
+  /// ```
+  fn limit(self, maximum: num): Vec3 = self * min(1, maximum / self.length())
+
+  /// The componentwise minimum of two vectors.
+  ///
+  /// ```solder
+  /// vector.Vec3(1, 5, 3).min(vector.Vec3(3, 2, 1)).z // => 1
+  /// ```
+  fn min(self, other: Vec3): Vec3 = Vec3(min(self.x, other.x), min(self.y, other.y), min(self.z, other.z))
+
+  /// The componentwise maximum of two vectors.
+  ///
+  /// ```solder
+  /// vector.Vec3(1, 5, 3).max(vector.Vec3(3, 2, 1)).y // => 5
+  /// ```
+  fn max(self, other: Vec3): Vec3 = Vec3(max(self.x, other.x), max(self.y, other.y), max(self.z, other.z))
+
+  /// The vector with all components made positive.
+  ///
+  /// ```solder
+  /// vector.Vec3(-1, 2, -3).abs().z // => 3
+  /// ```
+  fn abs(self): Vec3 = Vec3(abs(self.x), abs(self.y), abs(self.z))
+
+  /// The x and y components as a 2D vector.
+  ///
+  /// ```solder
+  /// vector.Vec3(1, 2, 3).xy().y // => 2
+  /// ```
+  fn xy(self): Vec2 = Vec2(self.x, self.y)
+}

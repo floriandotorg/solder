@@ -274,7 +274,8 @@ Library functions are inlined where you call them, so an import costs no lines a
 
 | Module | Contents |
 |---|---|
-| `std.math` | Constants (`PI`, `E`, `DEG`, ...), roots, logarithms, hyperbolic and degree-based trigonometry, angle wrapping, interpolation (`remap`, `smoothstep`, ...), rounding to steps, `median3`, integer functions (`gcd`, `factorial`, `isPrime`, ...), 2D vectors |
+| `std.math` | Constants (`PI`, `E`, `DEG`, ...), roots, logarithms, hyperbolic and degree-based trigonometry, angle wrapping, interpolation (`remap`, `smoothstep`, ...), rounding to steps, `median3`, integer functions (`gcd`, `factorial`, `isPrime`, ...) |
+| `std.vector` | `Vec2` and `Vec3` with operators (`a + b`, `2 * v`, `-v`, `==`), `dot`, `cross`, `length`, `distance`, `normalize`, `angle`, `rotate`, `lerp`, `project`, `reflect`, `limit`, componentwise `min`/`max` |
 | `std.temperature` | Kelvin, Celsius, Fahrenheit and Rankine conversion; the game's limits for lungs, suits and water |
 | `std.atmos` | Pressure units, the ideal gas law with the game's gas constant, partial pressures, breathability and toxin checks for a gas sensor, specific heats, and the game's phase change curves for every gas |
 | `std.time` | Ticks and seconds, periodic counters, blink patterns, `waitTicks`, `waitSeconds` |
@@ -288,6 +289,8 @@ Library functions are inlined where you call them, so an import costs no lines a
 | `std.random` | Ranges, whole numbers, chances, coin flips, jitter, random colors |
 
 The game constants (gas constant 8.3144, phase change coefficients, survival limits, plant requirements, battery capacities, pipe limits) were read from the decompiled game code of version 0.2.6429.27802.
+
+Constants can hold structs, tuples and arrays too, as long as everything in them is known at compile time: `const HOME = Vec3(120, 4, -35)`.
 
 Every function has an article with examples in the website's docs panel, next to guides for loops, functions as values, arrays, structs and imports, and articles for every built-in and array method. Every example that shows a result (`math.hypot(3, 4) // => 5`) is executed by the test suite, and every example program is compiled.
 

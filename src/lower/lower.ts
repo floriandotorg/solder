@@ -92,7 +92,7 @@ class Lowerer {
   private readonly modules = new Map<string, ModuleScope | "loading">();
   private readonly enums = new Map<string, UserEnum>();
   private readonly bareVariants = new Map<string, { enumName: string; value: number }[]>();
-  private readonly constCache = new Map<Expr, Extract<CVal, { k: "scalar" }>>();
+  private readonly constCache = new Map<Expr, CVal>();
   private readonly constActive = new Set<Expr>();
   private readonly memo = new Map<string, { entry: Block; params: number }>();
   private readonly active = new Map<number, number>();
@@ -344,22 +344,41 @@ class Lowerer {
   }
 
   private constScalar(expr: Expr, span: Span, env: Env = this.globals): Extract<CVal, { k: "scalar" }> {
+    const v = this.constCompound(expr, span, env);
+    if (v.k !== "scalar") {
+      throw new CompileError("expected a compile-time constant number", span);
+    }
+    return v;
+  }
+
+  private constCompound(expr: Expr, span: Span, env: Env): CVal {
     const saved = this.cur;
     const existing = new Set(this.func.blocks.keys());
     const scratch = this.func.newBlock();
     this.cur = scratch;
     const v = this.value(expr, env);
-    const value = v.k === "scalar" ? (v.op.k === "c" ? v.op.v : evaluateConstant(this.func, scratch.id, v.op)) : undefined;
+    let failed = v.k === "never" || v.k === "unit";
+    const folded = mapOperands(v, (op) => {
+      if (op.k === "c") {
+        return op;
+      }
+      const value = evaluateConstant(this.func, scratch.id, op);
+      if (value === undefined) {
+        failed = true;
+        return op;
+      }
+      return konst(value);
+    });
     for (const id of [...this.func.blocks.keys()]) {
       if (!existing.has(id)) {
         this.func.blocks.delete(id);
       }
     }
     this.cur = saved;
-    if (v.k !== "scalar" || value === undefined) {
+    if (failed) {
       throw new CompileError("expected a compile-time constant", span);
     }
-    return { ...v, op: konst(value) };
+    return folded;
   }
 
   private constValue(expr: Expr, span: Span): number {
@@ -440,7 +459,7 @@ class Lowerer {
     throw new CompileError(`unknown name '${name}'`, span);
   }
 
-  private constant(name: string, expr: Expr, scope: ModuleScope, span: Span): Extract<CVal, { k: "scalar" }> {
+  private constant(name: string, expr: Expr, scope: ModuleScope, span: Span): CVal {
     const cached = this.constCache.get(expr);
     if (cached) {
       return cached;
@@ -450,7 +469,7 @@ class Lowerer {
     }
     this.constActive.add(expr);
     try {
-      const result = this.constScalar(expr, expr.span, scope.env);
+      const result = this.constCompound(expr, expr.span, scope.env);
       this.constCache.set(expr, result);
       return result;
     } finally {
@@ -2001,7 +2020,7 @@ class Lowerer {
           const constant = this.constantPattern(pattern.name, scope);
           if (constant) {
             const value = this.constant(pattern.name, constant.expr, constant.scope, pattern.span);
-            if (subject.k !== "scalar" || subject.ty.k !== value.ty.k) {
+            if (subject.k !== "scalar" || value.k !== "scalar" || subject.ty.k !== value.ty.k) {
               throw new CompileError(`constant pattern ${pattern.name} does not match ${describeValue(subject)}`, pattern.span);
             }
             return this.op("seq", [subject.op, value.op]);
@@ -2176,6 +2195,21 @@ const isSimple = (expr: Expr): boolean => {
       return expr.items.every(isSimple);
     default:
       return false;
+  }
+};
+
+const mapOperands = (value: CVal, f: (op: Operand) => Operand): CVal => {
+  switch (value.k) {
+    case "scalar":
+      return { ...value, op: f(value.op) };
+    case "tuple":
+      return { k: "tuple", items: value.items.map((item) => mapOperands(item, f)) };
+    case "record":
+      return { k: "record", def: value.def, fields: value.fields.map((field) => mapOperands(field, f)) };
+    case "array":
+      return { k: "array", items: value.items.map((item) => mapOperands(item, f)), present: value.present.map(f) };
+    default:
+      return value;
   }
 };
 

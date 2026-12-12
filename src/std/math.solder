@@ -1,6 +1,6 @@
 //! Mathematical constants and functions beyond the built-ins: powers and roots,
 //! logarithms, hyperbolic and degree-based trigonometry, interpolation, rounding,
-//! integer arithmetic and 2D vectors.
+//! and integer arithmetic. Vectors live in `std.vector`.
 //!
 //! Every function is inlined where you call it, so importing this module costs no
 //! lines. Constant arguments are folded away at compile time.
@@ -529,60 +529,3 @@ fn isPrime(n: num): bool = if n < 2 { false } else { primeFrom(n, 2) }
 /// math.triangular(100) // => 5050
 /// ```
 fn triangular(n: num): num = n * (n + 1) / 2
-
-/// The distance between the points `(x1, y1)` and `(x2, y2)`.
-///
-/// ```solder
-/// math.distance(1, 1, 4, 5) // => 5
-/// ```
-fn distance(x1: num, y1: num, x2: num, y2: num): num = hypot(x2 - x1, y2 - y1)
-
-/// The dot product of two 2D vectors.
-///
-/// ```solder
-/// math.dot(1, 2, 3, 4) // => 11
-/// ```
-fn dot(x1: num, y1: num, x2: num, y2: num): num = x1 * x2 + y1 * y2
-
-/// The z component of the cross product of two 2D vectors. Positive if the second
-/// vector is counterclockwise from the first.
-///
-/// ```solder
-/// math.cross(1, 0, 0, 1) // => 1
-/// ```
-fn cross(x1: num, y1: num, x2: num, y2: num): num = x1 * y2 - y1 * x2
-
-/// Scales the vector `(x, y)` to length 1.
-///
-/// ```solder
-/// math.normalize(3, 4)._0 // => 0.6
-/// ```
-fn normalize(x: num, y: num): (num, num) {
-  let length = hypot(x, y)
-  (x / length, y / length)
-}
-
-/// Rotates the vector `(x, y)` counterclockwise by `degrees`.
-///
-/// ```solder
-/// math.rotate(1, 0, 90)._1 // => 1
-/// ```
-fn rotate(x: num, y: num, degrees: num): (num, num) {
-  let c = cosDeg(degrees)
-  let s = sinDeg(degrees)
-  (x * c - y * s, x * s + y * c)
-}
-
-/// Converts polar coordinates (radius, angle in degrees) to `(x, y)`.
-///
-/// ```solder
-/// math.fromPolar(2, 90)._1 // => 2
-/// ```
-fn fromPolar(radius: num, degrees: num): (num, num) = (radius * cosDeg(degrees), radius * sinDeg(degrees))
-
-/// Converts `(x, y)` to polar coordinates `(radius, angle in degrees)`.
-///
-/// ```solder
-/// math.toPolar(0, 3)._1 // => 90
-/// ```
-fn toPolar(x: num, y: num): (num, num) = (hypot(x, y), atan2Deg(y, x))

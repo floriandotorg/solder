@@ -223,3 +223,18 @@ describe("struct methods in the editor", () => {
     expect(hoverAt(text.slice(0, offset) + text.slice(offset + 1), offset)?.signature).toBe("fn length(self): num");
   });
 });
+
+describe("library structs in the editor", () => {
+  test("methods of library vectors with documentation", () => {
+    const options = at("import std.vector.{Vec2}\nfn main() { let v = Vec2(1, 2)\n  v.| }")?.options ?? [];
+    expect(options.map((o) => o.label)).toContain("normalize");
+    expect(options.find((o) => o.label === "dot")?.docId).toBe("std.vector.Vec2.dot");
+    expect(labels("import std.vector\nfn main() { vector.Vec3(1, 2, 3).| }")).toContain("cross");
+    expect(labels("import std.vector.{Vec3}\nfn main() { Vec3.| }")).toContain("fromAngles");
+  });
+});
+
+test("names ending in digits still get member completions", () => {
+  expect(labels("device sensor2: GasSensor at d0\nfn main() { sensor2.| }")).toContain("Temperature");
+  expect(at("fn main() { self.Setting <- 3.| }")).toBeUndefined();
+});

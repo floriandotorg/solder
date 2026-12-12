@@ -413,7 +413,7 @@ export const completeAt = (source: string, offset: number): CompletionResult | u
     return undefined;
   }
   const word = /[A-Za-z_]\w*$/.exec(line)?.[0] ?? "";
-  if (/\d[\w.]*$/.test(line) && word === "") {
+  if (/(^|[^\w.])\d[\w.]*$/.test(line) && word === "") {
     return undefined;
   }
   const from = offset - word.length;
