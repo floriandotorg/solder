@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { AgentSession, type ChatFunction } from "../src/agent/agent";
-import { createAccumulator, createSseParser, type StreamResult } from "../src/agent/openrouter";
+import { createAccumulator, createSseParser, type ChatMessage, type StreamResult } from "../src/agent/openrouter";
 import { LANGUAGE_REFERENCE, systemPrompt } from "../src/agent/prompt";
 import { agentTools, runTool, type AgentContext, type CompileSummary } from "../src/agent/tools";
 import { compile } from "../src/compiler";
@@ -197,4 +197,20 @@ describe("agent loop", () => {
     await expect(run).rejects.toThrow("Stopped");
     expect(session.messages.filter((m) => m.role === "tool").length).toBe(2);
   });
+});
+
+test("a stored conversation continues with the system prompt in front", async () => {
+  const stored: ChatMessage[] = [
+    { role: "user", content: "first" },
+    { role: "assistant", content: "ok" },
+  ];
+  const session = new AgentSession(stored);
+  const seen: string[] = [];
+  const chat: ChatFunction = async ({ messages }) => {
+    seen.push(messages.map((m) => m.role).join(","));
+    return { content: "again", toolCalls: [], finishReason: "stop" };
+  };
+  await session.send("second", { apiKey: "k", model: "m", context: { getSource: () => "", setSource: () => {}, compile: async () => ({ ok: true, lines: 0, chars: 0, code: "" }) }, signal: new AbortController().signal, onEvent: () => {}, chat });
+  expect(seen).toEqual(["system,user,assistant,user"]);
+  expect(stored.map((m) => m.role)).toEqual(["system", "user", "assistant", "user", "assistant"]);
 });

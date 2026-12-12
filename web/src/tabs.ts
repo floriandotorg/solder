@@ -10,6 +10,7 @@ type Tab = { id: string; name: string; state: EditorState; scroll: number };
 
 export type Tabs = {
   activeId: () => string;
+  name: (id: string) => string | undefined;
   source: (id: string) => string | undefined;
   setSource: (id: string, source: string) => void;
   open: (name: string, source: string) => void;
@@ -191,6 +192,7 @@ export const createTabs = ({ bar, view, makeState, emptySource, fallback, confir
 
   return {
     activeId: () => active.id,
+    name: (id) => find(id)?.name,
     source: (id) => {
       const tab = find(id);
       return tab ? stateOf(tab).doc.toString() : undefined;

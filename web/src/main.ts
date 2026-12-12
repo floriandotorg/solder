@@ -520,19 +520,18 @@ const tabs = createTabs({
   onSwitch: () => {
     showCursor(sourceView.state);
     requestCompile();
+    agentPanel.showTab(tabs.activeId());
   },
 });
 
-const agentContext = (): AgentContext => {
-  const id = tabs.activeId();
-  return {
-    getSource: () => tabs.source(id) ?? "",
-    setSource: (next) => (tabs.activeId() === id ? replaceSource(next) : tabs.setSource(id, next)),
-    compile: compileForAgent,
-  };
-};
+const agentContext = (id: string): AgentContext => ({
+  getSource: () => tabs.source(id) ?? "",
+  setSource: (next) => (tabs.activeId() === id ? replaceSource(next) : tabs.setSource(id, next)),
+  compile: compileForAgent,
+});
 
-const agentPanel = createAgentPanel(ui.agentPanel, ui.agentToggle, agentContext, () => docsPanel.close());
+const agentPanel = createAgentPanel(ui.agentPanel, ui.agentToggle, { contextFor: agentContext, tabName: (id) => tabs.name(id), onOpen: () => docsPanel.close() });
+agentPanel.showTab(tabs.activeId());
 
 const CHIP_STORAGE = "solder.chip.hidden";
 

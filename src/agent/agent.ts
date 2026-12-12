@@ -16,7 +16,7 @@ const editorNote = (source: string): string => {
 };
 
 export class AgentSession {
-  readonly messages: ChatMessage[] = [];
+  constructor(readonly messages: ChatMessage[] = []) {}
 
   reset(): void {
     this.messages.length = 0;
@@ -24,8 +24,8 @@ export class AgentSession {
 
   async send(text: string, options: SendOptions): Promise<void> {
     const chat = options.chat ?? streamChat;
-    if (this.messages.length === 0) {
-      this.messages.push({ role: "system", content: systemPrompt() });
+    if (this.messages[0]?.role !== "system") {
+      this.messages.unshift({ role: "system", content: systemPrompt() });
     }
     this.messages.push({ role: "user", content: text + editorNote(options.context.getSource()) });
     for (let round = 0; round < MAX_ROUNDS; ++round) {

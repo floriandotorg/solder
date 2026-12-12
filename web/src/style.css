@@ -1183,3 +1183,82 @@ body.resizing .resizer.active {
 .tab-new:hover {
   color: var(--hazard);
 }
+
+.agent-history-toggle[aria-pressed="true"] {
+  border-color: var(--hazard);
+  color: var(--hazard);
+}
+
+.agent-history {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agent-history li {
+  display: flex;
+  align-items: stretch;
+  border: 1px solid transparent;
+  border-radius: 3px;
+}
+
+.agent-history li:hover {
+  border-color: var(--rail);
+}
+
+.agent-history li.current {
+  border-color: var(--hazard);
+}
+
+.agent-history-item {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: none;
+  background: none;
+  color: var(--solder);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.agent-history-item:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.agent-history-title {
+  overflow: hidden;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.agent-history-meta {
+  color: var(--dim);
+  font-size: 12px;
+}
+
+.agent-history-delete {
+  flex: none;
+  width: 34px;
+  border: none;
+  background: none;
+  color: var(--dim);
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.agent-history-delete:hover:not(:disabled) {
+  color: var(--fault);
+}
+
+.agent-head {
+  flex-wrap: wrap;
+}

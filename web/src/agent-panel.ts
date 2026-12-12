@@ -1,10 +1,20 @@
 import { AgentSession } from "../../src/agent/agent";
 import { fetchToolModels, type ModelInfo } from "../../src/agent/openrouter";
 import type { AgentContext } from "../../src/agent/tools";
+import { chatTitle, MAX_CHATS, parseChatStore, serializeChatStore, type Chat, type LogEntry } from "./chat-store";
 import { renderMarkdown } from "./markdown";
 
 const KEY_STORAGE = "solder.openrouter.key";
 const MODEL_STORAGE = "solder.openrouter.model";
+const CHAT_STORAGE = "solder.chats";
+
+const LOG_CLASS: Record<LogEntry["kind"], string> = {
+  user: "agent-user",
+  assistant: "agent-assistant doc-body",
+  tool: "agent-tool",
+  "tool-failed": "agent-tool agent-tool-failed",
+  error: "agent-error",
+};
 
 const escapeHtml = (text: string): string => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -21,11 +31,28 @@ const query = <T extends Element>(root: ParentNode, selector: string, type: { ne
   return found;
 };
 
-export const createAgentPanel = (panel: HTMLElement, toggle: HTMLButtonElement, contextForRun: () => AgentContext, onOpen: () => void): { open: () => void; close: () => void } => {
+const newId = (): string => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+
+const entryHtml = (entry: LogEntry): string => (entry.kind === "assistant" ? renderMarkdown(entry.text) : entry.kind === "user" ? escapeHtml(entry.text).replace(/\n/g, "<br>") : escapeHtml(entry.text));
+
+const when = (time: number): string => {
+  const date = new Date(time);
+  const today = new Date().toDateString() === date.toDateString();
+  return today ? date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : date.toLocaleDateString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+};
+
+type PanelOptions = {
+  contextFor: (tabId: string) => AgentContext;
+  tabName: (tabId: string) => string | undefined;
+  onOpen: () => void;
+};
+
+export const createAgentPanel = (panel: HTMLElement, toggle: HTMLButtonElement, { contextFor, tabName, onOpen }: PanelOptions): { open: () => void; close: () => void; showTab: (tabId: string) => void } => {
   panel.innerHTML = `<div class="docs-head agent-head">
   <h2 class="agent-title">Agent</h2>
-  <button type="button" class="docs-back agent-settings-toggle" aria-expanded="false">Settings</button>
+  <button type="button" class="docs-back agent-history-toggle" aria-pressed="false">History</button>
   <button type="button" class="docs-back agent-new">New chat</button>
+  <button type="button" class="docs-back agent-settings-toggle" aria-expanded="false">Settings</button>
   <button type="button" class="docs-close">Close</button>
 </div>
 <form class="agent-settings" hidden>
@@ -63,19 +90,52 @@ export const createAgentPanel = (panel: HTMLElement, toggle: HTMLButtonElement, 
   const hint = query(panel, ".agent-hint", HTMLSpanElement);
   const newChat = query(panel, ".agent-new", HTMLButtonElement);
   const closeButton = query(panel, ".docs-close", HTMLButtonElement);
+  const historyToggle = query(panel, ".agent-history-toggle", HTMLButtonElement);
 
-  const session = new AgentSession();
-  let running: AbortController | undefined;
+  const store = parseChatStore(localStorage.getItem(CHAT_STORAGE));
+  const sessions = new Map<string, AgentSession>();
+  const running = new Map<string, AbortController>();
+  let shownTab = "";
+  let showingHistory = false;
+  let rendered: { chatId: string | undefined; nodes: HTMLElement[] } = { chatId: undefined, nodes: [] };
   let modelsLoaded = false;
+
+  const shownChat = (): Chat | undefined => store.chats.find((c) => c.id === store.current[shownTab]);
+  const sessionFor = (chat: Chat): AgentSession => {
+    const existing = sessions.get(chat.id);
+    if (existing) {
+      return existing;
+    }
+    const session = new AgentSession(chat.messages);
+    sessions.set(chat.id, session);
+    return session;
+  };
+
+  let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  const save = (): void => {
+    clearTimeout(saveTimer);
+    for (let limit = MAX_CHATS; limit >= 0; limit -= 5) {
+      try {
+        localStorage.setItem(CHAT_STORAGE, serializeChatStore(store, limit));
+        return;
+      } catch {
+        continue;
+      }
+    }
+  };
+  const scheduleSave = (): void => {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(save, 500);
+  };
 
   const showSettings = (visible: boolean): void => {
     settings.hidden = !visible;
     settingsToggle.setAttribute("aria-expanded", String(visible));
   };
 
-  const emptyState = (): void => {
+  const emptyHtml = (): string => {
     const hasKey = Boolean(localStorage.getItem(KEY_STORAGE));
-    log.innerHTML = hasKey
+    return hasKey
       ? `<p class="agent-empty">Tell the agent what to build or change, for example: <em>"Turn on the wall heater on d1 when the gas sensor on d0 reads below 20 °C, and show the temperature on a console."</em> It edits the program in the editor; Ctrl+Z undoes its changes.</p>`
       : `<p class="agent-empty">Add an OpenRouter API key and pick a model to start. The agent writes and changes Solder programs in the editor and looks up the library and the game's devices as it works.</p>`;
   };
@@ -108,38 +168,93 @@ export const createAgentPanel = (panel: HTMLElement, toggle: HTMLButtonElement, 
   working.setAttribute("role", "status");
   working.innerHTML = `<span class="agent-spinner" aria-hidden="true"></span><span>Working</span>`;
 
-  const append = (className: string, html: string): HTMLElement => {
-    const empty = log.querySelector(".agent-empty");
-    empty?.remove();
-    const node = document.createElement("div");
-    node.className = className;
-    node.innerHTML = html;
-    log.append(node);
-    if (working.isConnected) {
-      log.append(working);
-    }
-    log.scrollTop = log.scrollHeight;
-    return node;
-  };
-
   const fitInput = (): void => {
     input.style.height = "auto";
     input.style.height = `${Math.min(input.scrollHeight, 220)}px`;
   };
 
-  const setRunning = (active: boolean): void => {
+  const updateComposer = (): void => {
+    const chat = shownChat();
+    const active = chat !== undefined && running.has(chat.id);
     send.textContent = active ? "Stop" : "Send";
     send.classList.toggle("agent-stop", active);
     send.setAttribute("aria-label", active ? "Stop the agent" : "Send message");
     hint.textContent = active ? "The agent is working on the program" : "Enter sends, Shift+Enter adds a line";
-    if (active) {
-      log.append(working);
-      log.scrollTop = log.scrollHeight;
-    } else {
-      working.remove();
+    input.disabled = active || showingHistory;
+    newChat.disabled = active || !chat;
+  };
+
+  const historyHtml = (): string => {
+    const chats = [...store.chats].sort((a, b) => b.updated - a.updated);
+    if (chats.length === 0) {
+      return `<p class="agent-empty">No chats yet. Every chat is kept here, with the tab it belongs to.</p>`;
     }
-    input.disabled = active;
-    newChat.disabled = active;
+    const open = store.current[shownTab];
+    return `<ul class="agent-history">${chats
+      .map((c) => {
+        const tab = tabName(c.tabId);
+        const busy = running.has(c.id);
+        const meta = [tab ? `tab ${tab}` : "closed tab", when(c.updated), busy ? "working" : ""].filter(Boolean).join(" · ");
+        return `<li class="${c.id === open ? "current" : ""}"><button type="button" class="agent-history-item" data-chat="${c.id}"${busy && c.tabId !== shownTab ? " disabled" : ""}><span class="agent-history-title">${escapeHtml(c.title || "Untitled chat")}</span><span class="agent-history-meta">${escapeHtml(meta)}</span></button><button type="button" class="agent-history-delete" data-delete="${c.id}" aria-label="Delete chat" title="Delete chat"${busy ? " disabled" : ""}>×</button></li>`;
+      })
+      .join("")}</ul>`;
+  };
+
+  let frame = 0;
+  const sync = (): void => {
+    frame = 0;
+    historyToggle.setAttribute("aria-pressed", String(showingHistory));
+    updateComposer();
+    if (showingHistory) {
+      log.innerHTML = historyHtml();
+      rendered = { chatId: undefined, nodes: [] };
+      return;
+    }
+    const chat = shownChat();
+    const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    if (!chat || chat.log.length === 0) {
+      log.innerHTML = emptyHtml();
+      rendered = { chatId: chat?.id, nodes: [] };
+    } else {
+      if (rendered.chatId !== chat.id || rendered.nodes.length > chat.log.length) {
+        log.innerHTML = "";
+        rendered = { chatId: chat.id, nodes: [] };
+      }
+      const last = rendered.nodes.length - 1;
+      const lastEntry = chat.log[last];
+      const lastNode = rendered.nodes[last];
+      if (lastEntry && lastNode) {
+        lastNode.innerHTML = entryHtml(lastEntry);
+      }
+      for (const entry of chat.log.slice(rendered.nodes.length)) {
+        const node = document.createElement("div");
+        node.className = LOG_CLASS[entry.kind];
+        node.innerHTML = entryHtml(entry);
+        log.append(node);
+        rendered.nodes.push(node);
+      }
+    }
+    working.remove();
+    if (chat && running.has(chat.id)) {
+      log.append(working);
+    }
+    if (atBottom || !chat || rendered.chatId !== chat.id) {
+      log.scrollTop = log.scrollHeight;
+    }
+  };
+  const scheduleSync = (): void => {
+    frame ||= requestAnimationFrame(sync);
+  };
+
+  const chatForShownTab = (): Chat => {
+    const existing = shownChat();
+    if (existing) {
+      return existing;
+    }
+    const chat: Chat = { id: newId(), tabId: shownTab, title: "", updated: Date.now(), messages: [], log: [] };
+    store.chats.push(chat);
+    store.current[shownTab] = chat.id;
+    return chat;
   };
 
   const run = async (text: string): Promise<void> => {
@@ -148,60 +263,67 @@ export const createAgentPanel = (panel: HTMLElement, toggle: HTMLButtonElement, 
       await loadModels();
     }
     const model = modelInput.value.trim() || localStorage.getItem(MODEL_STORAGE) || "";
+    const chat = chatForShownTab();
     if (!apiKey || !model) {
       showSettings(true);
-      append("agent-error", !apiKey ? "Add your OpenRouter API key first." : "Pick a model first.");
+      chat.log.push({ kind: "error", text: !apiKey ? "Add your OpenRouter API key first." : "Pick a model first." });
+      sync();
       return;
     }
-    append("agent-user", escapeHtml(text).replace(/\n/g, "<br>"));
-    running = new AbortController();
-    setRunning(true);
-    type Message = { node: HTMLElement; text: string; frame: number };
-    let current: Message | undefined;
-    const render = (message: Message): void => {
-      message.node.innerHTML = renderMarkdown(message.text);
-      message.frame = 0;
-      log.scrollTop = log.scrollHeight;
-    };
-    const flush = (): void => {
-      if (current) {
-        render(current);
-      }
+    chat.title ||= chatTitle(text);
+    chat.updated = Date.now();
+    chat.log.push({ kind: "user", text });
+    const controller = new AbortController();
+    running.set(chat.id, controller);
+    sync();
+    save();
+    let streaming: LogEntry | undefined;
+    const push = (entry: LogEntry): void => {
+      chat.log.push(entry);
+      chat.updated = Date.now();
+      scheduleSync();
+      scheduleSave();
     };
     try {
-      await session.send(text, {
+      await sessionFor(chat).send(text, {
         apiKey,
         model,
-        context: contextForRun(),
-        signal: running.signal,
+        context: contextFor(chat.tabId),
+        signal: controller.signal,
         onEvent: (event) => {
           if (event.k === "assistant") {
-            flush();
-            current = undefined;
+            streaming = undefined;
           } else if (event.k === "text") {
-            const message = current ?? { node: append("agent-assistant doc-body", ""), text: "", frame: 0 };
-            current = message;
-            message.text += event.text;
-            message.frame ||= requestAnimationFrame(() => render(message));
+            if (!streaming) {
+              streaming = { kind: "assistant", text: "" };
+              push(streaming);
+            }
+            streaming.text += event.text;
+            scheduleSync();
           } else if (event.k === "tool") {
-            flush();
-            current = undefined;
-            append(`agent-tool${event.ok ? "" : " agent-tool-failed"}`, escapeHtml(event.summary));
+            streaming = undefined;
+            push({ kind: event.ok ? "tool" : "tool-failed", text: event.summary });
           } else {
-            append("agent-error", "Stopped after many steps. Send a message to let the agent continue.");
+            push({ kind: "error", text: "Stopped after many steps. Send a message to let the agent continue." });
           }
         },
       });
-      flush();
     } catch (e) {
-      flush();
       const aborted = e instanceof DOMException && e.name === "AbortError";
-      append(aborted ? "agent-tool" : "agent-error", aborted ? "Stopped." : escapeHtml(e instanceof Error ? e.message : String(e)));
+      push(aborted ? { kind: "tool", text: "Stopped." } : { kind: "error", text: e instanceof Error ? e.message : String(e) });
     } finally {
-      running = undefined;
-      setRunning(false);
-      input.focus();
+      running.delete(chat.id);
+      save();
+      sync();
+      if (shownChat() === chat && !panel.hidden) {
+        input.focus();
+      }
     }
+  };
+
+  const showTab = (tabId: string): void => {
+    shownTab = tabId;
+    sync();
   };
 
   const open = (): void => {
@@ -212,9 +334,7 @@ export const createAgentPanel = (panel: HTMLElement, toggle: HTMLButtonElement, 
     keyInput.value = key;
     modelInput.value ||= localStorage.getItem(MODEL_STORAGE) ?? "";
     showSettings(!key);
-    if (!log.childElementCount) {
-      emptyState();
-    }
+    sync();
     void loadModels();
     (key ? input : keyInput).focus();
   };
@@ -225,6 +345,42 @@ export const createAgentPanel = (panel: HTMLElement, toggle: HTMLButtonElement, 
   };
 
   input.addEventListener("input", fitInput);
+  historyToggle.addEventListener("click", () => {
+    showingHistory = !showingHistory;
+    sync();
+  });
+  log.addEventListener("click", (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const deleteId = target?.closest<HTMLElement>("[data-delete]")?.dataset.delete;
+    const openId = target?.closest<HTMLElement>("[data-chat]")?.dataset.chat;
+    if (deleteId) {
+      store.chats = store.chats.filter((c) => c.id !== deleteId);
+      sessions.delete(deleteId);
+      for (const [tab, id] of Object.entries(store.current)) {
+        if (id === deleteId) {
+          delete store.current[tab];
+        }
+      }
+      save();
+      sync();
+    } else if (openId) {
+      const chat = store.chats.find((c) => c.id === openId);
+      if (!chat) {
+        return;
+      }
+      for (const [tab, id] of Object.entries(store.current)) {
+        if (id === openId) {
+          delete store.current[tab];
+        }
+      }
+      chat.tabId = shownTab;
+      store.current[shownTab] = chat.id;
+      showingHistory = false;
+      save();
+      sync();
+      input.focus();
+    }
+  });
 
   settings.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -236,9 +392,7 @@ export const createAgentPanel = (panel: HTMLElement, toggle: HTMLButtonElement, 
       localStorage.setItem(MODEL_STORAGE, modelInput.value.trim());
     }
     showSettings(false);
-    if (log.querySelector(".agent-empty")) {
-      emptyState();
-    }
+    sync();
     input.focus();
   });
   modelInput.addEventListener("change", () => {
@@ -254,20 +408,23 @@ export const createAgentPanel = (panel: HTMLElement, toggle: HTMLButtonElement, 
   forget.addEventListener("click", () => {
     localStorage.removeItem(KEY_STORAGE);
     keyInput.value = "";
-    emptyState();
+    sync();
     keyInput.focus();
   });
   settingsToggle.addEventListener("click", () => showSettings(settings.hidden === true));
   newChat.addEventListener("click", () => {
-    session.reset();
-    log.innerHTML = "";
-    emptyState();
+    delete store.current[shownTab];
+    showingHistory = false;
+    save();
+    sync();
     input.focus();
   });
   inputForm.addEventListener("submit", (event) => {
     event.preventDefault();
-    if (running) {
-      running.abort();
+    const chat = shownChat();
+    const controller = chat ? running.get(chat.id) : undefined;
+    if (controller) {
+      controller.abort();
       return;
     }
     const text = input.value.trim();
@@ -285,11 +442,11 @@ export const createAgentPanel = (panel: HTMLElement, toggle: HTMLButtonElement, 
   });
   closeButton.addEventListener("click", close);
   panel.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !running) {
+    if (event.key === "Escape") {
       close();
       toggle.focus();
     }
   });
   toggle.addEventListener("click", () => (panel.hidden ? open() : close()));
-  return { open, close };
+  return { open, close, showTab };
 };

@@ -384,7 +384,7 @@ Hashes are not stored: a prefab's hash is the CRC32 of its name, as in the game.
 * Several programs can be open at once in tabs. "+" opens a new tab, a double click on a tab renames it, the cross or a middle click closes it (after asking, if the tab holds a program of your own). Each tab keeps its own undo history. All tabs and their contents are stored in the browser, so they are still there when you come back.
 * The example menu opens an example in a new tab, or in the current one if it is empty. "empty" and "+" open a tab with an empty `main` function.
 * "Copy link" packs the program of the current tab, compressed, into the URL. Opening such a link adds the program as a new tab instead of replacing anything; if the same program is already open, its tab is selected.
-* The agent works on the tab it was started in, even if you switch to another tab while it runs.
+* Every tab has its own agent chat. Switching tabs switches the chat; a running agent keeps working on its own tab in the background.
 
 ### Coding agent
 
@@ -396,6 +396,6 @@ The Agent button opens a chat with an LLM that writes and changes the program in
   * `compile_source`: the IC10 output and its line count.
   * `search_docs`, `read_doc`: the standard library, built-ins, array methods and the language reference.
   * `find_devices`, `device_info`: the game's device types and the properties each one can read and write.
-* Answers stream in as they are written. Stop cancels a running request, New chat starts over. The IC10 output stays visible next to the chat; the IC10 pane, the agent and the docs each have their own Close button.
+* Answers stream in as they are written. Stop cancels a running request. New chat starts a fresh chat for the current tab; the old one stays in History, which lists every chat with its tab and time and can reopen or delete it. Chats are stored in the browser (the newest 50), so they survive a reload. The IC10 output stays visible next to the chat; the IC10 pane, the agent and the docs each have their own Close button.
 
 The site is deployed to [floriandotorg.github.io/solder](https://floriandotorg.github.io/solder/) by `.github/workflows/pages.yml`. Every push to `main` runs type checking and tests, builds the site and deploys it to GitHub Pages. Pull requests are only tested and built. In a fork, set **Settings, Pages, Build and deployment, Source** to **GitHub Actions** once.
