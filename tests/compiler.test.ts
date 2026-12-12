@@ -94,3 +94,22 @@ test("type errors carry positions", () => {
   expect(() => compile(`enum E { A, B }\nfn f(e: E) = match e { A => 1 }\nfn main() { self.Setting <- f(A) }`)).toThrow(/missing B/);
   expect(() => compile(`fn f(n: num): num = if n > 0 { 1 + f(n - 1) } else { 0 }\nfn main() { self.Setting <- f(3) }`)).toThrow(/not in tail position/);
 });
+
+test("constants may call functions, branch and match at compile time", () => {
+  const source = `enum Size { Small, Large }
+const A = 5
+fn double(i: num) = i * 2
+fn pick(s: Size) = match s { Small => 1, Large => 10 }
+fn clampTo(x: num, hi: num) = if x > hi { hi } else { x }
+const B = double(A)
+const C = pick(Large) + clampTo(B * 3, 20)
+fn main() {
+  self.Setting <- B + C
+}`;
+  expect(compile(source).code).toBe("s db Setting 40");
+});
+
+test("constants still reject runtime values", () => {
+  expect(() => compile(`device s: GasSensor at d0\nconst T = s.Pressure\nfn main() { self.Setting <- T }`)).toThrow(/2:12.*compile-time constant/);
+  expect(() => compile(`fn r() = rand()\nconst T = r()\nfn main() { self.Setting <- T }`)).toThrow(/compile-time constant/);
+});

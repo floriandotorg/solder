@@ -17,6 +17,48 @@ const ARITH: Record<string, string> = { "+": "add", "-": "sub", "*": "mul", "/":
 const BITWISE: Record<string, string> = { "&": "and", "|": "or", "^": "xor", "<<": "sll", ">>": "sra", ">>>": "srl" };
 const COMPARE: Record<string, string> = { "<": "slt", "<=": "sle", ">": "sgt", ">=": "sge", "==": "seq", "!=": "sne" };
 
+const CONSTANT_STEP_LIMIT = 100000;
+
+const evaluateConstant = (func: Func, entry: number, result: Operand): number | undefined => {
+  const values = new Map<number, number>();
+  const read = (o: Operand): number | undefined => (o.k === "c" ? o.v : values.get(o.id));
+  let block = func.blocks.get(entry);
+  for (let steps = 0; block && steps < CONSTANT_STEP_LIMIT; ++steps) {
+    for (const inst of block.insts) {
+      const pure = inst.k === "op" ? pureOps[inst.op] : undefined;
+      if (inst.k !== "op" || !pure) {
+        return undefined;
+      }
+      const args = inst.args.map(read);
+      if (args.some((a) => a === undefined)) {
+        return undefined;
+      }
+      try {
+        values.set(inst.dst, pure.eval(args.map((a) => a ?? NaN)));
+      } catch {
+        return undefined;
+      }
+    }
+    const term = block.term;
+    if (term.k === "halt") {
+      return read(result);
+    }
+    const cond = term.k === "branch" ? read(term.cond) : 0;
+    if (cond === undefined) {
+      return undefined;
+    }
+    const edge = term.k === "jump" ? term.edge : cond !== 0 ? term.then : term.else;
+    const target = func.blocks.get(edge.block);
+    const args = edge.args.map(read);
+    if (!target || args.some((a) => a === undefined)) {
+      return undefined;
+    }
+    target.params.forEach((param, n) => values.set(param, args[n] ?? NaN));
+    block = target;
+  }
+  return undefined;
+};
+
 type UserEnum = { name: string; variants: Map<string, number> };
 
 export type EnumEncoding = Map<string, Map<string, number>>;
@@ -155,15 +197,21 @@ class Lowerer {
 
   private constScalar(expr: Expr, span: Span): Extract<CVal, { k: "scalar" }> {
     const saved = this.cur;
+    const existing = new Set(this.func.blocks.keys());
     const scratch = this.func.newBlock();
     this.cur = scratch;
     const v = this.value(expr, this.globals);
-    this.func.blocks.delete(scratch.id);
+    const value = v.k === "scalar" ? (v.op.k === "c" ? v.op.v : evaluateConstant(this.func, scratch.id, v.op)) : undefined;
+    for (const id of [...this.func.blocks.keys()]) {
+      if (!existing.has(id)) {
+        this.func.blocks.delete(id);
+      }
+    }
     this.cur = saved;
-    if (v.k !== "scalar" || v.op.k !== "c") {
+    if (v.k !== "scalar" || value === undefined) {
       throw new CompileError("expected a compile-time constant", span);
     }
-    return v;
+    return { ...v, op: konst(value) };
   }
 
   private constValue(expr: Expr, span: Span): number {
@@ -222,7 +270,7 @@ class Lowerer {
         throw new CompileError(`constant '${name}' refers to itself`, span);
       }
       this.constActive.add(name);
-      const result = this.constScalar(constant, span);
+      const result = this.constScalar(constant, constant.span);
       this.constActive.delete(name);
       this.constCache.set(name, result);
       return result;
