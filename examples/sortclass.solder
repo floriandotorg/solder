@@ -1,0 +1,12 @@
+// Sort by item class read from the sorter slot.
+device sorter: Sorter at d0
+fn main() {
+  let class = sorter.slot(0).SortingClass
+  sorter.Output <- match class {
+    SortingClass.Ores | SortingClass.Ices => 1,
+    SortingClass.Food => 2,
+    _ => 0,
+  }
+  yield
+  main()
+}

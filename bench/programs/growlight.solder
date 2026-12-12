@@ -1,0 +1,10 @@
+// Twelve-minute light cycle for a greenhouse.
+devices lamps: GrowLight
+
+const DAY = 600
+
+fn main(t: num = 0) {
+  lamps.On <- t < DAY
+  yield
+  main((t + 1) % (2 * DAY))
+}

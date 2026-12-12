@@ -1,0 +1,10 @@
+// Point every solar panel on the network at the sun.
+device sun: DaylightSensor at d0
+devices panels: SolarPanel
+
+fn main() {
+  panels.Horizontal <- sun.Horizontal
+  panels.Vertical <- 90 - sun.Vertical
+  yield
+  main()
+}

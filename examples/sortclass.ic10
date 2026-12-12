@@ -1,0 +1,9 @@
+ls r0 d0 0 SortingClass
+beq r0 9 5
+seq r1 r0 4
+select r1 r1 2 0
+bne r0 10 6
+move r1 1
+s d0 Output r1
+yield
+j 0

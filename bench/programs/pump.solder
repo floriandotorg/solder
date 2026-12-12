@@ -1,0 +1,9 @@
+// A dial sets the pump speed.
+device dial: LogicDial at d0
+device pump: VolumePump at d1
+
+fn main() {
+  pump.Setting <- clamp(dial.Setting * 10, 0, 100)
+  yield
+  main()
+}

@@ -1,0 +1,96 @@
+import { better, generate, type Generated } from "./backend/generate";
+import { cloneFunc } from "./ir/clone";
+import { formatFunc, type Func } from "./ir/ir";
+import { splitConditions, threadKnownBranches } from "./opt/conditions";
+import { commonSubexpressions } from "./opt/cse";
+import { eliminateDeadCode } from "./opt/dce";
+import { booleanVars, foldConstants } from "./opt/fold";
+import {
+  distributeYield,
+  hoistArm,
+  hoistArmCandidates,
+  ifConversionCandidates,
+  ifConvert,
+  rebaseCompares,
+  sinkStore,
+  sinkYields,
+  storeSinkCandidates,
+  yieldDistributionCandidates,
+  type SpeculationPolicy,
+} from "./opt/ifconvert";
+import { simplifyCfg } from "./opt/simplify";
+import { superoptimizeFinite } from "./opt/superopt";
+
+export const optimizeIr = (func: Func): void => {
+  for (let round = 0; round < 50; ++round) {
+    const changed = [
+      simplifyCfg(func),
+      foldConstants(func),
+      commonSubexpressions(func),
+      eliminateDeadCode(func),
+      splitConditions(func, booleanVars(func)),
+      threadKnownBranches(func, booleanVars(func)),
+      sinkYields(func),
+      rebaseCompares(func),
+      superoptimizeFinite(func),
+    ].some(Boolean);
+    if (!changed) {
+      return;
+    }
+  }
+};
+
+type Transformation = (func: Func) => boolean;
+
+export const transformations = (func: Func, policy: SpeculationPolicy): Transformation[] => [
+  ...ifConversionCandidates(func, policy).map((id): Transformation => (f) => ifConvert(f, id, policy)),
+  ...hoistArmCandidates(func, policy).map(({ block, side }): Transformation => (f) => hoistArm(f, block, side)),
+  ...yieldDistributionCandidates(func).map((id): Transformation => (f) => distributeYield(f, id)),
+  ...storeSinkCandidates(func).map((id): Transformation => (f) => sinkStore(f, id)),
+];
+
+export type SearchOptions = { width: number; patience: number; maxDepth: number; maxExplored?: number };
+
+export const beamSearch = (start: Func, policy: SpeculationPolicy, options: SearchOptions): { func: Func; result: Generated; explored: number } => {
+  let best = { func: start, result: generate(start) };
+  let beam = [best];
+  const seen = new Set([formatFunc(start)]);
+  let stale = 0;
+  let explored = 1;
+  const expired = (): boolean => options.maxExplored !== undefined && explored >= options.maxExplored;
+  for (let depth = 0; depth < options.maxDepth && !expired(); ++depth) {
+    const next: { func: Func; result: Generated }[] = [];
+    for (const state of beam) {
+      for (const transform of transformations(state.func, policy)) {
+        if (expired()) {
+          break;
+        }
+        const candidate = cloneFunc(state.func);
+        if (!transform(candidate)) {
+          continue;
+        }
+        optimizeIr(candidate);
+        const key = formatFunc(candidate);
+        if (seen.has(key)) {
+          continue;
+        }
+        seen.add(key);
+        ++explored;
+        next.push({ func: candidate, result: generate(candidate) });
+      }
+    }
+    if (next.length === 0) {
+      break;
+    }
+    next.sort((a, b) => a.result.lines.length - b.result.lines.length || a.result.chars - b.result.chars);
+    beam = next.slice(0, options.width);
+    const top = beam[0];
+    if (top && better(top.result, best.result)) {
+      best = top;
+      stale = 0;
+    } else if (++stale >= options.patience) {
+      break;
+    }
+  }
+  return { ...best, explored };
+};

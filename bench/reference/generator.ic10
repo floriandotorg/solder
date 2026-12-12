@@ -1,0 +1,8 @@
+move r0 0
+l r1 d0 Ratio
+sle r2 r1 0.9
+and r0 r0 r2
+slt r2 r1 0.2
+or r0 r0 r2
+s d1 On r0
+j -1

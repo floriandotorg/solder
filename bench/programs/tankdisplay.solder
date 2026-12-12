@@ -1,0 +1,13 @@
+// Show tank pressure on an LED display, colour coded.
+device tank: GasTankStorage at d0
+device display: ConsoleLED5 at d1
+
+fn level(p: num): Color = if p > 5000 { Color.Red } else if p > 3000 { Color.Yellow } else { Color.Green }
+
+fn main() {
+  let p = tank.Pressure
+  display.Setting <- p
+  display.Color <- level(p)
+  yield
+  main()
+}

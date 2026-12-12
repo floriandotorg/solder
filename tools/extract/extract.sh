@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$here/../.." && pwd)"
+game="${1:-$HOME/Library/Application Support/CrossOver/Bottles/Steam/drive_c/Program Files (x86)/Steam/steamapps/common/Stationeers}"
+data="$game/rocketstation_Data"
+work="${WORK_DIR:-/tmp/solder-extract}"
+cecil="$(fd -t f 'Mono.Cecil.dll' /opt/homebrew/Cellar/mono 2>/dev/null | rg '0\.11' | head -1)"
+
+mkdir -p "$work/managed" "$work/bin"
+cp "$data"/Managed/*.dll "$work/managed/"
+cp "$data/StreamingAssets/Language/english.xml" "$work/english.xml"
+
+if [ ! -x "$work/venv/bin/python" ]; then
+  python3 -m venv "$work/venv"
+  "$work/venv/bin/pip" install -q UnityPy TypeTreeGeneratorAPI
+fi
+
+echo "reading prefabs from Unity assets"
+"$work/venv/bin/python" -I "$here/prefab_fields.py" "$data" "$work/english.xml" "$work/prefab_fields.json"
+
+python3 -I - "$work" <<'EOF'
+import json, sys
+work = sys.argv[1]
+prefabs = json.load(open(f"{work}/prefab_fields.json"))
+with open(f"{work}/prefabs.tsv", "w") as out:
+    for name, info in prefabs.items():
+        fields = [f"{k}={v}" for k, v in info["fields"].items() if isinstance(v, (bool, int, float)) and "#" not in k]
+        out.write(f"{name}\t{info['class']}\t{';'.join(fields)}\n")
+EOF
+
+echo "running the game's own CanLogicRead/CanLogicWrite through Mono"
+cp "$cecil" "$work/bin/"
+mcs -r:"$cecil" -out:"$work/bin/Patch.exe" "$here/Patch.cs"
+mcs -out:"$work/bin/Probe.exe" "$here/Probe.cs"
+mcs -out:"$work/bin/Enums.exe" "$here/Enums.cs"
+mkdir -p "$work/patched"
+cp "$work"/managed/*.dll "$work/patched/"
+mono "$work/bin/Patch.exe" "$work/managed" "$work/patched/Assembly-CSharp.dll"
+(cd "$work" && mono bin/Probe.exe "$work/patched" prefabs.tsv logic.tsv 2>/dev/null >/dev/null)
+(cd "$work" && mono bin/Enums.exe "$work/patched" \
+  LogicType=Motherboards.LogicType LogicSlotType=Motherboards.LogicSlotType LogicReagentMode=LogicReagentMode \
+  LogicBatchMethod=LogicBatchMethod Sound=SoundAlert TransmitterMode=LogicTransmitterMode ElevatorMode=ElevatorMode \
+  Color=ColorType EntityState=EntityState AirControl=AirControlMode DaylightSensorMode=DaylightSensor+DaylightSensorMode \
+  ConditionOperation=ConditionOperation AirCon=AirConditioningMode Vent=VentDirection FiltrationMode=FiltrationMode \
+  PowerMode=PowerMode RobotMode=RobotMode SortingClass=SortingClass SlotClass=Slot+Class GasType=Chemistry+GasType \
+  RocketMode=RocketMode ReEntryProfile=ReEntryProfile SorterInstruction=SorterInstruction \
+  PrinterInstruction=PrinterInstruction TraderInstruction=TraderInstruction ShuttleType=ShuttleType HashType=HashType \
+  DisplayMode=LogicDisplay+DisplayMode SettingDisplayMode=SettingDisplayMode NodeType=NodeType 2>/dev/null)
+
+python3 -I "$here/build_data.py" "$work" "$work/english.xml" "$repo/src/game/gamedata.json" "$data/StreamingAssets/version.ini"

@@ -1,0 +1,18 @@
+move r3 0
+l r2 d0 Temperature
+slt r1 r2 288
+sgt r0 r2 305
+select r0 r0 4 2
+select r0 r1 0 r0
+s d1 On r1
+l r4 d0 RatioCarbonDioxide
+slt r4 r4 0.05
+s d2 On r4
+slt r4 r3 400
+sb HASH("StructureGrowLight") On r4
+sub r2 r2 273.15
+s d3 Setting r2
+s d3 Color r0
+add r3 r3 1
+mod r3 r3 800
+j -1

@@ -1,0 +1,521 @@
+import { CompileError, type DeviceBinding, type Expr, type Item, type MatchArm, type Param, type Pattern, type Program, type Span, type Stmt, type TypeExpr } from "./ast";
+import { lex, type Token } from "./lexer";
+
+const BINARY_LEVELS: string[][] = [["or", "||"], ["and", "&&"], ["==", "!=", "<", "<=", ">", ">="], ["|"], ["^"], ["&"], ["<<", ">>", ">>>"], ["+", "-"], ["*", "/", "%"]];
+const NORMALIZED: Record<string, string> = { "||": "or", "&&": "and", "!": "not" };
+const CONTINUATION_OPS = new Set(["or", "||", "and", "&&", "==", "!=", "<", "<=", ">", ">=", "|", "^", "&", "*", "/", "%"]);
+const STATEMENT_KEYWORDS = new Set(["let", "yield", "sleep", "wait", "halt"]);
+
+export const parse = (source: string): Program => new Parser(lex(source)).program();
+
+class Parser {
+  private pos = 0;
+
+  constructor(private readonly tokens: Token[]) {}
+
+  private peek(offset = 0): Token {
+    const token = this.tokens[Math.min(this.pos + offset, this.tokens.length - 1)];
+    if (!token) {
+      throw new CompileError("unexpected end of input");
+    }
+    return token;
+  }
+
+  private next(): Token {
+    const token = this.peek();
+    if (this.pos < this.tokens.length - 1) {
+      ++this.pos;
+    }
+    return token;
+  }
+
+  private isOp(value: string, offset = 0): boolean {
+    const token = this.peek(offset);
+    return token.t === "op" && token.value === value;
+  }
+
+  private isId(value: string, offset = 0): boolean {
+    const token = this.peek(offset);
+    return token.t === "id" && token.value === value;
+  }
+
+  private eatOp(value: string): boolean {
+    if (this.isOp(value)) {
+      this.next();
+      return true;
+    }
+    return false;
+  }
+
+  private eatId(value: string): boolean {
+    if (this.isId(value)) {
+      this.next();
+      return true;
+    }
+    return false;
+  }
+
+  private expectOp(value: string): Span {
+    const token = this.next();
+    if (token.t !== "op" || token.value !== value) {
+      throw new CompileError(`expected '${value}' but found ${describe(token)}`, token.span);
+    }
+    return token.span;
+  }
+
+  private ident(): { name: string; span: Span } {
+    const token = this.next();
+    if (token.t !== "id") {
+      throw new CompileError(`expected identifier but found ${describe(token)}`, token.span);
+    }
+    return { name: token.value, span: token.span };
+  }
+
+  private afterNewlines<T>(parse: () => T): T {
+    this.skipNewlines();
+    return parse();
+  }
+
+  private skipNewlines(): void {
+    while (this.peek().t === "nl" || this.isOp(";")) {
+      this.next();
+    }
+  }
+
+  program(): Program {
+    const items: Item[] = [];
+    this.skipNewlines();
+    while (this.peek().t !== "eof") {
+      items.push(this.item());
+      this.skipNewlines();
+    }
+    return { items };
+  }
+
+  private item(): Item {
+    const token = this.peek();
+    if (token.t !== "id") {
+      throw new CompileError(`expected a declaration but found ${describe(token)}`, token.span);
+    }
+    switch (token.value) {
+      case "enum":
+        return this.enumItem();
+      case "const": {
+        this.next();
+        const { name, span } = this.ident();
+        this.expectOp("=");
+        return { k: "const", name, value: this.afterNewlines(() => this.expr()), span };
+      }
+      case "device":
+      case "devices":
+        return this.deviceItem();
+      case "fn":
+        return this.fnItem();
+      default:
+        throw new CompileError(`unknown declaration '${token.value}'`, token.span);
+    }
+  }
+
+  private enumItem(): Item {
+    this.next();
+    const { name, span } = this.ident();
+    this.expectOp("{");
+    this.skipNewlines();
+    const variants: { name: string; value?: number; span: Span }[] = [];
+    while (!this.isOp("}")) {
+      const variant = this.ident();
+      let value: number | undefined;
+      if (this.eatOp("=")) {
+        const negative = this.eatOp("-");
+        const token = this.next();
+        if (token.t !== "num") {
+          throw new CompileError("enum values must be numbers", token.span);
+        }
+        value = negative ? -token.value : token.value;
+      }
+      variants.push({ name: variant.name, value, span: variant.span });
+      this.skipNewlines();
+      if (!this.eatOp(",")) {
+        break;
+      }
+      this.skipNewlines();
+    }
+    this.skipNewlines();
+    this.expectOp("}");
+    return { k: "enum", name, variants, span };
+  }
+
+  private deviceItem(): Item {
+    const keyword = this.next();
+    const batch = keyword.t === "id" && keyword.value === "devices";
+    const { name, span } = this.ident();
+    this.expectOp(":");
+    const type = this.ident().name;
+    let binding: DeviceBinding;
+    if (batch) {
+      if (this.eatId("named")) {
+        const token = this.next();
+        if (token.t !== "str") {
+          throw new CompileError("expected a device name string", token.span);
+        }
+        binding = { k: "batch", name: token.value };
+      } else {
+        binding = { k: "batch" };
+      }
+    } else if (this.eatId("at")) {
+      const pin = this.ident();
+      if (pin.name === "db" || pin.name === "self") {
+        binding = { k: "self" };
+      } else {
+        const match = /^d([0-5])$/.exec(pin.name);
+        if (!match?.[1]) {
+          throw new CompileError(`expected a pin d0..d5 or db, found '${pin.name}'`, pin.span);
+        }
+        binding = { k: "pin", pin: Number(match[1]) };
+      }
+    } else if (this.eatId("id")) {
+      binding = { k: "reference", id: this.expr() };
+    } else {
+      throw new CompileError("expected 'at dN' or 'id <reference>' after device type", span);
+    }
+    return { k: "device", name, type, binding, span };
+  }
+
+  private fnItem(): Item {
+    this.next();
+    const { name, span } = this.ident();
+    const params = this.params();
+    const ret = this.eatOp(":") ? this.typeExpr() : undefined;
+    const body = this.eatOp("=") ? this.afterNewlines(() => this.expr()) : this.block();
+    return { k: "fn", name, params, ret, body, span };
+  }
+
+  private params(): Param[] {
+    this.expectOp("(");
+    const params: Param[] = [];
+    while (!this.isOp(")")) {
+      const { name, span } = this.ident();
+      const type = this.eatOp(":") ? this.typeExpr() : undefined;
+      const init = this.eatOp("=") ? this.expr() : undefined;
+      params.push({ name, type, init, span });
+      if (!this.eatOp(",")) {
+        break;
+      }
+    }
+    this.expectOp(")");
+    return params;
+  }
+
+  private typeExpr(): TypeExpr {
+    if (this.isOp("(")) {
+      const span = this.expectOp("(");
+      const items: TypeExpr[] = [];
+      while (!this.isOp(")")) {
+        items.push(this.typeExpr());
+        if (!this.eatOp(",")) {
+          break;
+        }
+      }
+      this.expectOp(")");
+      return { k: "tuple", items, span };
+    }
+    const { name, span } = this.ident();
+    return { k: "named", name, span };
+  }
+
+  private block(): Expr {
+    const span = this.expectOp("{");
+    const stmts: Stmt[] = [];
+    let result: Expr | undefined;
+    this.skipNewlines();
+    while (!this.isOp("}")) {
+      const stmt = this.stmt();
+      this.skipNewlines();
+      if (this.isOp("}") && stmt.k === "expr") {
+        result = stmt.expr;
+        break;
+      }
+      stmts.push(stmt);
+    }
+    this.expectOp("}");
+    return { k: "block", stmts, result, span };
+  }
+
+  private stmt(): Stmt {
+    const token = this.peek();
+    const span = token.span;
+    if (token.t === "id" && STATEMENT_KEYWORDS.has(token.value)) {
+      this.next();
+      switch (token.value) {
+        case "let": {
+          const pattern = this.pattern();
+          this.expectOp("=");
+          return { k: "let", pattern, value: this.afterNewlines(() => this.expr()), span };
+        }
+        case "yield":
+          return { k: "yield", span };
+        case "halt":
+          return { k: "halt", span };
+        case "sleep":
+          return { k: "sleep", seconds: this.expr(), span };
+        case "wait": {
+          this.eatId("until");
+          return { k: "wait", cond: this.expr(), span };
+        }
+      }
+    }
+    const expr = this.expr();
+    if (this.eatOp("<-")) {
+      return { k: "assign", target: expr, value: this.afterNewlines(() => this.expr()), span };
+    }
+    return { k: "expr", expr, span };
+  }
+
+  expr(): Expr {
+    if (this.isId("fn") && this.isOp("(", 1)) {
+      const span = this.next().span;
+      const params = this.params();
+      this.expectOp("=>");
+      return { k: "lambda", params, body: this.afterNewlines(() => this.expr()), span };
+    }
+    return this.binary(0);
+  }
+
+  private binaryOp(level: number): string | undefined {
+    const ops = BINARY_LEVELS[level];
+    let ahead = 0;
+    while (this.peek(ahead).t === "nl") {
+      ++ahead;
+    }
+    const continued = this.peek(ahead);
+    if (ahead > 0 && ops && (continued.t === "op" || continued.t === "id") && ops.includes(continued.value) && CONTINUATION_OPS.has(continued.value)) {
+      this.pos += ahead;
+    }
+    const token = this.peek();
+    if (!ops || (token.t !== "op" && token.t !== "id")) {
+      return undefined;
+    }
+    return ops.includes(token.value) ? token.value : undefined;
+  }
+
+  private binary(level: number): Expr {
+    if (level >= BINARY_LEVELS.length) {
+      return this.unary();
+    }
+    if (level === 2 && (this.isId("not") || this.isOp("!"))) {
+      const span = this.next().span;
+      return { k: "unary", op: "not", operand: this.binary(level), span };
+    }
+    let left = this.binary(level + 1);
+    for (let op = this.binaryOp(level); op; op = this.binaryOp(level)) {
+      const span = this.next().span;
+      this.skipNewlines();
+      const right = this.binary(level + 1);
+      left = { k: "binary", op: NORMALIZED[op] ?? op, left, right, span };
+      if (level === 2) {
+        break;
+      }
+    }
+    return left;
+  }
+
+  private unary(): Expr {
+    if (this.isOp("-") || this.isOp("~")) {
+      const token = this.next();
+      const op = token.t === "op" ? token.value : "-";
+      const operand = this.unary();
+      if (op === "-" && operand.k === "num") {
+        return { ...operand, value: -operand.value };
+      }
+      return { k: "unary", op, operand, span: token.span };
+    }
+    return this.power();
+  }
+
+  private power(): Expr {
+    const base = this.postfix();
+    if (this.isOp("**")) {
+      const span = this.next().span;
+      return { k: "binary", op: "**", left: base, right: this.unary(), span };
+    }
+    return base;
+  }
+
+  private postfix(): Expr {
+    let expr = this.primary();
+    for (;;) {
+      if (this.isOp("(")) {
+        const span = this.expectOp("(");
+        const args: Expr[] = [];
+        while (!this.isOp(")")) {
+          args.push(this.expr());
+          if (!this.eatOp(",")) {
+            break;
+          }
+        }
+        this.expectOp(")");
+        expr = { k: "call", callee: expr, args, span };
+      } else if (this.isOp(".") && this.peek(1).t === "id") {
+        const span = this.next().span;
+        expr = { k: "field", target: expr, name: this.ident().name, span };
+      } else {
+        return expr;
+      }
+    }
+  }
+
+  private primary(): Expr {
+    const token = this.peek();
+    const span = token.span;
+    if (token.t === "num") {
+      this.next();
+      return { k: "num", value: token.value, span };
+    }
+    if (token.t === "str") {
+      this.next();
+      return { k: "str", value: token.value, span };
+    }
+    if (this.isOp("{")) {
+      return this.block();
+    }
+    if (this.isOp("(")) {
+      this.next();
+      const items: Expr[] = [];
+      while (!this.isOp(")")) {
+        items.push(this.expr());
+        if (!this.eatOp(",")) {
+          break;
+        }
+      }
+      this.expectOp(")");
+      const [first] = items;
+      return items.length === 1 && first ? first : { k: "tuple", items, span };
+    }
+    if (token.t === "id") {
+      switch (token.value) {
+        case "true":
+        case "false":
+          this.next();
+          return { k: "bool", value: token.value === "true", span };
+        case "if":
+          return this.ifExpr();
+        case "match":
+          return this.matchExpr();
+      }
+      this.next();
+      return { k: "name", name: token.value, span };
+    }
+    throw new CompileError(`unexpected ${describe(token)}`, span);
+  }
+
+  private ifExpr(): Expr {
+    const span = this.next().span;
+    const cond = this.expr();
+    const then = this.block();
+    const save = this.pos;
+    this.skipNewlines();
+    if (!this.eatId("else")) {
+      this.pos = save;
+      return { k: "if", cond, then, span };
+    }
+    const otherwise = this.isId("if") ? this.ifExpr() : this.block();
+    return { k: "if", cond, then, else: otherwise, span };
+  }
+
+  private matchExpr(): Expr {
+    const span = this.next().span;
+    const subject = this.expr();
+    this.expectOp("{");
+    this.skipNewlines();
+    const arms: MatchArm[] = [];
+    while (!this.isOp("}")) {
+      const armSpan = this.peek().span;
+      const pattern = this.pattern();
+      const guard = this.eatId("if") ? this.expr() : undefined;
+      this.expectOp("=>");
+      this.skipNewlines();
+      arms.push({ pattern, guard, body: this.expr(), span: armSpan });
+      this.skipNewlines();
+      this.eatOp(",");
+      this.skipNewlines();
+    }
+    this.expectOp("}");
+    return { k: "match", subject, arms, span };
+  }
+
+  private pattern(): Pattern {
+    const first = this.simplePattern();
+    if (!this.isOp("|")) {
+      return first;
+    }
+    const alts = [first];
+    while (this.eatOp("|")) {
+      alts.push(this.simplePattern());
+    }
+    return { k: "or", alts, span: first.span };
+  }
+
+  private simplePattern(): Pattern {
+    const token = this.peek();
+    const span = token.span;
+    if (this.eatOp("_")) {
+      return { k: "wild", span };
+    }
+    if (this.isOp("(")) {
+      this.next();
+      const items: Pattern[] = [];
+      while (!this.isOp(")")) {
+        items.push(this.pattern());
+        if (!this.eatOp(",")) {
+          break;
+        }
+      }
+      this.expectOp(")");
+      return { k: "tuple", items, span };
+    }
+    if (token.t === "num" || this.isOp("-")) {
+      const value = this.signedNumber();
+      if (this.isOp("..") || this.isOp("..=")) {
+        const rangeOp = this.next();
+        const inclusive = rangeOp.t === "op" && rangeOp.value === "..=";
+        return { k: "range", lo: value, hi: this.signedNumber(), inclusive, span };
+      }
+      return { k: "num", value, span };
+    }
+    if (token.t === "id") {
+      this.next();
+      if (token.value === "true" || token.value === "false") {
+        return { k: "bool", value: token.value === "true", span };
+      }
+      if (this.eatOp(".")) {
+        return { k: "qualified", type: token.value, name: this.ident().name, span };
+      }
+      return { k: "name", name: token.value, span };
+    }
+    throw new CompileError(`unexpected ${describe(token)} in pattern`, span);
+  }
+
+  private signedNumber(): number {
+    const negative = this.eatOp("-");
+    const token = this.next();
+    if (token.t !== "num") {
+      throw new CompileError(`expected a number but found ${describe(token)}`, token.span);
+    }
+    return negative ? -token.value : token.value;
+  }
+}
+
+const describe = (token: Token): string => {
+  switch (token.t) {
+    case "eof":
+      return "end of input";
+    case "nl":
+      return "end of line";
+    case "num":
+      return `number ${token.value}`;
+    case "str":
+      return `string "${token.value}"`;
+    default:
+      return `'${token.value}'`;
+  }
+};

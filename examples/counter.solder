@@ -1,0 +1,20 @@
+// Heater and vent with a dead band, plus a wrapping counter shown on the IC housing.
+device sensor: GasSensor at d0
+device heater: WallHeater at d1
+device vent: ActiveVent at d2
+fn main(count: num = 0) {
+  let t = sensor.Temperature
+  if t < 280 {
+    heater.On <- true
+  } else if t > 300 {
+    heater.On <- false
+    vent.On <- true
+  } else {
+    vent.On <- false
+  }
+  vent.Temperature <- 10
+  let next = if count >= 9 { 0 } else { count + 1 }
+  self.Setting <- next
+  yield
+  main(next)
+}

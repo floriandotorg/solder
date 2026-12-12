@@ -1,0 +1,17 @@
+l r2 d0 Temperature
+slt r1 r2 290.15
+sgt r3 r2 296.15
+select r1 r1 2 r3
+beqz sp 9
+sgt r1 r2 293.15
+bne sp 2 9
+sge sp r2 293.15
+select r1 sp 0 2
+seq sp r1 2
+s d1 On sp
+seq sp r1 1
+s d2 On sp
+sb -1860064656 On r1
+move sp r1
+yield
+j 0

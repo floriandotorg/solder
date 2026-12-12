@@ -1,0 +1,16 @@
+// Blink a light: on for 5 ticks, off for 3, using functions as states.
+device light: FlashingLight at d0
+
+fn lit(n: num) {
+  light.On <- true
+  yield
+  if n > 1 { lit(n - 1) } else { dark(3) }
+}
+
+fn dark(n: num) {
+  light.On <- false
+  yield
+  if n > 1 { dark(n - 1) } else { lit(5) }
+}
+
+fn main() = lit(5)

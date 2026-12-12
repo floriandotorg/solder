@@ -1,0 +1,45 @@
+move r0 0
+move r1 0
+l r2 d0 Pressure
+div r4 r2 100
+mod r3 r2 100
+add r4 r4 1
+add r4 r4 1
+s d2 Setting r4
+div r4 r2 1000
+round r4 r4
+sge r5 r4 1
+sle r6 r4 3
+select r6 r6 2 3
+select r5 r5 r6 3
+select r4 r4 r5 1
+add r3 r3 r4
+s db Setting r3
+lb r3 -321403609 Ratio Average
+mul r3 r3 100
+clamp r3 r3 0 100
+sb -321403609 Setting r3
+sne r3 r0 2
+sbn -1860064656 220560115 On r3
+sd 4242 Setting r1
+put db 3 r2
+ls r3 d3 0 Occupied
+select r3 r3 1 0
+s d3 Output r3
+bnez r0 34
+s d1 On 1
+sgt r0 r2 4500
+add r1 r1 1
+select r1 r0 0 r1
+j -2
+bne r0 1 40
+s d1 On 0
+sleep 1
+add r1 r1 1
+move r0 2
+j 2
+l r0 d0 Pressure
+blt r0 100 0
+get r0 db 3
+bgez r0 -40
+j 0

@@ -1,0 +1,18 @@
+l r0 d0 Temperature
+slt r3 r0 288
+sgt r1 r0 305
+select r1 r1 4 2
+select r1 r3 0 r1
+s d1 On r3
+l r3 d0 RatioCarbonDioxide
+slt r3 r3 0.05
+s d2 On r3
+add sp sp 1
+slt r3 sp 401
+sb -1758710260 On r3
+sub r0 r0 273.15
+s d3 Setting r0
+s d3 Color r1
+mod sp sp 800
+yield
+j 0

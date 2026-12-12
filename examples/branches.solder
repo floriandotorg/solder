@@ -1,0 +1,16 @@
+// Both branches write the same properties: the compiler merges the writes.
+device sensor: GasSensor at d0
+device light: WallLight at d1
+device panel: ConsoleLED5 at d2
+
+fn main() {
+  if sensor.Pressure > 100 {
+    light.On <- true
+    panel.Color <- Color.Red
+  } else {
+    light.On <- false
+    panel.Color <- Color.Green
+  }
+  yield
+  main()
+}

@@ -1,0 +1,9 @@
+l r0 d0 Pressure
+s d1 Setting r0
+sgt r1 r0 3000
+select r1 r1 5 2
+sgt r0 r0 5000
+select r0 r0 4 r1
+s d1 Color r0
+yield
+j 0

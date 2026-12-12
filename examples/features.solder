@@ -1,0 +1,52 @@
+// Exercises most language features. Not a useful machine, but a good test.
+enum Phase { Fill, Hold, Drain }
+
+const LIMIT = 4500
+
+device tank: GasTankStorage at d0
+device valve: DigitalValve at d1
+device panel: ConsoleLED5 at d2
+device sorter: Sorter at d3
+device remote: LogicMemory id 4242
+devices lamps: WallLight named "Lobby"
+devices pumps: VolumePump
+
+fn twice(f, x) = f(f(x))
+fn clampPercent(x: num): num = clamp(x, 0, 100)
+fn split(p: num) = (p / 100, p % 100)
+fn band(p: num): num = match round(p / 1000) {
+  0 => 1,
+  1..=3 => 2,
+  _ => 3,
+}
+
+fn step(phase: Phase, ticks: num) {
+  let p = tank.Pressure
+  let (hundreds, rest) = split(p)
+  panel.Setting <- twice(fn(v) => v + 1, hundreds)
+  self.Setting <- rest + band(p)
+  pumps.Setting <- clampPercent(pumps.Ratio.avg * 100)
+  lamps.On <- phase != Drain
+  remote.Setting <- ticks
+  self.mem(3) <- p
+  let occupied = sorter.slot(0).Occupied
+  sorter.Output <- if occupied { 1 } else { 0 }
+  match phase {
+    Fill => {
+      valve.On <- true
+      yield
+      if p > LIMIT { step(Hold, 0) } else { step(Fill, ticks + 1) }
+    }
+    Hold => {
+      valve.On <- false
+      sleep 1
+      step(Drain, ticks + 1)
+    }
+    Drain => {
+      wait tank.Pressure < 100 or self.mem(3) < 0
+      step(Fill, 0)
+    }
+  }
+}
+
+fn main() = step(Fill, 0)

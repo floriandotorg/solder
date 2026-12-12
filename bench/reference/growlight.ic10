@@ -1,0 +1,6 @@
+move r0 0
+slt r1 r0 600
+sb HASH("StructureGrowLight") On r1
+add r0 r0 1
+mod r0 r0 1200
+j -1

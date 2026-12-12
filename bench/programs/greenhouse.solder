@@ -1,0 +1,30 @@
+// Greenhouse: heating, CO2 dosing, lighting schedule and a status display.
+enum Status { Ok, Cold, Hot }
+
+device air: GasSensor at d0
+device heater: WallHeater at d1
+device co2: DigitalValve at d2
+device display: ConsoleLED5 at d3
+devices lights: GrowLight
+
+const DAY = 400
+
+fn status(t: num): Status = if t < 288 { Cold } else if t > 305 { Hot } else { Ok }
+
+fn colour(s: Status): Color = match s {
+  Ok => Color.Green,
+  Cold => Color.Blue,
+  Hot => Color.Red,
+}
+
+fn main(clock: num = 0) {
+  let t = air.Temperature
+  let s = status(t)
+  heater.On <- s == Cold
+  co2.On <- air.RatioCarbonDioxide < 0.05
+  lights.On <- clock < DAY
+  display.Setting <- t - 273.15
+  display.Color <- colour(s)
+  yield
+  main((clock + 1) % 800)
+}

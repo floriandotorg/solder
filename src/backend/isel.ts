@@ -1,0 +1,194 @@
+import { instUses, termUses, type DeviceRef, type Edge, type Func, type Inst, type Operand } from "../ir/ir";
+import { game } from "../game";
+import { num, reg, type MFunc, type MInst, type MOperand, type MTerm } from "./mir";
+
+const COMPARE_TO_BRANCH: Record<string, string> = {
+  slt: "lt",
+  sgt: "gt",
+  sle: "le",
+  sge: "ge",
+  seq: "eq",
+  sne: "ne",
+  sap: "ap",
+  sna: "na",
+  sltz: "ltz",
+  sgtz: "gtz",
+  slez: "lez",
+  sgez: "gez",
+  seqz: "eqz",
+  snez: "nez",
+  sapz: "apz",
+  snaz: "naz",
+  snan: "nan",
+};
+
+const operand = (o: Operand): MOperand => (o.k === "c" ? num(o.v) : reg(o.id));
+
+const nameOf = (table: Record<string, number>, v: number): string | undefined => Object.entries(table).find(([, x]) => x === v)?.[0];
+
+const named = (o: Operand, table: Record<string, number>): MOperand => {
+  if (o.k !== "c") {
+    return reg(o.id);
+  }
+  const text = nameOf(table, o.v);
+  return text ? { k: "n", v: o.v, text } : num(o.v);
+};
+
+const lt = (o: Operand): MOperand => named(o, game.logicTypes);
+const st = (o: Operand): MOperand => named(o, game.logicSlotTypes);
+const bm = (o: Operand): MOperand => named(o, game.batchModes);
+
+const device = (dev: DeviceRef): MOperand => {
+  switch (dev.k) {
+    case "pin":
+      return { k: "d", text: `d${dev.pin}` };
+    case "self":
+      return { k: "d", text: "db" };
+    case "ref":
+      return operand(dev.id);
+  }
+};
+
+const selectInst = (inst: Inst): MInst => {
+  switch (inst.k) {
+    case "op":
+      return { op: inst.op, ops: [reg(inst.dst), ...inst.args.map(operand)], def: inst.dst };
+    case "rand":
+      return { op: "rand", ops: [reg(inst.dst)], def: inst.dst };
+    case "load":
+      return { op: inst.dev.k === "ref" ? "ld" : "l", ops: [reg(inst.dst), device(inst.dev), lt(inst.prop)], def: inst.dst };
+    case "loadSlot":
+      return { op: "ls", ops: [reg(inst.dst), device(inst.dev), operand(inst.slot), st(inst.prop)], def: inst.dst };
+    case "loadBatch":
+      return inst.batch.name
+        ? { op: "lbn", ops: [reg(inst.dst), operand(inst.batch.hash), operand(inst.batch.name), lt(inst.prop), bm(inst.mode)], def: inst.dst }
+        : { op: "lb", ops: [reg(inst.dst), operand(inst.batch.hash), lt(inst.prop), bm(inst.mode)], def: inst.dst };
+    case "loadBatchSlot":
+      return inst.batch.name
+        ? { op: "lbns", ops: [reg(inst.dst), operand(inst.batch.hash), operand(inst.batch.name), operand(inst.slot), st(inst.prop), bm(inst.mode)], def: inst.dst }
+        : { op: "lbs", ops: [reg(inst.dst), operand(inst.batch.hash), operand(inst.slot), st(inst.prop), bm(inst.mode)], def: inst.dst };
+    case "devSet":
+      return { op: "sdse", ops: [reg(inst.dst), device(inst.dev)], def: inst.dst };
+    case "get":
+      return { op: "get", ops: [reg(inst.dst), device(inst.dev), operand(inst.addr)], def: inst.dst };
+    case "store":
+      return { op: inst.dev.k === "ref" ? "sd" : "s", ops: [device(inst.dev), lt(inst.prop), operand(inst.value)] };
+    case "storeSlot":
+      return { op: "ss", ops: [device(inst.dev), operand(inst.slot), st(inst.prop), operand(inst.value)] };
+    case "storeBatch":
+      return inst.batch.name
+        ? { op: "sbn", ops: [operand(inst.batch.hash), operand(inst.batch.name), lt(inst.prop), operand(inst.value)] }
+        : { op: "sb", ops: [operand(inst.batch.hash), lt(inst.prop), operand(inst.value)] };
+    case "storeBatchSlot":
+      return { op: "sbs", ops: [operand(inst.batch.hash), operand(inst.slot), st(inst.prop), operand(inst.value)] };
+    case "put":
+      return { op: "put", ops: [device(inst.dev), operand(inst.addr), operand(inst.value)] };
+    case "yield":
+      return { op: "yield", ops: [] };
+    case "sleep":
+      return { op: "sleep", ops: [operand(inst.seconds)] };
+  }
+};
+
+export const sequentializeCopies = (copies: { dst: number; src: MOperand }[], fresh: () => number): MInst[] => {
+  const pending = copies.filter((c) => !(c.src.k === "r" && c.src.id === c.dst));
+  const result: MInst[] = [];
+  const move = (dst: number, src: MOperand): MInst => ({ op: "move", ops: [reg(dst), src], def: dst });
+  while (pending.length > 0) {
+    const readyIndex = pending.findIndex((c) => !pending.some((o) => o !== c && o.src.k === "r" && o.src.id === c.dst));
+    if (readyIndex >= 0) {
+      const [ready] = pending.splice(readyIndex, 1);
+      if (ready) {
+        result.push(move(ready.dst, ready.src));
+      }
+      continue;
+    }
+    const [cycle] = pending;
+    if (!cycle) {
+      break;
+    }
+    const temp = fresh();
+    result.push(move(temp, reg(cycle.dst)));
+    for (const c of pending) {
+      if (c.src.k === "r" && c.src.id === cycle.dst) {
+        c.src = reg(temp);
+      }
+    }
+  }
+  return result;
+};
+
+export const selectInstructions = (func: Func): MFunc => {
+  const uses = new Map<number, number>();
+  for (const block of func.blocks.values()) {
+    for (const o of [...block.insts.flatMap(instUses), ...termUses(block.term)]) {
+      if (o.k === "v") {
+        uses.set(o.id, (uses.get(o.id) ?? 0) + 1);
+      }
+    }
+  }
+  let nextReg = Math.max(0, ...[...func.blocks.values()].flatMap((b) => [...b.params, ...b.insts.flatMap((i) => ("dst" in i ? [i.dst] : []))])) + 1;
+  let nextBlock = Math.max(0, ...func.blocks.keys()) + 1;
+  const fresh = (): number => {
+    const id = nextReg;
+    ++nextReg;
+    return id;
+  };
+  const mfunc: MFunc = { entry: func.entry, blocks: new Map(), nextReg: 0, nextBlock: 0 };
+  const copiesFor = (edge: Edge): MInst[] => {
+    const target = func.block(edge.block);
+    return sequentializeCopies(
+      target.params.map((p, n) => ({ dst: p, src: operand(edge.args[n] ?? { k: "c", v: 0 }) })),
+      fresh,
+    );
+  };
+  for (const block of func.blocks.values()) {
+    const insts = block.insts.map(selectInst);
+    let term: MTerm;
+    const t = block.term;
+    if (t.k === "halt") {
+      term = { k: "halt" };
+    } else if (t.k === "jump") {
+      insts.push(...copiesFor(t.edge));
+      term = { k: "jump", target: t.edge.block };
+    } else {
+      const edgeTarget = (edge: Edge): number => {
+        const copies = copiesFor(edge);
+        if (copies.length === 0) {
+          return edge.block;
+        }
+        const id = nextBlock;
+        ++nextBlock;
+        mfunc.blocks.set(id, { id, insts: copies, term: { k: "jump", target: edge.block } });
+        return id;
+      };
+      const thenTarget = edgeTarget(t.then);
+      const elseTarget = edgeTarget(t.else);
+      term = fuseBranch(t.cond, insts, uses, thenTarget, elseTarget);
+    }
+    mfunc.blocks.set(block.id, { id: block.id, insts, term });
+  }
+  mfunc.nextReg = nextReg;
+  mfunc.nextBlock = nextBlock;
+  return mfunc;
+};
+
+const fuseBranch = (cond: Operand, insts: MInst[], uses: Map<number, number>, then: number, otherwise: number): MTerm => {
+  if (cond.k === "c") {
+    return { k: "jump", target: cond.v !== 0 ? then : otherwise };
+  }
+  const index = insts.findIndex((i) => i.def === cond.id);
+  const def = insts[index];
+  if (def && (uses.get(cond.id) ?? 0) === 1) {
+    const branch = COMPARE_TO_BRANCH[def.op];
+    if (branch) {
+      insts.splice(index, 1);
+      return { k: "branch", cond: branch, ops: def.ops.slice(1), then, else: otherwise };
+    }
+    if (def.op === "sdse") {
+      insts.splice(index, 1);
+      return { k: "branch", cond: "dse", ops: def.ops.slice(1), then, else: otherwise };
+    }
+  }
+  return { k: "branch", cond: "nez", ops: [reg(cond.id)], then, else: otherwise };
+};

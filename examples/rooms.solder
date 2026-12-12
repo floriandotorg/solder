@@ -1,0 +1,29 @@
+// Two rooms share one controller: functions take devices as parameters,
+// the loop state is a tuple of two enum values.
+enum Heat { Off, On }
+
+device sensorA: GasSensor at d0
+device sensorB: GasSensor at d1
+device heaterA: WallHeater at d2
+device heaterB: WallHeater at d3
+devices beacons: FlashingLight
+
+fn regulate(sensor: GasSensor, heater: WallHeater, state: Heat): Heat {
+  let t = sensor.Temperature
+  let next = match state {
+    Off if t < 288 => On,
+    On if t > 294 => Off,
+    s => s,
+  }
+  heater.On <- next == On
+  next
+}
+
+fn both(f, a, b) = (f(sensorA, heaterA, a), f(sensorB, heaterB, b))
+
+fn main(a: Heat = Off, b: Heat = Off) {
+  let (na, nb) = both(regulate, a, b)
+  beacons.On <- na == On or nb == On
+  yield
+  main(na, nb)
+}

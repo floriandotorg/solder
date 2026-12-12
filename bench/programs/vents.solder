@@ -1,0 +1,9 @@
+// Keep a room pressurised with all active vents.
+device room: GasSensor at d0
+devices vents: ActiveVent
+
+fn main() {
+  vents.On <- room.Pressure < 101.325
+  yield
+  main()
+}

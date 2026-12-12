@@ -1,0 +1,453 @@
+import { pureOps } from "../ic10/semantics";
+import { konst, termEdges, type Func, type Inst, type Operand } from "../ir/ir";
+import { substitute } from "./util";
+
+export const BOOL_OPS = new Set(Object.entries(pureOps).filter(([, op]) => op.boolResult).map(([name]) => name));
+
+export const booleanVars = (func: Func): Set<number> => {
+  const bools = new Set<number>();
+  const isBool = (o: Operand | undefined): boolean => o !== undefined && (o.k === "c" ? o.v === 0 || o.v === 1 : bools.has(o.id));
+  const paramSources = new Map<number, Operand[]>();
+  for (const block of func.blocks.values()) {
+    for (const edge of termEdges(block.term)) {
+      const target = func.blocks.get(edge.block);
+      target?.params.forEach((p, n) => {
+        const arg = edge.args[n];
+        if (arg) {
+          paramSources.set(p, [...(paramSources.get(p) ?? []), arg]);
+        }
+      });
+    }
+  }
+  for (const id of paramSources.keys()) {
+    bools.add(id);
+  }
+  for (const block of func.blocks.values()) {
+    for (const inst of block.insts) {
+      if (inst.k === "op" || inst.k === "devSet") {
+        bools.add(inst.dst);
+      }
+    }
+  }
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const block of func.blocks.values()) {
+      for (const inst of block.insts) {
+        if (inst.k === "devSet" || inst.k !== "op" || !bools.has(inst.dst)) {
+          continue;
+        }
+        const args = inst.args;
+        let result: boolean;
+        if (BOOL_OPS.has(inst.op)) {
+          result = true;
+        } else if (["and", "or", "xor", "min", "max", "mul"].includes(inst.op)) {
+          result = args.every(isBool);
+        } else if (inst.op === "select") {
+          result = isBool(args[1]) && isBool(args[2]);
+        } else if (inst.op === "move" || inst.op === "abs") {
+          result = isBool(args[0]);
+        } else {
+          result = false;
+        }
+        if (!result) {
+          bools.delete(inst.dst);
+          changed = true;
+        }
+      }
+    }
+    for (const [param, sources] of paramSources) {
+      if (bools.has(param) && !sources.every((s) => (s.k === "v" && s.id === param) || isBool(s))) {
+        bools.delete(param);
+        changed = true;
+      }
+    }
+  }
+  return bools;
+};
+
+const isConst = (o: Operand | undefined, v: number): boolean => o?.k === "c" && o.v === v;
+
+const VALUE_SET_LIMIT = 12;
+
+export const valueSets = (func: Func): Map<number, Set<number> | null> => {
+  const sets = new Map<number, Set<number> | null>();
+  const of = (o: Operand | undefined): Set<number> | null => {
+    if (o === undefined) {
+      return null;
+    }
+    if (o.k === "c") {
+      return new Set([o.v]);
+    }
+    const known = sets.get(o.id);
+    return known === undefined ? new Set() : known;
+  };
+  const incoming = new Map<number, Operand[]>();
+  const defs: Extract<Inst, { k: "op" }>[] = [];
+  for (const block of func.blocks.values()) {
+    for (const edge of termEdges(block.term)) {
+      func.blocks.get(edge.block)?.params.forEach((p, n) => {
+        const arg = edge.args[n];
+        if (arg) {
+          incoming.set(p, [...(incoming.get(p) ?? []), arg]);
+        }
+      });
+    }
+    for (const inst of block.insts) {
+      if (inst.k === "op") {
+        defs.push(inst);
+      } else if ("dst" in inst) {
+        sets.set(inst.dst, inst.k === "devSet" ? new Set([0, 1]) : null);
+      }
+    }
+  }
+  const union = (parts: (Set<number> | null)[]): Set<number> | null => {
+    const result = new Set<number>();
+    for (const part of parts) {
+      if (part === null) {
+        return null;
+      }
+      for (const v of part) {
+        result.add(v);
+      }
+    }
+    return result.size > VALUE_SET_LIMIT ? null : result;
+  };
+  const opDefs = new Map(defs.map((d) => [d.dst, d]));
+  const leavesOf = (id: number, depth: number, acc: Set<number>): boolean => {
+    const def = opDefs.get(id);
+    if (!def) {
+      acc.add(id);
+      return true;
+    }
+    if (depth > 6) {
+      return false;
+    }
+    return def.args.every((a) => a.k === "c" || leavesOf(a.id, depth + 1, acc));
+  };
+  const evalAt = (id: number, leaf: number, value: number, memo: Map<number, number | undefined>): number | undefined => {
+    if (id === leaf) {
+      return value;
+    }
+    if (memo.has(id)) {
+      return memo.get(id);
+    }
+    const def = opDefs.get(id);
+    const pure = def ? pureOps[def.op] : undefined;
+    if (!def || !pure) {
+      return undefined;
+    }
+    const args = def.args.map((a) => (a.k === "c" ? a.v : evalAt(a.id, leaf, value, memo)));
+    let result: number | undefined;
+    try {
+      result = args.some((a) => a === undefined) ? undefined : pure.eval(args.map((a) => a ?? NaN));
+    } catch {
+      result = undefined;
+    }
+    memo.set(id, result);
+    return result;
+  };
+  const pointwise = (inst: Extract<Inst, { k: "op" }>): Set<number> | null | undefined => {
+    const leaves = new Set<number>();
+    if (!leavesOf(inst.dst, 0, leaves) || leaves.size !== 1) {
+      return undefined;
+    }
+    const [leaf] = [...leaves];
+    const domain = leaf === undefined ? undefined : sets.get(leaf);
+    if (leaf === undefined || !domain) {
+      return undefined;
+    }
+    const result = new Set<number>();
+    for (const v of domain) {
+      const r = evalAt(inst.dst, leaf, v, new Map());
+      if (r === undefined) {
+        return null;
+      }
+      result.add(r);
+    }
+    return result.size > VALUE_SET_LIMIT ? null : result;
+  };
+  const same = (a: Set<number> | null | undefined, b: Set<number> | null): boolean => (a === null || b === null ? a === b : a !== undefined && a.size === b.size && [...b].every((v) => a.has(v)));
+  for (let round = 0; ; ++round) {
+    let changed = false;
+    const widen = round >= 16;
+    const update = (id: number, next: Set<number> | null): void => {
+      const current = sets.get(id);
+      if (widen && current === null) {
+        return;
+      }
+      if (!same(current, next)) {
+        sets.set(id, widen ? null : next);
+        changed = true;
+      }
+    };
+    for (const inst of defs) {
+      let next: Set<number> | null;
+      const exact = pointwise(inst);
+      if (exact !== undefined) {
+        next = exact;
+      } else if (inst.op === "select") {
+        next = union([of(inst.args[1]), of(inst.args[2])]);
+      } else if (BOOL_OPS.has(inst.op)) {
+        next = new Set([0, 1]);
+      } else {
+        const inputs = inst.args.map(of);
+        const pure = pureOps[inst.op];
+        if (!pure || inputs.some((i) => i === null) || inputs.reduce((acc, i) => acc * (i?.size ?? 1), 1) > 64) {
+          next = null;
+        } else {
+          next = new Set<number>();
+          const combine = (index: number, values: number[]): void => {
+            if (index === inputs.length) {
+              try {
+                next?.add(pure.eval(values));
+              } catch {
+                next = null;
+              }
+              return;
+            }
+            for (const v of inputs[index] ?? []) {
+              combine(index + 1, [...values, v]);
+            }
+          };
+          combine(0, []);
+          if (next && next.size > VALUE_SET_LIMIT) {
+            next = null;
+          }
+        }
+      }
+      update(inst.dst, next);
+    }
+    for (const [param, sources] of incoming) {
+      update(param, union(sources.filter((src) => !(src.k === "v" && src.id === param)).map(of)));
+    }
+    if (!changed) {
+      break;
+    }
+  }
+  return sets;
+};
+
+const INVERTED: Record<string, string> = { slt: "sge", sge: "slt", sgt: "sle", sle: "sgt", seq: "sne", sne: "seq", seqz: "snez", snez: "seqz", sltz: "sgez", sgez: "sltz", sgtz: "slez", slez: "sgtz" };
+
+type Rewrite = { replace: Operand } | { inst: Inst } | { insts: Inst[] } | undefined;
+
+type FoldContext = { bools: Set<number>; sets: Map<number, Set<number> | null>; defs: Map<number, Extract<Inst, { k: "op" }>>; fresh: () => number };
+
+const distributeOverSelect = (inst: Extract<Inst, { k: "op" }>, ctx: FoldContext): Rewrite => {
+  const pure = pureOps[inst.op];
+  if (!pure || inst.op === "select") {
+    return undefined;
+  }
+  const index = inst.args.findIndex((a) => a.k === "v" && ctx.defs.get(a.id)?.op === "select");
+  const selected = index >= 0 ? inst.args[index] : undefined;
+  const sel = selected?.k === "v" ? ctx.defs.get(selected.id) : undefined;
+  if (!sel || inst.args.some((a, n) => n !== index && a.k !== "c")) {
+    return undefined;
+  }
+  const [cond, x, y] = sel.args;
+  if (!cond || !x || !y) {
+    return undefined;
+  }
+  const evalSide = (side: Operand): Operand | undefined => {
+    const args = inst.args.map((a, n) => (n === index ? side : a));
+    if (args.every((a) => a.k === "c")) {
+      try {
+        return konst(pure.eval(args.map((a) => (a.k === "c" ? a.v : NaN))));
+      } catch {
+        return undefined;
+      }
+    }
+    if (side.k === "v") {
+      const set = ctx.sets.get(side.id);
+      if (set && set.size > 0 && inst.args.every((arg, n) => n === index || arg.k === "c")) {
+        const results = new Set<number>();
+        for (const v of set) {
+          try {
+            results.add(pure.eval(inst.args.map((arg, n) => (n === index ? v : arg.k === "c" ? arg.v : NaN))));
+          } catch {
+            return undefined;
+          }
+        }
+        const [only] = [...results];
+        if (results.size === 1 && only !== undefined) {
+          return konst(only);
+        }
+      }
+    }
+    return undefined;
+  };
+  const a = evalSide(x);
+  const b = evalSide(y);
+  if (!a || !b) {
+    return undefined;
+  }
+  return { inst: { k: "op", op: "select", dst: inst.dst, args: [cond, a, b] } };
+};
+
+const simplifyOp = (inst: Extract<Inst, { k: "op" }>, ctx: FoldContext): Rewrite => {
+  const bools = ctx.bools;
+  const [a, b, c] = inst.args;
+  const isBool = (o: Operand | undefined): boolean => o !== undefined && (o.k === "c" ? o.v === 0 || o.v === 1 : bools.has(o.id));
+  const op = (name: string, args: Operand[]): Rewrite => ({ inst: { k: "op", op: name, dst: inst.dst, args } });
+  if (inst.args.every((x) => x.k === "c")) {
+    const pure = pureOps[inst.op];
+    if (pure) {
+      try {
+        return { replace: konst(pure.eval(inst.args.map((x) => (x.k === "c" ? x.v : NaN)))) };
+      } catch {
+        return undefined;
+      }
+    }
+  }
+  const distributed = distributeOverSelect(inst, ctx);
+  if (distributed) {
+    return distributed;
+  }
+  if ((inst.op === "seq" || inst.op === "sne") && a?.k === "v" && b?.k === "c") {
+    const set = ctx.sets.get(a.id);
+    if (set && !set.has(b.v)) {
+      return { replace: konst(inst.op === "seq" ? 0 : 1) };
+    }
+  }
+  if (inst.op === "select" && a?.k === "v" && isConst(b, 0) && c && isBool(c)) {
+    const def = ctx.defs.get(a.id);
+    const inverse = def ? INVERTED[def.op] : undefined;
+    if (def && inverse) {
+      const negated = ctx.fresh();
+      return { insts: [{ k: "op", op: inverse, dst: negated, args: def.args }, { k: "op", op: "and", dst: inst.dst, args: [{ k: "v", id: negated }, c] }] };
+    }
+  }
+  switch (inst.op) {
+    case "move":
+      return a ? { replace: a } : undefined;
+    case "add":
+      if (isConst(b, 0) && a) {
+        return { replace: a };
+      }
+      if (isConst(a, 0) && b) {
+        return { replace: b };
+      }
+      return undefined;
+    case "sub":
+      return isConst(b, 0) && a ? { replace: a } : undefined;
+    case "mul":
+      if (isConst(b, 1) && a) {
+        return { replace: a };
+      }
+      if (isConst(a, 1) && b) {
+        return { replace: b };
+      }
+      return undefined;
+    case "div":
+      return isConst(b, 1) && a ? { replace: a } : undefined;
+    case "select":
+      if (a?.k === "c" && b && c) {
+        return { replace: a.v !== 0 ? b : c };
+      }
+      if (b && c && b.k === c.k && (b.k === "c" ? c.k === "c" && Object.is(b.v, c.v) : c.k === "v" && b.id === c.id)) {
+        return { replace: b };
+      }
+      if (a && isBool(a) && isConst(b, 1) && isConst(c, 0)) {
+        return { replace: a };
+      }
+      if (a && isBool(a) && isConst(b, 0) && isConst(c, 1)) {
+        return op("seqz", [a]);
+      }
+      if (a && isBool(a) && isConst(c, 0) && b && isBool(b)) {
+        return op("and", [a, b]);
+      }
+      if (a && isBool(a) && isConst(b, 1) && c && isBool(c)) {
+        return op("or", [a, c]);
+      }
+      return undefined;
+    case "and":
+      if ((isConst(a, 0) || isConst(b, 0)) && a && b) {
+        return { replace: konst(0) };
+      }
+      if (isConst(b, 1) && isBool(a) && a) {
+        return { replace: a };
+      }
+      if (isConst(a, 1) && isBool(b) && b) {
+        return { replace: b };
+      }
+      return undefined;
+    case "or":
+      if (isConst(b, 0) && isBool(a) && a) {
+        return { replace: a };
+      }
+      if (isConst(a, 0) && isBool(b) && b) {
+        return { replace: b };
+      }
+      if ((isConst(a, 1) && isBool(b)) || (isConst(b, 1) && isBool(a))) {
+        return { replace: konst(1) };
+      }
+      return undefined;
+    case "sne":
+      if (isConst(b, 0) && isBool(a) && a) {
+        return { replace: a };
+      }
+      return undefined;
+    case "seq":
+      if (isConst(b, 1) && isBool(a) && a) {
+        return { replace: a };
+      }
+      if (isConst(b, 0) && a) {
+        return op("seqz", [a]);
+      }
+      if (isConst(a, 0) && b) {
+        return op("seqz", [b]);
+      }
+      return undefined;
+    case "snez":
+      return isBool(a) && a ? { replace: a } : undefined;
+    default:
+      return undefined;
+  }
+};
+
+export const foldConstants = (func: Func): boolean => {
+  let changed = false;
+  for (let round = 0; round < 50; ++round) {
+    const bools = booleanVars(func);
+    const replacements = new Map<number, Operand>();
+    const defs = new Map<number, Extract<Inst, { k: "op" }>>();
+    const sets = valueSets(func);
+    const ctx: FoldContext = { bools, sets, defs, fresh: () => func.newVar() };
+    for (const block of func.blocks.values()) {
+      for (const inst of block.insts) {
+        if (inst.k === "op") {
+          defs.set(inst.dst, inst);
+        }
+      }
+    }
+    let rewrote = false;
+    for (const block of func.blocks.values()) {
+      block.insts = block.insts.flatMap((inst): Inst[] => {
+        if (inst.k !== "op") {
+          return [inst];
+        }
+        const doubleNot = inst.op === "seqz" && inst.args[0]?.k === "v" ? defs.get(inst.args[0].id) : undefined;
+        if (doubleNot?.op === "seqz" && doubleNot.args[0] && bools.has(doubleNot.args[0].k === "v" ? doubleNot.args[0].id : -1)) {
+          replacements.set(inst.dst, doubleNot.args[0]);
+          return [];
+        }
+        const rewrite = simplifyOp(inst, ctx);
+        if (!rewrite) {
+          return [inst];
+        }
+        rewrote = true;
+        if ("replace" in rewrite) {
+          replacements.set(inst.dst, rewrite.replace);
+          return [];
+        }
+        return "insts" in rewrite ? rewrite.insts : [rewrite.inst];
+      });
+    }
+    substitute(func, replacements);
+    if (!rewrote && replacements.size === 0) {
+      break;
+    }
+    changed = true;
+  }
+  return changed;
+};

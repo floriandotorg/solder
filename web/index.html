@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Solder: eine funktionale Sprache für den IC10-Chip aus Stationeers. Schreiben, live kompilieren, kopieren." />
+    <meta name="color-scheme" content="dark" />
+    <title>Solder, live nach IC10 kompilieren</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='3' y='3' width='10' height='10' fill='%23f2b630'/%3E%3Cpath d='M5 0v3M8 0v3M11 0v3M5 13v3M8 13v3M11 13v3M0 5h3M0 8h3M0 11h3M13 5h3M13 8h3M13 11h3' stroke='%23f2b630' stroke-width='1.4'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <header class="bar">
+      <div class="brand">
+        <h1 class="wordmark">Solder</h1>
+        <p class="tagline">Funktional schreiben, als möglichst kurzes IC10 in den Chip</p>
+      </div>
+      <nav class="actions" aria-label="Werkzeuge">
+        <label class="picker">
+          <span>Beispiel</span>
+          <select id="examples"></select>
+        </label>
+        <button id="share" class="ghost" type="button">Link kopieren</button>
+        <a id="docs" class="ghost" href="#" target="_blank" rel="noopener" hidden>Sprachreferenz</a>
+      </nav>
+    </header>
+    <main class="bench">
+      <section class="pane source" aria-labelledby="source-title">
+        <div class="pane-head">
+          <h2 id="source-title">Solder</h2>
+          <span id="cursor" class="quiet"></span>
+        </div>
+        <div id="editor" class="editor"></div>
+      </section>
+      <section class="pane chip" aria-labelledby="chip-title">
+        <div class="pane-head">
+          <h2 id="chip-title">IC10</h2>
+          <span id="count" class="count"></span>
+          <button id="copy" class="copy" type="button" disabled>Kopieren</button>
+        </div>
+        <div id="meter" class="meter" role="meter" aria-label="Belegte Zeilen im IC" aria-valuemin="0" aria-valuemax="128" aria-valuenow="0"></div>
+        <div id="output" class="editor"></div>
+        <p class="hint">Unverändert in den IC-Editor einfügen. Sprungziele sind Zeilennummern, und <code>j -3</code> heißt: einen Tick warten, dann weiter in Zeile 3.</p>
+      </section>
+    </main>
+    <footer class="status">
+      <button id="status" class="status-message" type="button" disabled></button>
+      <span id="details" class="quiet"></span>
+      <span id="version" class="version"></span>
+    </footer>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,57 @@
+// A small base controller: life support, power management, airlock, and a status panel.
+enum Power { Solar, Battery, Generator }
+enum Air { Good, Thin, Toxic }
+
+device room: GasSensor at d0
+device battery: Battery at d1
+device generator: SolidFuelGenerator at d2
+device airlock: Airlock at d3
+device panel: ConsoleLED5 at d4
+device dial: LogicDial at d5
+devices vents: ActiveVent
+devices heaters: WallHeater
+devices panels: SolarPanel
+devices filters: DigitalValve named "Scrubber"
+devices alarms: FlashingLight
+
+const MIN_PRESSURE = 90
+const MAX_CO2 = 0.02
+const LOW_BATTERY = 0.25
+const FULL_BATTERY = 0.95
+
+fn airQuality(pressure: num, co2: num): Air =
+  if co2 > MAX_CO2 { Toxic } else if pressure < MIN_PRESSURE { Thin } else { Good }
+
+fn powerSource(charge: num, solar: num, previous: Power): Power =
+  if charge < LOW_BATTERY { Generator }
+  else if previous == Generator and charge < FULL_BATTERY { Generator }
+  else if solar > 50 { Solar }
+  else { Battery }
+
+fn display(air: Air, power: Power): Color = match (air, power) {
+  (Toxic, _) => Color.Red,
+  (Thin, _) => Color.Orange,
+  (Good, Generator) => Color.Yellow,
+  (Good, Solar) => Color.Green,
+  _ => Color.Blue,
+}
+
+fn main(power: Power = Battery, tick: num = 0) {
+  let pressure = room.Pressure
+  let air = airQuality(pressure, room.RatioCarbonDioxide)
+  let charge = battery.Ratio
+  let next = powerSource(charge, panels.Charge.sum, power)
+
+  vents.On <- air == Thin
+  filters.On <- air == Toxic
+  heaters.On <- room.Temperature < 291 and next != Generator
+  generator.On <- next == Generator
+  alarms.On <- air == Toxic and tick % 4 < 2
+  airlock.Lock <- air != Good
+  panel.Setting <- charge * 100
+  panel.Color <- display(air, next)
+  panel.Mode <- dial.Setting
+
+  yield
+  main(next, (tick + 1) % 4)
+}

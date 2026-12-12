@@ -1,0 +1,10 @@
+// Route iron and gold ore to output 1, everything else to output 0.
+device sorter: Sorter at d0
+
+fn wanted(item: num): bool = item == hash("ItemIronOre") or item == hash("ItemGoldOre")
+
+fn main() {
+  sorter.Output <- if wanted(sorter.slot(0).OccupantHash) { 1 } else { 0 }
+  yield
+  main()
+}

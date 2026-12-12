@@ -1,0 +1,39 @@
+move r0 1
+l r2 d0 Pressure
+l r1 d0 RatioCarbonDioxide
+sgt r1 r1 0.02
+slt r2 r2 90
+select r4 r1 3 r2
+l r5 d1 Ratio
+lb r2 -2045627372 Charge Sum
+bge r5 0.25 35
+move r0 2
+seq r2 r4 1
+sb -1129453144 On r2
+sbn -1280984102 267391349 On r1
+l r6 d0 Temperature
+slt r6 r6 291
+sne r7 r0 2
+and r6 r6 r7
+sb 24258244 On r6
+seq r6 r0 2
+s d2 On r6
+add sp sp 1
+sub r7 r4 sp
+sb -1535893860 On r7
+s d3 Lock r4
+mul r4 r5 100
+s d4 Setting r4
+select r4 r0 0 2
+select r4 r6 5 r4
+select r2 r2 3 r4
+select r1 r1 4 r2
+s d4 Color r1
+l r1 d5 Setting
+s d4 Mode r1
+mod sp sp 4
+j -1
+bne r0 2 37
+blt r5 0.95 9
+sle r0 r2 50
+j 10

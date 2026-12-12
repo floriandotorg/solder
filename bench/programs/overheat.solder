@@ -1,0 +1,9 @@
+// Sound the klaxon when any sensor on the network runs hot.
+devices sensors: GasSensor
+device alarm: Klaxon at d0
+
+fn main() {
+  alarm.On <- sensors.Temperature.max > 320
+  yield
+  main()
+}

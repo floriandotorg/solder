@@ -1,0 +1,27 @@
+// Keeps a room between two temperatures with a heater and a cooler.
+enum Mode { Idle, Heating, Cooling }
+
+const TARGET = 293.15
+const BAND = 3
+
+device room: GasSensor at d0
+device heater: WallHeater at d1
+device cooler: WallCooler at d2
+devices lights: WallLight
+
+fn next(mode: Mode, t: num): Mode = match mode {
+  Idle if t < TARGET - BAND => Heating,
+  Idle if t > TARGET + BAND => Cooling,
+  Heating if t >= TARGET => Idle,
+  Cooling if t <= TARGET => Idle,
+  _ => mode,
+}
+
+fn main(mode: Mode = Idle) {
+  let m = next(mode, room.Temperature)
+  heater.On <- m == Heating
+  cooler.On <- m == Cooling
+  lights.On <- m != Idle
+  yield
+  main(m)
+}

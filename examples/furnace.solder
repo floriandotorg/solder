@@ -1,0 +1,13 @@
+// Furnace safety: close the valve when hot or over pressure, colour the display.
+device furnace: Furnace at d0
+device valve: DigitalValve at d1
+device display: ConsoleLED5 at d2
+fn main() {
+  let p = furnace.Pressure
+  let t = furnace.Temperature
+  valve.On <- p < 5000 and t < 3000
+  display.Setting <- max(p / 100, t / 10)
+  display.Color <- if p > 9000 or t > 4000 { Color.Red } else { Color.Green }
+  yield
+  main()
+}

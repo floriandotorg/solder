@@ -1,0 +1,11 @@
+// Run a generator when the battery gets low, stop it when nearly full.
+device battery: Battery at d0
+device generator: SolidFuelGenerator at d1
+
+fn main(running: bool = false) {
+  let ratio = battery.Ratio
+  let next = if ratio < 0.2 { true } else if ratio > 0.9 { false } else { running }
+  generator.On <- next
+  yield
+  main(next)
+}

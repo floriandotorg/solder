@@ -1,0 +1,27 @@
+// Cycle an airlock to vacuum, open the outer door, wait for the lever, then repressurise.
+device inner: Airlock at d0
+device outer: Airlock at d1
+device vent: ActiveVent at d2
+device chamber: GasSensor at d3
+device lever: LogicSwitch at d4
+
+fn cycle() {
+  inner.Open <- false
+  outer.Open <- false
+  vent.Mode <- 1
+  vent.On <- true
+  wait chamber.Pressure < 1
+  vent.On <- false
+  outer.Open <- true
+  wait lever.Open
+  outer.Open <- false
+  vent.Mode <- 0
+  vent.On <- true
+  wait chamber.Pressure > 95
+  vent.On <- false
+  inner.Open <- true
+  wait not lever.Open
+  cycle()
+}
+
+fn main() = cycle()

@@ -1,0 +1,7 @@
+ls r0 d0 0 OccupantHash
+seq r1 r0 HASH("ItemIronOre")
+seq r0 r0 HASH("ItemGoldOre")
+or r0 r0 r1
+s d0 Output r0
+yield
+j 0

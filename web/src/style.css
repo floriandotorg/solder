@@ -1,0 +1,405 @@
+:root {
+  --hull: #161e28;
+  --panel: #1d2733;
+  --panel-raised: #26323f;
+  --rail: #33414f;
+  --solder: #d9dee6;
+  --dim: #8592a3;
+  --hazard: #f2b630;
+  --fault: #ff7a6b;
+  --ok: #76d0bc;
+  --ui: "Chakra Petch", system-ui, sans-serif;
+  --code: "Martian Mono Variable", ui-monospace, monospace;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100dvh;
+  background: var(--hull);
+  color: var(--solder);
+  font-family: var(--ui);
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.editor .cm-editor {
+  font-stretch: 87.5%;
+  font-size: 13px;
+}
+
+button,
+select,
+a.ghost {
+  font: inherit;
+  font-weight: 500;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--hazard);
+  outline-offset: 2px;
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  padding: 14px 20px 12px;
+  border-bottom: 1px solid var(--rail);
+}
+
+.brand {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  min-width: 0;
+}
+
+.wordmark {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  color: var(--solder);
+}
+
+.wordmark::before {
+  content: "";
+  display: inline-block;
+  width: 0.62em;
+  height: 0.62em;
+  margin-right: 0.32em;
+  background: var(--hazard);
+  box-shadow:
+    0 -0.16em 0 -0.08em var(--hazard),
+    0 0.16em 0 -0.08em var(--hazard);
+  vertical-align: 0.02em;
+}
+
+.tagline {
+  margin: 0;
+  color: var(--dim);
+  font-size: 15px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--dim);
+}
+
+.picker select,
+.ghost {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--rail);
+  border-radius: 3px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.picker select {
+  color: var(--solder);
+  background: var(--panel);
+}
+
+a.ghost {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.ghost:hover,
+.picker select:hover {
+  border-color: var(--dim);
+}
+
+.ghost.done {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.bench {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(340px, 38%);
+  min-height: 0;
+}
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.source {
+  background: var(--panel);
+}
+
+.chip {
+  border-left: 1px solid var(--rail);
+  background: var(--hull);
+}
+
+.pane-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 52px;
+  padding: 10px 16px 10px 20px;
+}
+
+.pane-head h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.quiet {
+  color: var(--dim);
+  font-size: 13px;
+}
+
+.count {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--dim);
+}
+
+.count.over {
+  color: var(--fault);
+}
+
+.copy {
+  height: 34px;
+  padding: 0 18px;
+  border: none;
+  border-radius: 3px;
+  background: var(--hazard);
+  color: var(--hull);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.copy:hover {
+  background: #ffc94d;
+}
+
+.copy:disabled {
+  background: var(--rail);
+  color: var(--dim);
+  cursor: default;
+}
+
+.copy.done {
+  background: var(--ok);
+}
+
+.meter {
+  display: grid;
+  grid-template-columns: repeat(32, minmax(0, 12px));
+  justify-content: space-between;
+  gap: 3px;
+  margin: 0 16px 6px 20px;
+  padding: 8px;
+  border: 1px solid var(--rail);
+  border-radius: 2px;
+  background: #121921;
+}
+
+.meter span {
+  aspect-ratio: 1;
+  min-width: 0;
+  background: var(--rail);
+  transition: background-color 160ms ease;
+}
+
+.meter span.used {
+  background: var(--hazard);
+}
+
+.meter.over span.used {
+  background: var(--fault);
+}
+
+.editor {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.chip .editor {
+  transition: opacity 160ms ease;
+}
+
+.chip .editor.stale {
+  opacity: 0.38;
+}
+
+.hint {
+  margin: 0;
+  padding: 10px 16px 14px 20px;
+  border-top: 1px solid var(--rail);
+  color: var(--dim);
+  font-size: 13px;
+}
+
+.hint code {
+  white-space: nowrap;
+  font-family: var(--code);
+  font-stretch: 87.5%;
+  color: var(--solder);
+}
+
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 20px;
+  padding: 8px 20px;
+  border-top: 1px solid var(--rail);
+  background: var(--panel);
+  font-size: 14px;
+}
+
+.status-message {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: none;
+  background: none;
+  text-align: left;
+}
+
+.status-message::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--dim);
+}
+
+.status-message[data-kind="ok"]::before {
+  background: var(--ok);
+}
+
+.status-message[data-kind="busy"]::before {
+  background: var(--hazard);
+  animation: pulse 900ms ease-in-out infinite alternate;
+}
+
+.status-message[data-kind="warn"] {
+  color: var(--hazard);
+}
+
+.status-message[data-kind="warn"]::before {
+  background: var(--hazard);
+}
+
+.status-message[data-kind="error"] {
+  color: var(--fault);
+  cursor: pointer;
+}
+
+.status-message[data-kind="error"]::before {
+  background: var(--fault);
+}
+
+.status-message[data-kind="error"]:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+#details {
+  white-space: pre-wrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.version {
+  margin-left: auto;
+  color: var(--dim);
+  font-size: 13px;
+}
+
+@keyframes pulse {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status-message[data-kind="busy"]::before {
+    animation: none;
+  }
+
+  .meter span,
+  .chip .editor {
+    transition: none;
+  }
+}
+
+@media (max-width: 860px) {
+  body {
+    height: auto;
+    min-height: 100dvh;
+  }
+
+  .tagline {
+    display: none;
+  }
+
+  .bench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .source .editor {
+    height: 58dvh;
+    flex: none;
+  }
+
+  .chip {
+    border-left: none;
+    border-top: 1px solid var(--rail);
+  }
+
+  .chip .editor {
+    height: 46dvh;
+    flex: none;
+  }
+
+  .version {
+    margin-left: 0;
+  }
+}
+
+[hidden] {
+  display: none !important;
+}

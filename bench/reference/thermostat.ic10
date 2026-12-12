@@ -1,0 +1,16 @@
+move r0 0
+l r1 d0 Temperature
+sub r2 r1 293.15
+sgn r2 r2
+seq r3 r2 r0
+mul r3 r3 r0
+sgt r4 r1 296.15
+slt r1 r1 290.15
+sub r4 r4 r1
+select r0 r0 r3 r4
+sub r1 0 r0
+s d1 On r1
+s d2 On r0
+abs r1 r0
+sb HASH("StructureWallLight") On r1
+j -1

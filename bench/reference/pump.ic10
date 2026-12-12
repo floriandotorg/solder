@@ -1,0 +1,6 @@
+l r0 d0 Setting
+mul r0 r0 10
+clamp r0 r0 0 100
+s d1 Setting r0
+yield
+j 0

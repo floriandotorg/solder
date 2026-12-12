@@ -1,0 +1,38 @@
+{
+  "name": "solder",
+  "version": "0.1.0",
+  "description": "Solder: a functional, game-typed language compiling to line-minimal Stationeers IC10",
+  "type": "module",
+  "bin": {
+    "solder": "src/cli.ts"
+  },
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p web",
+    "bench": "bun run bench/run.ts",
+    "extract": "tools/extract/extract.sh",
+    "examples": "bun tools/build-examples.ts",
+    "prove": "bun tools/prove.ts",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/lint": "^6.9.8",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.3",
+    "@fontsource-variable/martian-mono": "^5.3.1",
+    "@fontsource/chakra-petch": "^5.3.1",
+    "@lezer/highlight": "^1.2.5",
+    "bun-types": "^1.4.5",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  }
+}

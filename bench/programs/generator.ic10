@@ -1,0 +1,8 @@
+l r1 d0 Ratio
+sle r2 r1 0.9
+and sp r2 sp
+bge r1 0.2 5
+move sp 1
+s d1 On sp
+yield
+j 0
