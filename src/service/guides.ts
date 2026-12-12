@@ -32,7 +32,7 @@ fn main() = on(5)
   guide(
     "functions",
     "Functions as values",
-    "Pass functions, lambdas, built-ins and library functions to other functions, and return functions.",
+    "Pass functions, lambdas, built-ins and library functions to other functions, return functions, and curry them.",
     `Functions are values. \`fn(x) => x + 1\` is a lambda. A parameter can declare a function type such as \`fn(num) -> num\`; the compiler then checks the number of arguments.
 
 \`\`\`solder
@@ -47,6 +47,17 @@ with
 fn twice(f: fn(num) -> num, x: num) = f(f(x))
 fn apply(f: fn(num) -> num, x: num) = f(x)
 fn compose(f: fn(num) -> num, g: fn(num) -> num) = fn(x) => f(g(x))
+fn add(a: num, b: num) = a + b
+fn sub(a: num, b: num) = a - b
+\`\`\`
+
+Functions are curried: calling one with fewer arguments than it needs returns a function that waits for the rest. \`_\` leaves any argument open, which is handy with array methods. Parameters with a default value are filled in rather than curried.
+
+\`\`\`solder
+add(1)(2) // => 3
+[1, 2, 3].map(add(10)).sum() // => 36
+sub(_, 2)(10) // => 8
+[5, 50, 500].map(clamp(_, 0, 100)).sum() // => 155
 \`\`\`
 
 Arguments can also be given by name, which helps with long parameter lists: \`remap(x, inLo: 0, inHi: 100, outLo: 0, outHi: 1)\`. Parameters with a default value (\`fn f(x: num, scale: num = 1)\`) may be left out.

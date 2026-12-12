@@ -433,7 +433,7 @@ class Parser {
             this.expectOp(":");
           }
           names.push(named);
-          args.push(this.expr());
+          args.push(this.isOp("_") && (this.isOp(",", 1) || this.isOp(")", 1)) ? { k: "hole", span: this.next().span } : this.expr());
           if (!this.eatOp(",")) {
             break;
           }
@@ -467,6 +467,10 @@ class Parser {
     }
     if (this.isOp("{")) {
       return this.block();
+    }
+    if (this.isOp("_")) {
+      this.next();
+      return { k: "hole", span };
     }
     if (this.isOp("[")) {
       this.next();

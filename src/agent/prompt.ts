@@ -64,6 +64,7 @@ fn main(mode: Mode = Idle) {
 - \`let x = ...\`, \`let (a, b) = pair\`, \`let Point(x, y) = p\`. Variables cannot be reassigned; shadow with a new \`let\` or pass new values to a tail call.
 - Device writes: \`dev.Prop <- value\`. \`yield\` waits one game tick (0.5 s), \`sleep 2\` waits seconds, \`wait cond\` waits until cond holds, \`halt\` stops.
 - Lambdas: \`fn(x) => x * 2\`, \`fn(d) => { d.On <- true }\`. Functions are values; named arguments \`f(b: 2, a: 1)\`; parameters may have defaults \`fn f(x: num, k: num = 1)\`.
+- Currying: a call with fewer arguments than required returns a function waiting for the rest (\`add(1)(2)\`, \`xs.map(add(10))\`); \`_\` leaves any argument open (\`xs.map(clamp(_, 0, 100))\`). Works for built-ins and library functions too.
 - There is no \`return\`, no \`for\`/\`while\`, no mutable variables and no strings outside \`hash\`, \`str\` and \`named\`.
 
 ## Loops and state

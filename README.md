@@ -225,6 +225,19 @@ Everything is inlined, so higher-order code compiles to the same IC10 as if you 
 
 Arguments can also be passed by name, and parameters with defaults can be left out: `math.remap(x, inLo: 0, inHi: 100, outLo: 0, outHi: 1)`.
 
+Functions are curried. A call with fewer arguments than required returns a function that waits for the rest, and `_` leaves any argument open:
+
+```solder
+fn add(a: num, b: num) = a + b
+
+fn main() {
+  let inc = add(1)
+  self.Setting <- inc(2) + [1, 2, 3].map(add(10)).sum() + [5, 50, 500].map(clamp(_, 0, 100)).sum()
+}
+```
+
+This works for your own functions, library functions (`[0, 50].map(math.remap(inLo: 0, inHi: 100, outLo: 0, outHi: 1))`) and built-ins. Parameters with a default value are filled in rather than curried. Like everything else it is resolved at compile time; this example becomes `s db Setting 194`.
+
 ### Standard library
 
 The standard library is written in Solder itself (`src/std/*.solder`) and imported with `import`:

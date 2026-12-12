@@ -1,6 +1,6 @@
 import { deviceTypes, game, housingType, lookupPrefabHash, prefabHash, type DeviceInfo } from "../game";
 import { packAscii6, pureOps } from "../ic10/semantics";
-import { CompileError, type Expr, type Item, type MatchArm, type Pattern, type Program, type Span, type Stmt, type TypeExpr } from "../lang/ast";
+import { CompileError, type Expr, type Item, type MatchArm, type Param, type Pattern, type Program, type Span, type Stmt, type TypeExpr } from "../lang/ast";
 import { Func, konst, vref, type Block, type BatchRef, type DeviceRef, type Inst, type Operand } from "../ir/ir";
 import { stdModules } from "../std";
 import { parse } from "../lang/parser";
@@ -15,6 +15,7 @@ const BATCH_MODES: Record<string, number> = { avg: 0, average: 0, sum: 1, min: 2
 const UNARY_BUILTINS = new Set(["abs", "sqrt", "round", "trunc", "ceil", "floor", "exp", "log", "sin", "cos", "tan", "asin", "acos", "atan", "sgn"]);
 const BINARY_BUILTINS = new Set(["pow", "atan2"]);
 const TERNARY_BUILTINS = new Set(["lerp", "clamp"]);
+const CURRY_ARITY: Record<string, number> = { min: 2, max: 2, approx: 3, bits: 3, isnan: 1, pow: 2, atan2: 2 };
 const OTHER_BUILTINS = new Set(["min", "max", "isnan", "approx", "rand", "num", "bits", "hash", "str", "range", "repeat"]);
 const ARITH: Record<string, string> = { "+": "add", "-": "sub", "*": "mul", "/": "div", "%": "mod", "**": "pow" };
 const BITWISE: Record<string, string> = { "&": "and", "|": "or", "^": "xor", "<<": "sll", ">>": "sra", ">>>": "srl" };
@@ -465,7 +466,8 @@ class Lowerer {
       return { ty: NUM, op: konst(0) };
     }
     if (v.k !== "scalar") {
-      throw new CompileError(`${what} must be a value, found ${describeValue(v)}`, expr.span);
+      const hint = v.k === "fn" ? " (did you leave out arguments? A call with too few arguments returns a function)" : "";
+      throw new CompileError(`${what} must be a value, found ${describeValue(v)}${hint}`, expr.span);
     }
     return v;
   }
@@ -524,6 +526,8 @@ class Lowerer {
         }
         return { k: "array", items, present: items.map(() => konst(1)) };
       }
+      case "hole":
+        throw new CompileError("'_' is only allowed as a function argument, e.g. clamp(_, 0, 100)", expr.span);
       case "index": {
         const target = this.value(expr.target, env);
         const index = this.value(expr.index, env);
@@ -706,6 +710,10 @@ class Lowerer {
       }
     }
     const callee = this.value(expr.callee, env);
+    const partial = this.partialApplication(callee, expr, env);
+    if (partial) {
+      return partial;
+    }
     if (callee.k === "builtin") {
       if (expr.names) {
         throw new CompileError(`built-in ${callee.name} takes no named arguments`, expr.span);
@@ -750,6 +758,70 @@ class Lowerer {
     const cont = this.newCont();
     invoke(cont);
     return this.resume(cont);
+  }
+
+  private partialApplication(callee: CVal, expr: Extract<Expr, { k: "call" }>, env: Env): CVal | undefined {
+    const holes = expr.args.filter((a) => a.k === "hole").length;
+    let paramNames: string[];
+    let required: number;
+    if (callee.k === "builtin") {
+      const arity = CURRY_ARITY[callee.name] ?? (UNARY_BUILTINS.has(callee.name) ? 1 : BINARY_BUILTINS.has(callee.name) ? 2 : TERNARY_BUILTINS.has(callee.name) ? 3 : undefined);
+      if (arity === undefined || expr.names) {
+        if (holes > 0) {
+          throw new CompileError(`'_' cannot be used with ${callee.name}`, expr.span);
+        }
+        return undefined;
+      }
+      paramNames = Array.from({ length: arity }, (_, n) => `#${n}`);
+      required = arity;
+    } else if (callee.k === "fn") {
+      paramNames = callee.decl.params.map((p) => p.name);
+      required = callee.decl.params.filter((p) => !p.init).length;
+    } else {
+      if (holes > 0) {
+        throw new CompileError(`'_' cannot be used when calling ${describeValue(callee)}`, expr.span);
+      }
+      return undefined;
+    }
+    const firstNamed = expr.names?.findIndex((n) => n !== undefined) ?? -1;
+    if (firstNamed >= 0 && expr.names?.slice(firstNamed).some((n) => n === undefined)) {
+      return undefined;
+    }
+    const slots: ("hole" | Expr | undefined)[] = paramNames.map(() => undefined);
+    let positional = 0;
+    for (const [n, arg] of expr.args.entries()) {
+      const name = expr.names?.[n];
+      const index = name === undefined ? positional++ : paramNames.indexOf(name);
+      if (index < 0 || index >= paramNames.length) {
+        return undefined;
+      }
+      slots[index] = arg.k === "hole" ? "hole" : arg;
+    }
+    const missing = slots.map((slot, n) => slot === "hole" || (slot === undefined && n < required && (callee.k === "builtin" || !callee.decl.params[n]?.init)));
+    if (!missing.some(Boolean)) {
+      return undefined;
+    }
+    const vars = new Map<string, CVal>([["#f", callee]]);
+    const params: Param[] = [];
+    const args: Expr[] = [];
+    const names: (string | undefined)[] = [];
+    slots.forEach((slot, n) => {
+      const paramName = paramNames[n] ?? `#${n}`;
+      if (missing[n]) {
+        params.push({ name: `#h${params.length}`, span: expr.span });
+        args.push({ k: "name", name: `#h${params.length - 1}`, span: expr.span });
+      } else if (slot !== undefined && slot !== "hole") {
+        vars.set(`#a${n}`, this.value(slot, env));
+        args.push({ k: "name", name: `#a${n}`, span: expr.span });
+      } else {
+        return;
+      }
+      names.push(callee.k === "fn" ? paramName : undefined);
+    });
+    const label = callee.k === "fn" ? callee.decl.name : callee.k === "builtin" ? callee.name : "function";
+    const body: Expr = callee.k === "fn" ? { k: "call", callee: { k: "name", name: "#f", span: expr.span }, args, names, span: expr.span } : { k: "call", callee: { k: "name", name: "#f", span: expr.span }, args, span: expr.span };
+    const decl: FnLike = { name: label, params, body, span: expr.span };
+    return { k: "fn", decl, env: { vars, parent: env }, id: this.fnId(decl) * 1000003 + ++this.closureCounter };
   }
 
   private orderArgs(decl: FnLike, values: CVal[], names: (string | undefined)[] | undefined, span: Span): (CVal | undefined)[] {

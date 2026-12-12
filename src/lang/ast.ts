@@ -41,7 +41,8 @@ export type Expr =
   | { k: "lambda"; params: Param[]; body: Expr; span: Span }
   | { k: "tuple"; items: Expr[]; span: Span }
   | { k: "array"; items: Expr[]; span: Span }
-  | { k: "index"; target: Expr; index: Expr; span: Span };
+  | { k: "index"; target: Expr; index: Expr; span: Span }
+  | { k: "hole"; span: Span };
 
 export type Stmt =
   | { k: "let"; pattern: Pattern; value: Expr; span: Span }

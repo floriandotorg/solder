@@ -128,3 +128,47 @@ describe("named arguments and array types", () => {
     expect(() => compile("fn total(xs: [num]) = xs.sum()\nfn main() { self.Setting <- total(3) }")).toThrow(/must be an array/);
   });
 });
+
+describe("currying and placeholders", () => {
+  const prelude = "fn add(a: num, b: num) = a + b\nfn mul3(a: num, b: num, c: num) = a * b * c\nfn sub(a: num, b: num) = a - b\nfn scale(x: num, factor: num = 10) = x * factor";
+
+  test("calling with fewer arguments returns a function", () => {
+    expect(evaluate("add(1)(2)", prelude)).toBe("3");
+    expect(evaluate("{ let inc = add(1)\n inc(5) }", prelude)).toBe("6");
+    expect(evaluate("mul3(2)(3)(4)", prelude)).toBe("24");
+    expect(evaluate("mul3(2, 3)(4)", prelude)).toBe("24");
+    expect(evaluate("mul3(2)(3, 4)", prelude)).toBe("24");
+  });
+
+  test("curried functions work with map, fold and function types", () => {
+    expect(evaluate("[1, 2, 3].map(add(10)).sum()", prelude)).toBe("36");
+    expect(evaluate("twice(add(5), 1)", `${prelude}\nfn twice(f: fn(num) -> num, x: num) = f(f(x))`)).toBe("11");
+  });
+
+  test("parameters with defaults are filled instead of curried", () => {
+    expect(evaluate("scale(3)", prelude)).toBe("30");
+  });
+
+  test("placeholders leave any argument open", () => {
+    expect(evaluate("sub(_, 2)(10)", prelude)).toBe("8");
+    expect(evaluate("sub(10, _)(2)", prelude)).toBe("8");
+    expect(evaluate("[5, 50, 500].map(clamp(_, 0, 100)).sum()")).toBe("155");
+    expect(evaluate("mul3(_, 2, _)(3, 4)", prelude)).toBe("24");
+  });
+
+  test("named arguments can be fixed first", () => {
+    expect(evaluate("[0, 50, 100].map(math.remap(inLo: 0, inHi: 100, outLo: 0, outHi: 1)).sum()", "import std.math")).toBe("1.5");
+    expect(evaluate("sub(b: 1)(5)", prelude)).toBe("4");
+  });
+
+  test("built-ins curry by their fixed arity", () => {
+    expect(evaluate("pow(2)(10)")).toBe("1024");
+    expect(evaluate("[1, 4, 9].map(max(5)).sum()")).toBe("19");
+  });
+
+  test("currying errors", () => {
+    expect(() => compile(`${prelude}\nfn main() { self.Setting <- add(1, 2, 3) }`)).toThrow(/add expects 2 arguments, got 3/);
+    expect(() => compile("fn main() { self.Setting <- _ }")).toThrow(/'_' is only allowed as a function argument/);
+    expect(() => compile(`${prelude}\nfn main() { self.Setting <- add(1) }`)).toThrow(/found function add \(did you leave out arguments\?/);
+  });
+});
