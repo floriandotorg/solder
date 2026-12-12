@@ -4,6 +4,8 @@ import sys
 import zlib
 from html import unescape
 
+import solder_data
+
 work, english_path, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
 english = open(english_path, encoding="utf-8").read()
 version_text = open(sys.argv[4], encoding="utf-8").read() if len(sys.argv) > 4 else ""
@@ -26,7 +28,7 @@ descriptions = {}
 for match in re.finditer(r"<RecordThing>\s*<Key>(\w+)</Key>\s*<Value>(.*?)</Value>(?:\s*<Description>(.*?)</Description>)?", english, re.S):
     display_names[match.group(1)] = strip_markup(match.group(2))
     if match.group(3):
-        descriptions[match.group(1)] = strip_markup(match.group(3))[:240]
+        descriptions[match.group(1)] = strip_markup(match.group(3))[:240].strip()
 
 logic_descriptions = {}
 for match in re.finditer(r"<Key>LogicType(\w+)</Key>\s*<Value>(.*?)</Value>", english, re.S):
@@ -78,5 +80,5 @@ data = {
     "devices": sorted(devices, key=lambda d: d["prefab"]),
     "items": sorted(items, key=lambda d: d["prefab"]),
 }
-json.dump(data, open(out_path, "w"), indent=1)
+solder_data.write(data, out_path)
 print(f"devices: {len(devices)}, items: {len(items)}, enums: {len(enums)}")

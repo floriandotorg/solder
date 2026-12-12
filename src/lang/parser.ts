@@ -1,4 +1,4 @@
-import { CompileError, type DeviceBinding, type Expr, type FnItem, type ImportName, type Item, type MatchArm, type Param, type Pattern, type Program, type Span, type Stmt, type TypeExpr } from "./ast";
+import { CompileError, type DeviceBinding, type EnumVariant, type Expr, type FnItem, type ImportName, type Item, type MatchArm, type Param, type Pattern, type Program, type Span, type Stmt, type TypeExpr } from "./ast";
 import { lex, type Token } from "./lexer";
 
 const BINARY_LEVELS: string[][] = [["or", "||"], ["and", "&&"], ["==", "!=", "<", "<=", ">", ">="], ["|"], ["^"], ["&"], ["<<", ">>", ">>>"], ["+", "-"], ["*", "/", "%"]];
@@ -6,12 +6,30 @@ const NORMALIZED: Record<string, string> = { "||": "or", "&&": "and", "!": "not"
 const CONTINUATION_OPS = new Set(["or", "||", "and", "&&", "==", "!=", "<", "<=", ">", ">=", "|", "^", "&", "*", "/", "%"]);
 const STATEMENT_KEYWORDS = new Set(["let", "yield", "sleep", "wait", "halt"]);
 
-export const parse = (source: string, file?: string): Program => new Parser(lex(source, file)).program();
+const docLookup = (source: string): ((line: number) => string | undefined) => {
+  const lines = source.split("\n");
+  return (line) => {
+    const docs: string[] = [];
+    for (let n = line - 2; n >= 0; --n) {
+      const doc = /^\s*\/\/\/(?!\/) ?(.*)$/.exec(lines[n] ?? "");
+      if (!doc) {
+        break;
+      }
+      docs.unshift(doc[1] ?? "");
+    }
+    return docs.length > 0 ? docs.join("\n") : undefined;
+  };
+};
+
+export const parse = (source: string, file?: string): Program => new Parser(lex(source, file), docLookup(source)).program();
 
 class Parser {
   private pos = 0;
 
-  constructor(private readonly tokens: Token[]) {}
+  constructor(
+    private readonly tokens: Token[],
+    private readonly docAt: (line: number) => string | undefined,
+  ) {}
 
   private peek(offset = 0): Token {
     const token = this.tokens[Math.min(this.pos + offset, this.tokens.length - 1)];
@@ -104,8 +122,10 @@ class Parser {
         this.next();
         const { name, span } = this.ident();
         this.expectOp("=");
-        return { k: "const", name, value: this.afterNewlines(() => this.expr()), span };
+        return { k: "const", name, value: this.afterNewlines(() => this.expr()), doc: this.docAt(token.span.line), span };
       }
+      case "prefab":
+        return this.prefabItem();
       case "device":
       case "devices":
         return this.deviceItem();
@@ -197,24 +217,49 @@ class Parser {
     return names;
   }
 
+  private prefabItem(): Item {
+    const keyword = this.next();
+    const { name: prefab, span } = this.ident();
+    const title = this.next();
+    if (title.t !== "str") {
+      throw new CompileError(`expected the display name of ${prefab} in quotes, found ${describe(title)}`, title.span);
+    }
+    const hash = this.eatOp("=") ? this.signedNumber() : undefined;
+    const doc = this.docAt(keyword.span.line);
+    if (!this.eatOp("{")) {
+      return { k: "prefab", prefab, title: title.value, hash, doc, span };
+    }
+    const logic = { read: new Array<string>(), write: new Array<string>(), slots: 0 };
+    this.skipNewlines();
+    while (!this.eatOp("}")) {
+      const field = this.ident();
+      if (field.name === "slots") {
+        logic.slots = this.signedNumber();
+      } else if (field.name === "read" || field.name === "write") {
+        const list = field.name === "read" ? logic.read : logic.write;
+        list.push(this.ident().name);
+        while (this.eatOp(",")) {
+          this.skipNewlines();
+          list.push(this.ident().name);
+        }
+      } else {
+        throw new CompileError(`expected read, write or slots in prefab ${prefab}, found '${field.name}'`, field.span);
+      }
+      this.skipNewlines();
+    }
+    return { k: "prefab", prefab, title: title.value, hash, logic, doc, span };
+  }
+
   private enumItem(): Item {
-    this.next();
+    const keyword = this.next();
     const { name, span } = this.ident();
     this.expectOp("{");
     this.skipNewlines();
-    const variants: { name: string; value?: number; span: Span }[] = [];
+    const variants: EnumVariant[] = [];
     while (!this.isOp("}")) {
       const variant = this.ident();
-      let value: number | undefined;
-      if (this.eatOp("=")) {
-        const negative = this.eatOp("-");
-        const token = this.next();
-        if (token.t !== "num") {
-          throw new CompileError("enum values must be numbers", token.span);
-        }
-        value = negative ? -token.value : token.value;
-      }
-      variants.push({ name: variant.name, value, span: variant.span });
+      const value = this.eatOp("=") ? this.signedNumber() : undefined;
+      variants.push({ name: variant.name, value, doc: this.docAt(variant.span.line), span: variant.span });
       this.skipNewlines();
       if (!this.eatOp(",")) {
         break;
@@ -223,7 +268,7 @@ class Parser {
     }
     this.skipNewlines();
     this.expectOp("}");
-    return { k: "enum", name, variants, span };
+    return { k: "enum", name, variants, doc: this.docAt(keyword.span.line), span };
   }
 
   private deviceItem(): Item {

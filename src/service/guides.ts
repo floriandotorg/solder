@@ -30,6 +30,25 @@ devices lobby: WallLight named "Lobby"   // every device of this type with this 
 - \`sensor.present\` tells whether a device is connected to the pin.
 - \`WallLight.hash\` and \`hash("ItemIronOre")\` are prefab hashes, computed at compile time.
 
+## Device types
+
+Every device type of the game is declared in Solder, in the game data the compiler ships with. A program can declare its own the same way, for example for a modded device. \`read\` and \`write\` list the logic types, \`slots\` the number of slots:
+
+\`\`\`solder
+prefab ModdedLamp "Modded Lamp" {
+  read On, Power, Color
+  write On, Color
+}
+
+device lamp: ModdedLamp at d0
+
+fn main() {
+  lamp.On <- lamp.Power
+  yield
+  main()
+}
+\`\`\`
+
 \`On\`, \`Open\`, \`Lock\`, \`Activate\`, \`Power\`, \`Error\` and similar properties are \`bool\`, \`Color\` is the game enum \`Color\`, and everything else is \`num\`.
 
 \`\`\`solder
@@ -85,7 +104,7 @@ num(Level.High) // => 20
 Mode.Idle != Mode.Cooling // => true
 \`\`\`
 
-The game's own enums are built in: \`Color.Red\`, \`GasType.Oxygen\`, \`SortingClass.Ores\`, \`SlotClass.Ore\`, \`Vent.Outward\`, \`AirCon.Cold\`, \`Sound.Alarm2\` and more, 26 in total, taken from the game files. Autocompletion lists their values.
+The game's own enums are built in: \`Color.Red\`, \`GasType.Oxygen\`, \`SortingClass.Ores\`, \`SlotClass.Ore\`, \`Vent.Outward\`, \`AirCon.Cold\`, \`Sound.Alarm2\` and more, 26 in total, extracted from the game files. Autocompletion lists their values.
 
 ## Tuples
 

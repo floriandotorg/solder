@@ -59,12 +59,17 @@ export type DeviceBinding =
   | { k: "reference"; id: Expr }
   | { k: "batch"; name?: string };
 
+export type EnumVariant = { name: string; value?: number; doc?: string; span: Span };
+
+export type PrefabLogic = { read: string[]; write: string[]; slots: number };
+
 export type ImportName = { name: string; alias?: string; span: Span };
 
 export type Item =
   | { k: "import"; path: string[]; alias?: string; names?: ImportName[] | "all"; span: Span }
-  | { k: "enum"; name: string; variants: { name: string; value?: number; span: Span }[]; span: Span }
-  | { k: "const"; name: string; value: Expr; span: Span }
+  | { k: "enum"; name: string; variants: EnumVariant[]; doc?: string; span: Span }
+  | { k: "const"; name: string; value: Expr; doc?: string; span: Span }
+  | { k: "prefab"; prefab: string; title: string; hash?: number; logic?: PrefabLogic; doc?: string; span: Span }
   | { k: "device"; name: string; type: string; binding: DeviceBinding; span: Span }
   | { k: "fn"; name: string; params: Param[]; ret?: TypeExpr; body: Expr; span: Span }
   | { k: "struct"; name: string; fields: { name: string; type?: TypeExpr; span: Span }[]; span: Span }

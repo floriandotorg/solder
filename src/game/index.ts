@@ -1,48 +1,9 @@
-import { z } from "zod";
-import raw from "./gamedata.json";
+import type { Item } from "../lang/ast";
+import { parse } from "../lang/parser";
+import { gameSources } from "./sources.generated";
 
-const deviceSchema = z.object({
-  prefab: z.string(),
-  hash: z.number(),
-  name: z.string(),
-  class: z.string(),
-  read: z.array(z.string()),
-  write: z.array(z.string()),
-  slots: z.number(),
-  description: z.string(),
-});
-
-const itemSchema = z.object({
-  prefab: z.string(),
-  hash: z.number(),
-  name: z.string(),
-  class: z.string(),
-});
-
-const gameDataSchema = z.object({
-  gameVersion: z.string(),
-  limits: z.object({
-    lines: z.number(),
-    lineLength: z.number(),
-    fileSize: z.number(),
-    instructionsPerTick: z.number(),
-    registers: z.number(),
-    stack: z.number(),
-  }),
-  logicTypes: z.record(z.string(), z.number()),
-  logicSlotTypes: z.record(z.string(), z.number()),
-  batchModes: z.record(z.string(), z.number()),
-  reagentModes: z.record(z.string(), z.number()),
-  logicDescriptions: z.record(z.string(), z.string()),
-  enums: z.record(z.string(), z.record(z.string(), z.number())),
-  devices: z.array(deviceSchema),
-  items: z.array(itemSchema),
-});
-
-export type DeviceInfo = z.infer<typeof deviceSchema>;
-export type ItemInfo = z.infer<typeof itemSchema>;
-
-export const game = gameDataSchema.parse(raw);
+export type DeviceInfo = { prefab: string; hash: number; name: string; read: string[]; write: string[]; slots: number; description: string };
+export type ItemInfo = { prefab: string; hash: number; name: string; description: string };
 
 export const prefabHash = (name: string): number => {
   let crc = 0xffffffff;
@@ -55,7 +16,70 @@ export const prefabHash = (name: string): number => {
   return (crc ^ 0xffffffff) | 0;
 };
 
-const shortName = (prefab: string): string => prefab.replace(/^(Structure|Item|Dynamic|Appliance|Circuitboard|Motherboard|Cartridge)/, "");
+const ID_ENUMS = new Set(["LogicType", "LogicSlotType", "BatchMode", "ReagentMode"]);
+
+const gameItems: Item[] = Object.entries(gameSources).flatMap(([file, source]) => parse(source, `game/${file}.solder`).items);
+
+const gameConstant = (name: string): number | string => {
+  const item = gameItems.find((i) => i.k === "const" && i.name === name);
+  if (item?.k !== "const" || (item.value.k !== "num" && item.value.k !== "str")) {
+    throw new Error(`game data has no constant ${name}`);
+  }
+  return item.value.value;
+};
+
+const gameNumber = (name: string): number => {
+  const value = gameConstant(name);
+  if (typeof value !== "number") {
+    throw new Error(`game constant ${name} is not a number`);
+  }
+  return value;
+};
+
+const gameEnums = (): Map<string, Extract<Item, { k: "enum" }>> => {
+  const enums = new Map<string, Extract<Item, { k: "enum" }>>();
+  for (const item of gameItems) {
+    if (item.k === "enum") {
+      enums.set(item.name, item);
+    }
+  }
+  return enums;
+};
+
+const enums = gameEnums();
+
+const enumValues = (name: string): Record<string, number> => {
+  const item = enums.get(name);
+  if (!item) {
+    throw new Error(`game data has no enum ${name}`);
+  }
+  return Object.fromEntries(item.variants.map((v, n) => [v.name, v.value ?? n]));
+};
+
+const prefabs = gameItems.flatMap((i) => (i.k === "prefab" ? [i] : []));
+
+export const game = {
+  gameVersion: String(gameConstant("GAME_VERSION")),
+  limits: {
+    lines: gameNumber("LINES"),
+    lineLength: gameNumber("LINE_LENGTH"),
+    fileSize: gameNumber("FILE_SIZE"),
+    instructionsPerTick: gameNumber("INSTRUCTIONS_PER_TICK"),
+    registers: gameNumber("REGISTERS"),
+    stack: gameNumber("STACK_SIZE"),
+  },
+  logicTypes: enumValues("LogicType"),
+  logicSlotTypes: enumValues("LogicSlotType"),
+  batchModes: enumValues("BatchMode"),
+  reagentModes: enumValues("ReagentMode"),
+  logicDescriptions: Object.fromEntries((enums.get("LogicType")?.variants ?? []).flatMap((v) => (v.doc ? [[v.name, v.doc]] : []))),
+  enums: Object.fromEntries([...enums.keys()].filter((name) => !ID_ENUMS.has(name)).map((name) => [name, enumValues(name)])),
+  devices: prefabs.flatMap((p): DeviceInfo[] => (p.logic ? [{ prefab: p.prefab, hash: p.hash ?? prefabHash(p.prefab), name: p.title, ...p.logic, description: p.doc ?? "" }] : [])),
+  items: prefabs.flatMap((p): ItemInfo[] => (p.logic ? [] : [{ prefab: p.prefab, hash: p.hash ?? prefabHash(p.prefab), name: p.title, description: p.doc ?? "" }])),
+};
+
+
+export const shortName = (prefab: string): string => prefab.replace(/^(Structure|Item|Dynamic|Appliance|Circuitboard|Motherboard|Cartridge)/, "");
 
 const buildDeviceTypes = (): Map<string, DeviceInfo> => {
   const byShort = new Map<string, DeviceInfo[]>();

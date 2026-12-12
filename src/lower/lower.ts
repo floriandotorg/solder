@@ -1,4 +1,4 @@
-import { deviceTypes, game, housingType, lookupPrefabHash, textHash, type DeviceInfo } from "../game";
+import { deviceTypes, game, housingType, logicTypeId, lookupPrefabHash, shortName, textHash, type DeviceInfo } from "../game";
 import { packAscii6, pureOps } from "../ic10/semantics";
 import { CompileError, type Expr, type Item, type MatchArm, type Param, type Pattern, type Program, type Span, type Stmt, type TypeExpr } from "../lang/ast";
 import { Func, konst, vref, type Block, type BatchRef, type DeviceRef, type Inst, type Operand } from "../ir/ir";
@@ -98,6 +98,7 @@ class Lowerer {
   private readonly active = new Map<number, number>();
   private readonly devices: DeviceVal[] = [];
   private readonly deviceSlots = new Map<string, string>();
+  private readonly prefabTypes = new Map<string, DeviceInfo>();
   private readonly presenceChecked = new Set<string>();
   private contCounter = 0;
   private fnCounter = -1;
@@ -133,7 +134,12 @@ class Lowerer {
 
   private declareAll(items: Item[], scope: ModuleScope): void {
     for (const item of items) {
-      if (item.k !== "impl") {
+      if (item.k === "prefab") {
+        this.declarePrefab(item);
+      }
+    }
+    for (const item of items) {
+      if (item.k !== "impl" && item.k !== "prefab") {
         this.declare(item, scope);
       }
     }
@@ -172,6 +178,9 @@ class Lowerer {
     }
     if (item.k === "import") {
       this.declareImport(item, scope);
+      return;
+    }
+    if (item.k === "prefab") {
       return;
     }
     const isMain = scope === this.mainScope;
@@ -351,8 +360,33 @@ class Lowerer {
     return id;
   }
 
+  private lookupDevice(name: string): DeviceInfo | undefined {
+    return this.prefabTypes.get(name) ?? deviceTypes.get(name);
+  }
+
+  private declarePrefab(item: Extract<Item, { k: "prefab" }>): void {
+    const hash = item.hash ?? textHash(item.prefab);
+    if (!item.logic) {
+      return;
+    }
+    if (this.lookupDevice(item.prefab)) {
+      throw new CompileError(`device type ${item.prefab} is already defined`, item.span);
+    }
+    for (const property of [...item.logic.read, ...item.logic.write]) {
+      if (logicTypeId(property) === undefined) {
+        throw new CompileError(`${item.prefab}: '${property}' is not a logic type of the game`, item.span);
+      }
+    }
+    const info: DeviceInfo = { prefab: item.prefab, hash, name: item.title, ...item.logic, description: item.doc ?? "" };
+    this.prefabTypes.set(item.prefab, info);
+    const short = shortName(item.prefab);
+    if (!this.lookupDevice(short)) {
+      this.prefabTypes.set(short, info);
+    }
+  }
+
   private deviceType(name: string, span: Span): DeviceInfo {
-    const info = deviceTypes.get(name);
+    const info = this.lookupDevice(name);
     if (!info) {
       const lower = name.toLowerCase();
       const suggestions = [...deviceTypes.keys()]
@@ -475,7 +509,7 @@ class Lowerer {
     if (UNARY_BUILTINS.has(name) || BINARY_BUILTINS.has(name) || TERNARY_BUILTINS.has(name) || OTHER_BUILTINS.has(name)) {
       return { k: "builtin", name };
     }
-    const info = deviceTypes.get(name);
+    const info = this.lookupDevice(name);
     if (info) {
       return { k: "deviceType", info, typeName: name };
     }
@@ -1559,7 +1593,7 @@ class Lowerer {
       }
       return;
     }
-    const info = deviceTypes.get(name);
+    const info = this.lookupDevice(name);
     if (info) {
       if (value.k !== "device" || value.info.prefab !== info.prefab) {
         throw new CompileError(`${what} must be a ${name} device, found ${describeValue(value)}`, type.span);

@@ -8,7 +8,7 @@ export type Completion = { label: string; kind: CompletionKind; detail?: string;
 
 export type CompletionResult = { from: number; options: Completion[] };
 
-const KEYWORDS = ["fn", "let", "match", "if", "else", "enum", "struct", "impl", "const", "device", "devices", "import", "yield", "sleep", "wait", "halt", "and", "or", "not", "true", "false", "self"];
+const KEYWORDS = ["fn", "let", "match", "if", "else", "enum", "struct", "impl", "const", "prefab", "device", "devices", "import", "yield", "sleep", "wait", "halt", "and", "or", "not", "true", "false", "self"];
 
 const BATCH_MODES = ["avg", "sum", "min", "max"];
 const PINS = ["d0", "d1", "d2", "d3", "d4", "d5", "db"];

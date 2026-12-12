@@ -49,4 +49,6 @@ mono "$work/bin/Patch.exe" "$work/managed" "$work/patched/Assembly-CSharp.dll"
   PrinterInstruction=PrinterInstruction TraderInstruction=TraderInstruction ShuttleType=ShuttleType HashType=HashType \
   DisplayMode=LogicDisplay+DisplayMode SettingDisplayMode=SettingDisplayMode NodeType=NodeType 2>/dev/null)
 
-python3 -I "$here/build_data.py" "$work" "$work/english.xml" "$repo/src/game/gamedata.json" "$data/StreamingAssets/version.ini"
+PYTHONPATH="$here" python3 "$here/build_data.py" "$work" "$work/english.xml" "$repo/src/game" "$data/StreamingAssets/version.ini"
+
+(cd "$repo" && bun run std)
