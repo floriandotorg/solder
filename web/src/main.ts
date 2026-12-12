@@ -78,6 +78,10 @@ const loadExamples = (): Map<string, string> => {
 
 const examples = loadExamples();
 const EMPTY_EXAMPLE = "empty";
+const EMPTY_PROGRAM = "fn main() {\n  \n}\n";
+const EMPTY_CURSOR = EMPTY_PROGRAM.indexOf("\n  ") + 3;
+
+const startOf = (doc: string): number => (doc === EMPTY_PROGRAM ? EMPTY_CURSOR : 0);
 
 const isBlank = (source: string): boolean => source.replace(/\/\/[^\n]*/g, "").trim() === "";
 
@@ -243,6 +247,7 @@ const showCursor = (state: EditorState): void => {
 const makeState = (doc: string): EditorState =>
   EditorState.create({
     doc,
+    selection: { anchor: startOf(doc) },
     extensions: [
       lineNumbers(),
       highlightActiveLineGutter(),
@@ -503,12 +508,13 @@ const replaceSource = (next: string): void => {
   });
 };
 
-const hasOwnWork = (source: string): boolean => !isBlank(source) && ![...examples.values()].includes(source);
+const hasOwnWork = (source: string): boolean => !isBlank(source) && source !== EMPTY_PROGRAM && ![...examples.values()].includes(source);
 
 const tabs = createTabs({
   bar: ui.tabs,
   view: sourceView,
   makeState,
+  emptySource: EMPTY_PROGRAM,
   fallback: { name: "thermostat", source: examples.get("thermostat") ?? "fn main() {\n  yield\n  main()\n}\n" },
   confirmClose: async (name, source) => !hasOwnWork(source) || (await confirmReplace(`Close "${name}"?`, "Its program is only stored in this tab and will be lost.", "Close tab")),
   onSwitch: () => {
@@ -574,15 +580,16 @@ for (const name of examples.keys()) {
 ui.examples.addEventListener("change", () => {
   const name = ui.examples.value;
   ui.examples.value = "";
-  const source = name === EMPTY_EXAMPLE ? "" : examples.get(name);
+  const source = name === EMPTY_EXAMPLE ? EMPTY_PROGRAM : examples.get(name);
   if (source === undefined) {
     return;
   }
-  const open = source === "" ? undefined : tabs.findBySource(source);
+  const current = sourceView.state.doc.toString();
+  const open = name === EMPTY_EXAMPLE ? undefined : tabs.findBySource(source);
   if (open) {
     tabs.activate(open);
-  } else if (isBlank(sourceView.state.doc.toString())) {
-    sourceView.dispatch({ changes: { from: 0, to: sourceView.state.doc.length, insert: source }, selection: { anchor: 0 }, scrollIntoView: true });
+  } else if (isBlank(current) || current === EMPTY_PROGRAM) {
+    sourceView.dispatch({ changes: { from: 0, to: current.length, insert: source }, selection: { anchor: startOf(source) }, scrollIntoView: true });
     tabs.renameActive(name === EMPTY_EXAMPLE ? "untitled" : name);
     sourceView.focus();
   } else {

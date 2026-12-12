@@ -23,6 +23,7 @@ type Options = {
   bar: HTMLElement;
   view: EditorView;
   makeState: (source: string) => EditorState;
+  emptySource: string;
   fallback: { name: string; source: string };
   confirmClose: (name: string, source: string) => Promise<boolean>;
   onSwitch: () => void;
@@ -32,7 +33,7 @@ const newId = (): string => `${Date.now().toString(36)}${Math.random().toString(
 
 const escapeHtml = (text: string): string => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-export const createTabs = ({ bar, view, makeState, fallback, confirmClose, onSwitch }: Options): Tabs => {
+export const createTabs = ({ bar, view, makeState, emptySource, fallback, confirmClose, onSwitch }: Options): Tabs => {
   const stored = parseStoredTabs(localStorage.getItem(STORAGE_KEY), localStorage.getItem(LEGACY_KEY), { id: newId(), ...fallback });
   const tabs: Tab[] = stored.tabs.map((t) => ({ id: t.id, name: t.name, state: makeState(t.source), scroll: 0 }));
   const first = tabs.find((t) => t.id === stored.active) ?? tabs[0];
@@ -96,7 +97,7 @@ export const createTabs = ({ bar, view, makeState, fallback, confirmClose, onSwi
     const index = tabs.indexOf(tab);
     tabs.splice(index, 1);
     if (tabs.length === 0) {
-      const fresh: Tab = { id: newId(), name: NEW_TAB_NAME, state: makeState(""), scroll: 0 };
+      const fresh: Tab = { id: newId(), name: NEW_TAB_NAME, state: makeState(emptySource), scroll: 0 };
       tabs.push(fresh);
       active = fresh;
       view.setState(fresh.state);
@@ -158,7 +159,7 @@ export const createTabs = ({ bar, view, makeState, fallback, confirmClose, onSwi
   bar.addEventListener("click", (event) => {
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest(".tab-new")) {
-      open(NEW_TAB_NAME, "");
+      open(NEW_TAB_NAME, emptySource);
       return;
     }
     const id = target?.closest<HTMLElement>(".tab")?.dataset.tab;
