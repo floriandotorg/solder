@@ -109,7 +109,7 @@ Properties like `On`, `Open`, `Lock`, `Activate`, `Power`, `Error` are `bool`, `
 
 ### Values and types
 
-* `num` (floating point), `bool`, enums, tuples, functions and devices.
+* `num` (floating point), `bool`, enums, tuples, arrays, structs, functions and devices.
 * Custom enums: `enum Mode { Idle, Heating, Cooling }`, also with values: `enum Level { Low = 10, High = 20 }`.
 * Game enums are built in: `Color.Red`, `GasType.Oxygen`, `SortingClass.Ores`, `SlotClass.Ore`, `Vent.Outward`, `AirCon.Cold`, `Sound.Alarm2`, ... (26 enums, taken directly from the game).
 * Enums can only be compared with `==`/`!=` and taken apart with `match`. `num(e)` converts to a number.
@@ -158,6 +158,52 @@ Built-in functions: `abs sqrt round trunc ceil floor exp log sin cos tan asin ac
 
 A constant used as a `match` pattern is compared by value instead of binding a new name, so `match h { IRON_ORE => ..., _ => ... }` works as expected.
 
+### Arrays
+
+Arrays have a length known at compile time; their elements can be anything, including sensor readings, devices, tuples, structs and functions. Every operation is unrolled, so an array costs exactly the instructions for its elements.
+
+```solder
+device a: GasSensor at d0
+device b: GasSensor at d1
+device c: GasSensor at d2
+device display: ConsoleLED5 at d3
+
+fn main(history: [num] = [0, 0, 0, 0]) {
+  let pressures = [a, b, c].map(fn(s) => s.Pressure)
+  let valid = pressures.filter(fn(p) => p > 1 and p < 1000)
+  let next = history.drop(1).append(valid.average())
+  display.Setting <- next.average()
+  yield
+  main(next)
+}
+```
+
+* Create: `[a, b, c]`, `range(5)`, `range(2, 10, 2)`, `repeat(0, 4)`.
+* Read: `xs[i]` (a runtime index selects without branches; an index outside the array gives the last element), `xs.length`, `first`, `last`, `find`, `indexOf`, `contains`.
+* Transform: `map` (optionally with the index), `filter`, `reverse`, `take`, `drop`, `append`, `prepend`, `concat`, `set`, `zip`, `withIndex`, `sort`.
+* Reduce: `fold`, `reduce`, `sum`, `product`, `min`, `max`, `average`, `count`, `any`, `all`, `none`. `forEach` runs a function for its effects, for example on a list of devices.
+
+`filter` keeps the array's length and remembers per element whether it passed. Reductions only see the kept elements, so no stack memory is needed. Arrays can be loop state (`history` above) and parameters can be typed as `[num]`.
+
+### Structs
+
+```solder
+struct Point { x: num, y: num }
+
+fn describe(p: Point) = match p {
+  Point(x: 0, y) => y,
+  Point(x, y) => x + y,
+}
+
+fn main() {
+  let p = Point(3, 4)                 // or Point(y: 4, x: 3)
+  let Point(a, b) = p.with(y: 10)     // a changed copy, destructured
+  self.Setting <- describe(p) + a + b
+}
+```
+
+Field types are checked on construction, struct patterns work in `let` and `match`, and structs can be loop state, array elements and fields of other structs. Each field lives in its own register; a struct costs nothing extra.
+
 ### Functions as parameters
 
 Functions are values. Pass named functions, lambdas, built-ins or library functions to other functions, and return functions from functions. A parameter can declare a function type; the compiler then checks the number of arguments:
@@ -176,6 +222,8 @@ fn main() {
 ```
 
 Everything is inlined, so higher-order code compiles to the same IC10 as if you had written the calls out by hand. This example becomes a single `s db Setting 29`.
+
+Arguments can also be passed by name, and parameters with defaults can be left out: `math.remap(x, inLo: 0, inHi: 100, outLo: 0, outHi: 1)`.
 
 ### Standard library
 
@@ -208,7 +256,7 @@ Library functions are inlined where you call them, so an import costs no lines a
 
 The game constants (gas constant 8.3144, phase change coefficients, survival limits, plant requirements, battery capacities, pipe limits) were read from the decompiled game code of version 0.2.6429.27802.
 
-Every function has an article with examples in the website's docs panel. Every example that shows a result (`math.hypot(3, 4) // => 5`) is executed by the test suite, and every example program is compiled.
+Every function has an article with examples in the website's docs panel, next to guides for loops, functions as values, arrays, structs and imports, and articles for every built-in and array method. Every example that shows a result (`math.hypot(3, 4) // => 5`) is executed by the test suite, and every example program is compiled.
 
 ### Semantics
 
@@ -253,7 +301,8 @@ Result: 1177 devices with exact read and write permissions, 783 items with hashe
 * `tests/equivalence.test.ts`: every example and benchmark is compiled and fuzzed tick by tick against the IR interpreter (random sensor values, edge values around program constants).
 * `tests/passes.test.ts`: every single optimization pass and search transformation is checked on its own against the reference semantics.
 * `tests/service.test.ts`: the editor's autocompletion, hover and error positions.
-* `tests/std.test.ts`: doc tests. Every result shown in a library or built-in example is checked, every example program compiles, every hashed prefab exists in the game, and the generated library bundle is up to date.
+* `tests/data.test.ts`: arrays, structs, named arguments and their error messages.
+* `tests/std.test.ts`: doc tests. Every result shown in a library, built-in, array method or guide example is checked, every example program compiles, every hashed prefab exists in the game, and the generated library bundle is up to date.
 * `bun tools/bisect.ts file.solder` finds the pass that changes a program's behavior.
 
 ## Website

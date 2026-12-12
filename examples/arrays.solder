@@ -1,0 +1,17 @@
+// Averages three gas sensors, ignores broken ones, and keeps a moving average of the last four readings.
+device a: GasSensor at d0
+device b: GasSensor at d1
+device c: GasSensor at d2
+device display: ConsoleLED5 at d3
+devices vents: ActiveVent
+
+fn main(history: [num] = [0, 0, 0, 0]) {
+  let pressures = [a, b, c].map(fn(s) => s.Pressure)
+  let valid = pressures.filter(fn(p) => p > 1 and p < 1000)
+  let now = if valid.length > 0 { valid.average() } else { 0 }
+  let next = history.drop(1).append(now)
+  display.Setting <- next.average()
+  vents.On <- next.all(fn(p) => p > 50)
+  yield
+  main(next)
+}

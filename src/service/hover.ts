@@ -1,11 +1,12 @@
 import { deviceTypes, game } from "../game";
-import { builtinDocs } from "./builtins";
+import { arrayFunctionDocs, arrayMethodDocs, builtinDocs } from "./builtins";
 import { declarations } from "./completions";
-import { builtinId, docEntry, memberId, moduleId } from "./docindex";
+import { builtinId, docEntry, memberId, methodId, moduleId } from "./docindex";
 
 export type Hover = { from: number; to: number; title: string; signature?: string; markdown: string; docId?: string };
 
-const BUILTIN_NAMES = new Set(builtinDocs.map((b) => b.name));
+const BUILTIN_NAMES = new Set([...builtinDocs, ...arrayFunctionDocs].map((b) => b.name));
+const ARRAY_METHOD_NAMES = new Set(arrayMethodDocs.map((b) => b.name));
 
 const fromEntry = (id: string, from: number, to: number): Hover | undefined => {
   const entry = docEntry(id);
@@ -34,6 +35,9 @@ export const hoverAt = (source: string, offset: number): Hover | undefined => {
   if (importPath) {
     return importPath[1] ? fromEntry(memberId(importPath[1], word), from, to) : fromEntry(moduleId(word), from, to);
   }
+  if (/[)\]]\s*\.\s*$/.test(before) && ARRAY_METHOD_NAMES.has(word)) {
+    return fromEntry(methodId(word), from, to);
+  }
   const qualifier = /([A-Za-z_]\w*)\s*\.\s*$/.exec(before)?.[1];
   if (qualifier) {
     const module = decls.modules.get(qualifier);
@@ -42,6 +46,9 @@ export const hoverAt = (source: string, offset: number): Hover | undefined => {
     }
     const device = decls.devices.get(qualifier);
     const description = game.logicDescriptions[word];
+    if (!device && ARRAY_METHOD_NAMES.has(word)) {
+      return fromEntry(methodId(word), from, to);
+    }
     if (device && description !== undefined) {
       const access = [device.info.read.includes(word) ? "read" : "", device.info.write.includes(word) ? "write" : ""].filter(Boolean).join(" and ");
       return { from, to, title: `${qualifier}.${word}`, signature: access ? `${device.type}: ${access}` : undefined, markdown: description };

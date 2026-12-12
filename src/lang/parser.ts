@@ -113,9 +113,32 @@ class Parser {
         return this.fnItem();
       case "import":
         return this.importItem();
+      case "struct":
+        return this.structItem();
       default:
         throw new CompileError(`unknown declaration '${token.value}'`, token.span);
     }
+  }
+
+  private structItem(): Item {
+    this.next();
+    const { name, span } = this.ident();
+    this.expectOp("{");
+    this.skipNewlines();
+    const fields: { name: string; type?: TypeExpr; span: Span }[] = [];
+    while (!this.isOp("}")) {
+      const field = this.ident();
+      const type = this.eatOp(":") ? this.typeExpr() : undefined;
+      fields.push({ name: field.name, type, span: field.span });
+      this.skipNewlines();
+      if (!this.eatOp(",")) {
+        break;
+      }
+      this.skipNewlines();
+    }
+    this.skipNewlines();
+    this.expectOp("}");
+    return { k: "struct", name, fields, span };
   }
 
   private importItem(): Item {
@@ -257,6 +280,12 @@ class Parser {
       const ret = this.eatOp("->") ? this.typeExpr() : undefined;
       return { k: "fn", params, ret, span };
     }
+    if (this.isOp("[")) {
+      const span = this.expectOp("[");
+      const item = this.typeExpr();
+      this.expectOp("]");
+      return { k: "array", item, span };
+    }
     if (this.isOp("(")) {
       const span = this.expectOp("(");
       const items: TypeExpr[] = [];
@@ -397,14 +426,25 @@ class Parser {
       if (this.isOp("(")) {
         const span = this.expectOp("(");
         const args: Expr[] = [];
+        const names: (string | undefined)[] = [];
         while (!this.isOp(")")) {
+          const named = this.peek().t === "id" && this.isOp(":", 1) ? this.ident().name : undefined;
+          if (named !== undefined) {
+            this.expectOp(":");
+          }
+          names.push(named);
           args.push(this.expr());
           if (!this.eatOp(",")) {
             break;
           }
         }
         this.expectOp(")");
-        expr = { k: "call", callee: expr, args, span };
+        expr = names.some((n) => n !== undefined) ? { k: "call", callee: expr, args, names, span } : { k: "call", callee: expr, args, span };
+      } else if (this.isOp("[")) {
+        const span = this.expectOp("[");
+        const index = this.expr();
+        this.expectOp("]");
+        expr = { k: "index", target: expr, index, span };
       } else if (this.isOp(".") && this.peek(1).t === "id") {
         const span = this.next().span;
         expr = { k: "field", target: expr, name: this.ident().name, span };
@@ -427,6 +467,18 @@ class Parser {
     }
     if (this.isOp("{")) {
       return this.block();
+    }
+    if (this.isOp("[")) {
+      this.next();
+      const items: Expr[] = [];
+      while (!this.isOp("]")) {
+        items.push(this.expr());
+        if (!this.eatOp(",")) {
+          break;
+        }
+      }
+      this.expectOp("]");
+      return { k: "array", items, span };
     }
     if (this.isOp("(")) {
       this.next();
@@ -539,6 +591,24 @@ class Parser {
       }
       if (this.eatOp(".")) {
         return { k: "qualified", type: token.value, name: this.ident().name, span };
+      }
+      if (this.isOp("(")) {
+        this.next();
+        const items: Pattern[] = [];
+        const names: (string | undefined)[] = [];
+        while (!this.isOp(")")) {
+          const named = this.peek().t === "id" && this.isOp(":", 1) ? this.ident().name : undefined;
+          if (named !== undefined) {
+            this.expectOp(":");
+          }
+          names.push(named);
+          items.push(this.pattern());
+          if (!this.eatOp(",")) {
+            break;
+          }
+        }
+        this.expectOp(")");
+        return { k: "struct", name: token.value, items, names, span };
       }
       return { k: "name", name: token.value, span };
     }

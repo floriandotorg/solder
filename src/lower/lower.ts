@@ -4,8 +4,9 @@ import { CompileError, type Expr, type Item, type MatchArm, type Pattern, type P
 import { Func, konst, vref, type Block, type BatchRef, type DeviceRef, type Inst, type Operand } from "../ir/ir";
 import { stdModules } from "../std";
 import { parse } from "../lang/parser";
-import { BOOL, NUM, bindingKey, describeValue, scalarName, scopeOf, staticKey, type CVal, type Cont, type DeviceVal, type Env, type FnLike, type ModuleScope, type Scalar, type Shape } from "./values";
+import { BOOL, NUM, bindingKey, describeValue, scalarName, scopeOf, staticKey, type CVal, type Cont, type DeviceVal, type Env, type FnLike, type ModuleScope, type Scalar, type Shape, type StructDef } from "./values";
 
+const ARRAY_METHODS = new Set(["map", "filter", "forEach", "fold", "reduce", "sum", "product", "min", "max", "average", "count", "any", "all", "none", "contains", "indexOf", "find", "first", "last", "reverse", "take", "drop", "append", "prepend", "concat", "set", "zip", "withIndex", "sort"]);
 const BOOL_PROPS = new Set(["On", "Open", "Lock", "Activate", "Power", "Error"]);
 const ENUM_PROPS: Record<string, string> = { Color: "Color" };
 const SLOT_BOOL_PROPS = new Set(["Occupied", "On", "Open", "Lock"]);
@@ -14,7 +15,7 @@ const BATCH_MODES: Record<string, number> = { avg: 0, average: 0, sum: 1, min: 2
 const UNARY_BUILTINS = new Set(["abs", "sqrt", "round", "trunc", "ceil", "floor", "exp", "log", "sin", "cos", "tan", "asin", "acos", "atan", "sgn"]);
 const BINARY_BUILTINS = new Set(["pow", "atan2"]);
 const TERNARY_BUILTINS = new Set(["lerp", "clamp"]);
-const OTHER_BUILTINS = new Set(["min", "max", "isnan", "approx", "rand", "num", "bits", "hash", "str"]);
+const OTHER_BUILTINS = new Set(["min", "max", "isnan", "approx", "rand", "num", "bits", "hash", "str", "range", "repeat"]);
 const ARITH: Record<string, string> = { "+": "add", "-": "sub", "*": "mul", "/": "div", "%": "mod", "**": "pow" };
 const BITWISE: Record<string, string> = { "&": "and", "|": "or", "^": "xor", "<<": "sll", ">>": "sra", ">>>": "srl" };
 const COMPARE: Record<string, string> = { "<": "slt", "<=": "sle", ">": "sgt", ">=": "sge", "==": "seq", "!=": "sne" };
@@ -62,7 +63,7 @@ const evaluateConstant = (func: Func, entry: number, result: Operand): number | 
 };
 
 const createScope = (name: string, file?: string): ModuleScope => {
-  const scope: ModuleScope = { name, file, env: { vars: new Map() }, consts: new Map(), exports: new Set() };
+  const scope: ModuleScope = { name, file, env: { vars: new Map() }, consts: new Map(), structs: new Map(), exports: new Set() };
   scope.env.scope = scope;
   return scope;
 };
@@ -135,7 +136,7 @@ class Lowerer {
       return;
     }
     const isMain = scope === this.mainScope;
-    if (scope.exports.has(item.name) || scope.env.vars.has(item.name) || scope.consts.has(item.name) || (isMain && this.enums.has(item.name))) {
+    if (scope.exports.has(item.name) || scope.env.vars.has(item.name) || scope.consts.has(item.name) || scope.structs.has(item.name) || (isMain && this.enums.has(item.name))) {
       throw new CompileError(`'${item.name}' is declared twice`, item.span);
     }
     if (!isMain && (item.k === "enum" || item.k === "device")) {
@@ -143,6 +144,17 @@ class Lowerer {
     }
     scope.exports.add(item.name);
     switch (item.k) {
+      case "struct": {
+        const seen = new Set<string>();
+        for (const field of item.fields) {
+          if (seen.has(field.name)) {
+            throw new CompileError(`struct ${item.name} has two fields named '${field.name}'`, field.span);
+          }
+          seen.add(field.name);
+        }
+        scope.structs.set(item.name, { name: item.name, scope, fields: item.fields.map((f) => ({ name: f.name, type: f.type })), span: item.span });
+        return;
+      }
       case "enum": {
         const variants = new Map<string, number>();
         let next = 0;
@@ -196,7 +208,7 @@ class Lowerer {
     }
     const module = this.loadModule(item.path, item.span);
     const bind = (name: string, span: Span, value: () => void): void => {
-      if (scope.env.vars.has(name) || scope.consts.has(name) || scope.exports.has(name)) {
+      if (scope.env.vars.has(name) || scope.consts.has(name) || scope.structs.has(name) || scope.exports.has(name)) {
         throw new CompileError(`'${name}' is declared twice`, span);
       }
       value();
@@ -204,7 +216,8 @@ class Lowerer {
     const importMember = (member: string, as: string, span: Span): void => {
       const fn = module.exports.has(member) ? module.env.vars.get(member) : undefined;
       const constant = module.exports.has(member) ? module.consts.get(member) : undefined;
-      if (!fn && !constant) {
+      const struct = module.exports.has(member) ? module.structs.get(member) : undefined;
+      if (!fn && !constant && !struct) {
         throw new CompileError(this.missingMember(module, member), span);
       }
       bind(as, span, () => {
@@ -212,6 +225,8 @@ class Lowerer {
           scope.env.vars.set(as, fn);
         } else if (constant) {
           scope.consts.set(as, constant);
+        } else if (struct) {
+          scope.structs.set(as, struct);
         }
       });
     };
@@ -361,6 +376,10 @@ class Lowerer {
     if (constant) {
       return this.constant(name, constant.expr, constant.scope, span);
     }
+    const struct = scopeOf(env).structs.get(name);
+    if (struct) {
+      return { k: "structType", def: struct };
+    }
     if (name === "self") {
       return { k: "device", info: housingType(), typeName: "CircuitHousing", binding: { k: "self" }, label: "self" };
     }
@@ -412,6 +431,10 @@ class Lowerer {
       const constant = module.consts.get(name);
       if (constant) {
         return this.constant(name, constant.expr, constant.scope, span);
+      }
+      const struct = module.structs.get(name);
+      if (struct) {
+        return { k: "structType", def: struct };
       }
     }
     throw new CompileError(this.missingMember(module, name), span);
@@ -494,6 +517,21 @@ class Lowerer {
         return { k: "fn", decl: { name: "lambda", params: expr.params, body: expr.body, span: expr.span }, env, id: this.fnId(expr) * 1000003 + ++this.closureCounter };
       case "tuple":
         return { k: "tuple", items: expr.items.map((e) => this.value(e, env)) };
+      case "array": {
+        const items = expr.items.map((e) => this.value(e, env));
+        if (items.some((v) => v.k === "never")) {
+          return { k: "never" };
+        }
+        return { k: "array", items, present: items.map(() => konst(1)) };
+      }
+      case "index": {
+        const target = this.value(expr.target, env);
+        const index = this.value(expr.index, env);
+        if (target.k === "never" || index.k === "never") {
+          return { k: "never" };
+        }
+        return this.indexValue(target, index, expr.span);
+      }
     }
   }
 
@@ -505,6 +543,25 @@ class Lowerer {
         return { k: "scalar", ty: { k: "enum", name: target.name }, op: konst(this.enumVariant(target.name, name, span)) };
       case "module":
         return this.moduleMember(target.scope, name, span);
+      case "record": {
+        const index = target.def.fields.findIndex((f) => f.name === name);
+        const value = target.fields[index];
+        if (name === "with") {
+          return { k: "method", receiver: target, name };
+        }
+        if (!value) {
+          throw new CompileError(`${target.def.name} has no field '${name}' (fields: ${target.def.fields.map((f) => f.name).join(", ")})`, span);
+        }
+        return value;
+      }
+      case "array":
+        if (name === "length") {
+          return { k: "scalar", ty: NUM, op: this.arrayCount(target) };
+        }
+        if (ARRAY_METHODS.has(name)) {
+          return { k: "method", receiver: target, name };
+        }
+        throw new CompileError(`arrays have no member '${name}' (available: length, ${[...ARRAY_METHODS].join(", ")})`, span);
       case "deviceType":
         if (name === "hash") {
           return { k: "scalar", ty: NUM, op: konst(target.info.hash) };
@@ -650,15 +707,26 @@ class Lowerer {
     }
     const callee = this.value(expr.callee, env);
     if (callee.k === "builtin") {
+      if (expr.names) {
+        throw new CompileError(`built-in ${callee.name} takes no named arguments`, expr.span);
+      }
       return this.builtin(callee.name, expr.args, env, expr.span);
+    }
+    if (callee.k === "method" || callee.k === "structType") {
+      const values = expr.args.map((a) => this.value(a, env));
+      if (values.some((a) => a.k === "never")) {
+        return { k: "never" };
+      }
+      return callee.k === "method" ? this.method(callee.receiver, callee.name, values, expr.names, expr.span) : this.construct(callee.def, values, expr.names, expr.span);
     }
     if (callee.k !== "fn") {
       throw new CompileError(`${describeValue(callee)} is not callable`, expr.span);
     }
-    const args = expr.args.map((a) => this.value(a, env));
-    if (args.some((a) => a.k === "never")) {
+    const values = expr.args.map((a) => this.value(a, env));
+    if (values.some((a) => a.k === "never")) {
       return { k: "never" };
     }
+    const args = this.orderArgs(callee.decl, values, expr.names, expr.span);
     const calleeScope = scopeOf(callee.env);
     const callerFile = scopeOf(env).file;
     const invoke = (cont: Cont): void => {
@@ -684,6 +752,482 @@ class Lowerer {
     return this.resume(cont);
   }
 
+  private orderArgs(decl: FnLike, values: CVal[], names: (string | undefined)[] | undefined, span: Span): (CVal | undefined)[] {
+    if (!names) {
+      return values;
+    }
+    const ordered: (CVal | undefined)[] = [];
+    values.forEach((value, n) => {
+      const name = names[n];
+      if (name === undefined) {
+        if (names.slice(0, n).some((x) => x !== undefined)) {
+          throw new CompileError("positional arguments must come before named ones", span);
+        }
+        ordered[n] = value;
+        return;
+      }
+      const index = decl.params.findIndex((p) => p.name === name);
+      if (index < 0) {
+        throw new CompileError(`${decl.name} has no parameter '${name}' (parameters: ${decl.params.map((p) => p.name).join(", ")})`, span);
+      }
+      if (ordered[index]) {
+        throw new CompileError(`argument '${name}' is given twice`, span);
+      }
+      ordered[index] = value;
+    });
+    return Array.from({ length: Math.max(ordered.length, 0) }, (_, n) => ordered[n]);
+  }
+
+  private construct(def: StructDef, values: CVal[], names: (string | undefined)[] | undefined, span: Span, base?: CVal[]): CVal {
+    const fields: (CVal | undefined)[] = base ? [...base] : def.fields.map(() => undefined);
+    const assigned = new Set<number>();
+    values.forEach((value, n) => {
+      const name = names?.[n];
+      const index = name === undefined ? n : def.fields.findIndex((f) => f.name === name);
+      if (name !== undefined && index < 0) {
+        throw new CompileError(`${def.name} has no field '${name}' (fields: ${def.fields.map((f) => f.name).join(", ")})`, span);
+      }
+      if (index >= def.fields.length) {
+        throw new CompileError(`${def.name} has ${def.fields.length} fields, got ${values.length} values`, span);
+      }
+      if (assigned.has(index)) {
+        throw new CompileError(`field '${def.fields[index]?.name}' is given twice`, span);
+      }
+      assigned.add(index);
+      const type = def.fields[index]?.type;
+      if (type) {
+        this.checkType(type, value, `field '${def.fields[index]?.name}' of ${def.name}`, def.scope);
+      }
+      fields[index] = value;
+    });
+    const missing = def.fields.filter((_, n) => !fields[n]).map((f) => f.name);
+    if (missing.length > 0) {
+      throw new CompileError(`${def.name} is missing ${missing.map((m) => `'${m}'`).join(", ")}`, span);
+    }
+    return { k: "record", def, fields: fields.map((f) => f ?? { k: "unit" }) };
+  }
+
+  private apply(f: CVal, args: CVal[], span: Span): CVal {
+    if (f.k === "builtin") {
+      const scope: Env = { vars: new Map(args.map((a, n): [string, CVal] => [`#${n}`, a])), parent: this.globals };
+      return this.builtin(
+        f.name,
+        args.map((_, n): Expr => ({ k: "name", name: `#${n}`, span })),
+        scope,
+        span,
+      );
+    }
+    if (f.k === "structType") {
+      return this.construct(f.def, args, undefined, span);
+    }
+    if (f.k === "method") {
+      return this.method(f.receiver, f.name, args, undefined, span);
+    }
+    if (f.k !== "fn") {
+      throw new CompileError(`${describeValue(f)} is not a function`, span);
+    }
+    const cont = this.newCont();
+    this.callFunction(f, args, cont, span);
+    return this.resume(cont);
+  }
+
+  private takesIndex(f: CVal): boolean {
+    return f.k === "fn" && f.decl.params.length >= 2;
+  }
+
+  private truth(value: CVal, what: string, span: Span): Operand {
+    if (value.k === "never") {
+      return konst(0);
+    }
+    if (value.k !== "scalar" || value.ty.k !== "bool") {
+      throw new CompileError(`${what} must return bool, found ${describeValue(value)}`, span);
+    }
+    return value.op;
+  }
+
+  private when(cond: Operand, then: () => CVal, otherwise: (() => CVal) | undefined, span: Span): CVal {
+    if (cond.k === "c") {
+      return cond.v !== 0 ? then() : otherwise ? otherwise() : { k: "unit" };
+    }
+    const cont = this.newCont();
+    const thenBlock = this.func.newBlock();
+    const elseBlock = this.func.newBlock();
+    this.terminate({ k: "branch", cond, then: { block: thenBlock.id, args: [] }, else: { block: elseBlock.id, args: [] } });
+    this.cur = thenBlock;
+    this.deliver(cont, then(), span);
+    this.cur = elseBlock;
+    this.deliver(cont, otherwise ? otherwise() : cont.shape ? zeroOf(cont.shape) : { k: "unit" }, span);
+    return this.resume(cont);
+  }
+
+  private selectValue(cond: Operand, a: CVal, b: CVal, span: Span): CVal {
+    if (cond.k === "c") {
+      return cond.v !== 0 ? a : b;
+    }
+    if (a.k === "scalar" && b.k === "scalar") {
+      if (scalarName(a.ty) !== scalarName(b.ty) && (a.ty.k === "enum" || b.ty.k === "enum")) {
+        throw new CompileError(`cannot choose between ${scalarName(a.ty)} and ${scalarName(b.ty)}`, span);
+      }
+      return { k: "scalar", ty: a.ty.k === b.ty.k ? a.ty : NUM, op: this.op("select", [cond, a.op, b.op]) };
+    }
+    if (a.k === "tuple" && b.k === "tuple" && a.items.length === b.items.length) {
+      return { k: "tuple", items: a.items.map((item, n) => this.selectValue(cond, item, b.items[n] ?? item, span)) };
+    }
+    if (a.k === "record" && b.k === "record" && a.def === b.def) {
+      return { k: "record", def: a.def, fields: a.fields.map((f, n) => this.selectValue(cond, f, b.fields[n] ?? f, span)) };
+    }
+    if (a.k === "array" && b.k === "array" && a.items.length === b.items.length) {
+      return {
+        k: "array",
+        items: a.items.map((item, n) => this.selectValue(cond, item, b.items[n] ?? item, span)),
+        present: a.present.map((p, n) => this.op("select", [cond, p, b.present[n] ?? p])),
+      };
+    }
+    const ka = staticKey(a);
+    if (ka !== undefined && ka === staticKey(b)) {
+      return a;
+    }
+    return this.when(cond, () => a, () => b, span);
+  }
+
+  private arrayCount(array: Extract<CVal, { k: "array" }>): Operand {
+    return array.present.reduce<Operand>((acc, p) => this.op("add", [acc, p]), konst(0));
+  }
+
+  private requireUnmasked(array: Extract<CVal, { k: "array" }>, what: string, span: Span): void {
+    if (isMasked(array.present)) {
+      throw new CompileError(`${what} is not available on a filtered array; use fold, find or the reductions instead`, span);
+    }
+  }
+
+  private constInt(value: CVal | undefined, what: string, span: Span): number {
+    if (!value || value.k !== "scalar" || value.op.k !== "c" || !Number.isInteger(value.op.v)) {
+      throw new CompileError(`${what} must be a whole number known at compile time`, span);
+    }
+    return value.op.v;
+  }
+
+  private indexValue(target: CVal, index: CVal, span: Span): CVal {
+    if (target.k === "tuple" && index.k === "scalar" && index.op.k === "c") {
+      const item = target.items[index.op.v];
+      if (!item) {
+        throw new CompileError(`index ${index.op.v} is outside the tuple of ${target.items.length}`, span);
+      }
+      return item;
+    }
+    if (target.k !== "array") {
+      throw new CompileError(`cannot index ${describeValue(target)}`, span);
+    }
+    if (index.k !== "scalar" || index.ty.k === "enum") {
+      throw new CompileError(`array index must be a number, found ${describeValue(index)}`, span);
+    }
+    this.requireUnmasked(target, "indexing", span);
+    const last = target.items[target.items.length - 1];
+    if (!last) {
+      throw new CompileError("cannot index an empty array", span);
+    }
+    if (index.op.k === "c") {
+      const item = target.items[index.op.v];
+      if (!item) {
+        throw new CompileError(`index ${index.op.v} is outside the array of ${target.items.length}`, span);
+      }
+      return item;
+    }
+    let acc = last;
+    for (let n = target.items.length - 2; n >= 0; --n) {
+      const item = target.items[n];
+      if (item) {
+        acc = this.selectValue(this.op("seq", [index.op, konst(n)]), item, acc, span);
+      }
+    }
+    return acc;
+  }
+
+  private method(receiver: CVal, name: string, args: CVal[], names: (string | undefined)[] | undefined, span: Span): CVal {
+    if (receiver.k === "record") {
+      if (name !== "with" || !names || names.some((n) => n === undefined)) {
+        throw new CompileError(`${receiver.def.name}.with(...) takes named fields, e.g. p.with(x: 3)`, span);
+      }
+      return this.construct(receiver.def, args, names, span, receiver.fields);
+    }
+    if (receiver.k !== "array") {
+      throw new CompileError(`${describeValue(receiver)} has no method ${name}`, span);
+    }
+    if (names) {
+      throw new CompileError(`array method ${name} takes no named arguments`, span);
+    }
+    const arity = (min: number, max = min): void => {
+      if (args.length < min || args.length > max) {
+        throw new CompileError(`${name} expects ${min === max ? min : `${min} to ${max}`} argument${max === 1 ? "" : "s"}, got ${args.length}`, span);
+      }
+    };
+    const { items, present } = receiver;
+    const masked = isMasked(present);
+    const fn = (): CVal => {
+      const [f] = args;
+      if (!f) {
+        throw new CompileError(`${name} needs a function`, span);
+      }
+      return f;
+    };
+    const call = (f: CVal, item: CVal, n: number): CVal => this.apply(f, this.takesIndex(f) ? [item, { k: "scalar", ty: NUM, op: konst(n) }] : [item], span);
+    const numbers = (): Operand[] =>
+      items.map((item) => {
+        if (item.k !== "scalar" || item.ty.k === "enum") {
+          throw new CompileError(`${name} needs an array of numbers, found ${describeValue(item)}`, span);
+        }
+        return item.op;
+      });
+    const test = (f: CVal | undefined, item: CVal, n: number, what: string): Operand => {
+      const p = present[n] ?? konst(1);
+      if (!f) {
+        return p;
+      }
+      const result = p.k === "c" && p.v === 1 ? this.truth(call(f, item, n), what, span) : this.truth(this.when(p, () => call(f, item, n), () => ({ k: "scalar", ty: BOOL, op: konst(0) }), span), what, span);
+      return this.op("and", [p, result]);
+    };
+    const equal = (item: CVal, value: CVal): Operand => {
+      if (item.k === "scalar" && value.k === "scalar") {
+        return this.op("seq", [item.op, value.op]);
+      }
+      const a = staticKey(item);
+      return konst(a !== undefined && a === staticKey(value) ? 1 : 0);
+    };
+    const array = (next: CVal[], nextPresent: Operand[]): CVal => ({ k: "array", items: next, present: nextPresent });
+    switch (name) {
+      case "map": {
+        arity(1);
+        const f = fn();
+        return array(
+          items.map((item, n) => {
+            const p = present[n] ?? konst(1);
+            return p.k === "c" && p.v === 1 ? call(f, item, n) : this.when(p, () => call(f, item, n), undefined, span);
+          }),
+          present,
+        );
+      }
+      case "forEach": {
+        arity(1);
+        const f = fn();
+        items.forEach((item, n) => {
+          const p = present[n] ?? konst(1);
+          if (p.k === "c" && p.v === 1) {
+            call(f, item, n);
+          } else {
+            this.when(p, () => (call(f, item, n), { k: "unit" }), () => ({ k: "unit" }), span);
+          }
+        });
+        return { k: "unit" };
+      }
+      case "filter": {
+        arity(1);
+        const f = fn();
+        return array(
+          items,
+          items.map((item, n) => test(f, item, n, "filter predicate")),
+        );
+      }
+      case "fold": {
+        arity(2);
+        const [init, f] = args;
+        if (!init || !f) {
+          throw new CompileError("fold expects (initial, fn(acc, x) => ...)", span);
+        }
+        return items.reduce<CVal>((acc, item, n) => {
+          const p = present[n] ?? konst(1);
+          const step = (): CVal => this.apply(f, f.k === "fn" && f.decl.params.length >= 3 ? [acc, item, { k: "scalar", ty: NUM, op: konst(n) }] : [acc, item], span);
+          return p.k === "c" && p.v === 1 ? step() : this.when(p, step, () => acc, span);
+        }, init);
+      }
+      case "reduce": {
+        arity(1);
+        this.requireUnmasked(receiver, "reduce", span);
+        const f = fn();
+        const [first, ...rest] = items;
+        if (!first) {
+          throw new CompileError("reduce needs a non-empty array; use fold with an initial value", span);
+        }
+        return rest.reduce<CVal>((acc, item) => this.apply(f, [acc, item], span), first);
+      }
+      case "sum":
+      case "product": {
+        arity(0);
+        const neutral = name === "sum" ? 0 : 1;
+        const op = name === "sum" ? "add" : "mul";
+        const values = numbers().map((v, n) => (masked ? this.op("select", [present[n] ?? konst(1), v, konst(neutral)]) : v));
+        return { k: "scalar", ty: NUM, op: values.reduce<Operand>((acc, v) => this.op(op, [acc, v]), konst(neutral)) };
+      }
+      case "min":
+      case "max": {
+        arity(0);
+        const empty = konst(name === "min" ? Infinity : -Infinity);
+        const values = numbers().map((v, n) => (masked ? this.op("select", [present[n] ?? konst(1), v, empty]) : v));
+        const [first, ...rest] = values;
+        return { k: "scalar", ty: NUM, op: first ? rest.reduce<Operand>((acc, v) => this.op(name, [acc, v]), first) : empty };
+      }
+      case "average": {
+        arity(0);
+        const sum = this.method(receiver, "sum", [], undefined, span);
+        return { k: "scalar", ty: NUM, op: this.op("div", [sum.k === "scalar" ? sum.op : konst(0), this.arrayCount(receiver)]) };
+      }
+      case "count": {
+        arity(0, 1);
+        const [f] = args;
+        return { k: "scalar", ty: NUM, op: items.reduce<Operand>((acc, item, n) => this.op("add", [acc, test(f, item, n, "count predicate")]), konst(0)) };
+      }
+      case "any":
+      case "all":
+      case "none": {
+        arity(0, 1);
+        const [f] = args;
+        if (name === "all") {
+          return {
+            k: "scalar",
+            ty: BOOL,
+            op: items.reduce<Operand>((acc, item, n) => {
+              const p = present[n] ?? konst(1);
+              const ok = !f ? konst(1) : p.k === "c" && p.v === 1 ? this.truth(call(f, item, n), "all predicate", span) : this.op("or", [this.op("seqz", [p]), test(f, item, n, "all predicate")]);
+              return this.op("and", [acc, ok]);
+            }, konst(1)),
+          };
+        }
+        const any = items.reduce<Operand>((acc, item, n) => this.op("or", [acc, test(f, item, n, `${name} predicate`)]), konst(0));
+        return { k: "scalar", ty: BOOL, op: name === "any" ? any : this.op("seqz", [any]) };
+      }
+      case "contains": {
+        arity(1);
+        const [value] = args;
+        return { k: "scalar", ty: BOOL, op: items.reduce<Operand>((acc, item, n) => this.op("or", [acc, this.op("and", [present[n] ?? konst(1), value ? equal(item, value) : konst(0)])]), konst(0)) };
+      }
+      case "indexOf": {
+        arity(1);
+        this.requireUnmasked(receiver, "indexOf", span);
+        const [value] = args;
+        let acc: Operand = konst(-1);
+        for (let n = items.length - 1; n >= 0; --n) {
+          const item = items[n];
+          if (item && value) {
+            acc = this.op("select", [equal(item, value), konst(n), acc]);
+          }
+        }
+        return { k: "scalar", ty: NUM, op: acc };
+      }
+      case "find": {
+        arity(2);
+        const [f, fallback] = args;
+        if (!f || !fallback) {
+          throw new CompileError("find expects (fn(x) => bool, default)", span);
+        }
+        let acc = fallback;
+        for (let n = items.length - 1; n >= 0; --n) {
+          const item = items[n];
+          if (item) {
+            acc = this.selectValue(test(f, item, n, "find predicate"), item, acc, span);
+          }
+        }
+        return acc;
+      }
+      case "first":
+      case "last": {
+        arity(0, 1);
+        const [fallback] = args;
+        const order = items.map((_, n) => n);
+        if (name === "first") {
+          order.reverse();
+        }
+        if (!masked) {
+          const item = name === "first" ? items[0] : items[items.length - 1];
+          if (item) {
+            return item;
+          }
+        }
+        if (!fallback) {
+          throw new CompileError(`${name}() of ${masked ? "a filtered" : "an empty"} array needs a default, e.g. ${name}(0)`, span);
+        }
+        return order.reduce<CVal>((acc, n) => {
+          const item = items[n];
+          return item ? this.selectValue(present[n] ?? konst(1), item, acc, span) : acc;
+        }, fallback);
+      }
+      case "reverse":
+        arity(0);
+        return array([...items].reverse(), [...present].reverse());
+      case "take":
+      case "drop": {
+        arity(1);
+        const count = Math.max(0, this.constInt(args[0], `${name} count`, span));
+        this.requireUnmasked(receiver, name, span);
+        return name === "take" ? array(items.slice(0, count), present.slice(0, count)) : array(items.slice(count), present.slice(count));
+      }
+      case "append":
+      case "prepend": {
+        arity(1);
+        const [value] = args;
+        if (!value) {
+          throw new CompileError(`${name} needs a value`, span);
+        }
+        return name === "append" ? array([...items, value], [...present, konst(1)]) : array([value, ...items], [konst(1), ...present]);
+      }
+      case "concat": {
+        arity(1);
+        const [other] = args;
+        if (other?.k !== "array") {
+          throw new CompileError(`concat needs an array, found ${other ? describeValue(other) : "nothing"}`, span);
+        }
+        return array([...items, ...other.items], [...present, ...other.present]);
+      }
+      case "set": {
+        arity(2);
+        this.requireUnmasked(receiver, "set", span);
+        const [index, value] = args;
+        if (!index || index.k !== "scalar" || !value) {
+          throw new CompileError("set expects (index, value)", span);
+        }
+        return array(
+          items.map((item, n) => this.selectValue(this.op("seq", [index.op, konst(n)]), value, item, span)),
+          present,
+        );
+      }
+      case "zip": {
+        arity(1);
+        const [other] = args;
+        if (other?.k !== "array") {
+          throw new CompileError(`zip needs an array, found ${other ? describeValue(other) : "nothing"}`, span);
+        }
+        const length = Math.min(items.length, other.items.length);
+        return array(
+          items.slice(0, length).map((item, n): CVal => ({ k: "tuple", items: [item, other.items[n] ?? item] })),
+          present.slice(0, length).map((p, n) => this.op("and", [p, other.present[n] ?? konst(1)])),
+        );
+      }
+      case "withIndex":
+        arity(0);
+        return array(
+          items.map((item, n): CVal => ({ k: "tuple", items: [{ k: "scalar", ty: NUM, op: konst(n) }, item] })),
+          present,
+        );
+      case "sort": {
+        arity(0);
+        this.requireUnmasked(receiver, "sort", span);
+        const values = numbers();
+        for (let pass = 0; pass < values.length; ++pass) {
+          for (let n = pass % 2; n + 1 < values.length; n += 2) {
+            const a = values[n] ?? konst(0);
+            const b = values[n + 1] ?? konst(0);
+            values[n] = this.op("min", [a, b]);
+            values[n + 1] = this.op("max", [a, b]);
+          }
+        }
+        return array(
+          values.map((op): CVal => ({ k: "scalar", ty: NUM, op })),
+          present,
+        );
+      }
+      default:
+        throw new CompileError(`arrays have no method ${name}`, span);
+    }
+  }
+
   private newCont(): Cont {
     return { id: ++this.contCounter, halt: false };
   }
@@ -698,23 +1242,25 @@ class Lowerer {
     return rebuild(cont.shape, params);
   }
 
-  private callFunction(fn: Extract<CVal, { k: "fn" }>, args: CVal[], cont: Cont, span: Span): void {
+  private callFunction(fn: Extract<CVal, { k: "fn" }>, args: (CVal | undefined)[], cont: Cont, span: Span): void {
     const decl = fn.decl;
-    const fullArgs = [...args];
-    for (let n = args.length; n < decl.params.length; ++n) {
-      const param = decl.params[n];
-      if (!param?.init) {
-        throw new CompileError(`${decl.name} expects ${decl.params.length} arguments, got ${args.length}`, span);
-      }
-      fullArgs.push(this.value(param.init, fn.env));
-    }
-    if (fullArgs.length > decl.params.length) {
+    if (args.length > decl.params.length) {
       throw new CompileError(`${decl.name} expects ${decl.params.length} arguments, got ${args.length}`, span);
     }
+    const fullArgs = decl.params.map((param, n): CVal => {
+      const given = args[n];
+      if (given) {
+        return given;
+      }
+      if (!param.init) {
+        throw new CompileError(`${decl.name} is missing argument '${param.name}'`, span);
+      }
+      return this.value(param.init, fn.env);
+    });
     decl.params.forEach((param, n) => {
       const arg = fullArgs[n];
       if (param.type && arg) {
-        this.checkType(param.type, arg, `argument '${param.name}' of ${decl.name}`);
+        this.checkType(param.type, arg, `argument '${param.name}' of ${decl.name}`, scopeOf(fn.env));
       }
     });
     const activeCont = this.active.get(fn.id);
@@ -774,8 +1320,15 @@ class Lowerer {
     }
   }
 
-  private checkType(type: TypeExpr, value: CVal, what: string): void {
+  private checkType(type: TypeExpr, value: CVal, what: string, scope?: ModuleScope): void {
     if (value.k === "never") {
+      return;
+    }
+    if (type.k === "array") {
+      if (value.k !== "array") {
+        throw new CompileError(`${what} must be an array, found ${describeValue(value)}`, type.span);
+      }
+      value.items.forEach((item) => this.checkType(type.item, item, `${what} (element)`, scope));
       return;
     }
     if (type.k === "tuple") {
@@ -785,7 +1338,7 @@ class Lowerer {
       type.items.forEach((t, n) => {
         const item = value.items[n];
         if (item) {
-          this.checkType(t, item, what);
+          this.checkType(t, item, what, scope);
         }
       });
       return;
@@ -825,6 +1378,13 @@ class Lowerer {
       }
       return;
     }
+    const struct = scope?.structs.get(name) ?? this.mainScope.structs.get(name);
+    if (struct) {
+      if (value.k !== "record" || value.def !== struct) {
+        throw new CompileError(`${what} must be ${name}, found ${describeValue(value)}`, type.span);
+      }
+      return;
+    }
     const info = deviceTypes.get(name);
     if (info) {
       if (value.k !== "device" || value.info.prefab !== info.prefab) {
@@ -851,15 +1411,16 @@ class Lowerer {
       return;
     }
     const shape = shapeOf(value);
-    const args = flatten(value);
     if (!cont.shape || !cont.join) {
+      const args = flatten(value);
       const params = args.map(() => this.fresh());
       cont.join = this.func.newBlock(params);
       cont.shape = renumber(shape);
-    } else {
-      cont.shape = unify(cont.shape, shape, span);
+      this.terminate({ k: "jump", edge: { block: cont.join.id, args } });
+      return;
     }
-    this.terminate({ k: "jump", edge: { block: cont.join.id, args } });
+    cont.shape = unify(cont.shape, shape, span);
+    this.terminate({ k: "jump", edge: { block: cont.join.id, args: flattenAs(value, cont.shape) } });
   }
 
   private block(expr: Extract<Expr, { k: "block" }>, env: Env, tail: Cont | undefined): CVal {
@@ -933,9 +1494,33 @@ class Lowerer {
           }
         });
         return;
+      case "struct": {
+        const fields = this.structPatternFields(pattern, value, scope);
+        fields.forEach(([p, field]) => this.bindPattern(p, field, scope));
+        return;
+      }
       default:
-        throw new CompileError("only names, '_' and tuples can be bound with let", pattern.span);
+        throw new CompileError("only names, '_', tuples and structs can be bound with let", pattern.span);
     }
+  }
+
+  private structPatternFields(pattern: Extract<Pattern, { k: "struct" }>, value: CVal, env: Env): [Pattern, CVal][] {
+    const def = scopeOf(env).structs.get(pattern.name);
+    if (!def) {
+      throw new CompileError(`unknown struct '${pattern.name}'`, pattern.span);
+    }
+    if (value.k !== "record" || value.def !== def) {
+      throw new CompileError(`pattern ${pattern.name}(...) does not match ${describeValue(value)}`, pattern.span);
+    }
+    return pattern.items.map((p, n): [Pattern, CVal] => {
+      const name = pattern.names[n];
+      const index = name === undefined ? n : def.fields.findIndex((f) => f.name === name);
+      const field = value.fields[index];
+      if (!field) {
+        throw new CompileError(name === undefined ? `${def.name} has only ${def.fields.length} fields` : `${def.name} has no field '${name}'`, p.span);
+      }
+      return [p, field];
+    });
   }
 
   private assign(target: Expr, valueExpr: Expr, env: Env): void {
@@ -1130,7 +1715,7 @@ class Lowerer {
 
   private checkExhaustive(subject: CVal, arms: MatchArm[], span: Span, env: Env): void {
     const unguarded = arms.filter((a) => !a.guard).map((a) => a.pattern);
-    const irrefutable = (p: Pattern): boolean => p.k === "wild" || (p.k === "name" && !this.isVariantName(p.name, subject) && !this.constantPattern(p.name, env)) || (p.k === "or" && p.alts.some(irrefutable)) || (p.k === "tuple" && p.items.every(irrefutable));
+    const irrefutable = (p: Pattern): boolean => p.k === "wild" || (p.k === "name" && !this.isVariantName(p.name, subject) && !this.constantPattern(p.name, env)) || (p.k === "or" && p.alts.some(irrefutable)) || (p.k === "tuple" && p.items.every(irrefutable)) || (p.k === "struct" && p.items.every(irrefutable));
     if (unguarded.some(irrefutable)) {
       return;
     }
@@ -1241,6 +1826,10 @@ class Lowerer {
         });
         return tests.slice(1).reduce((acc, t) => this.op("and", [acc, t]), tests[0] ?? konst(1));
       }
+      case "struct": {
+        const tests = this.structPatternFields(pattern, subject, scope).map(([p, field]) => this.patternTest(p, field, scope, arm));
+        return tests.reduce<Operand>((acc, t) => this.op("and", [acc, t]), konst(1));
+      }
     }
   }
 
@@ -1271,6 +1860,32 @@ class Lowerer {
       return arg.value;
     };
     switch (name) {
+      case "range": {
+        const bounds = argExprs.map((a) => this.value(a, env));
+        if (bounds.length < 1 || bounds.length > 3) {
+          throw new CompileError("range expects (end), (start, end) or (start, end, step)", span);
+        }
+        const [a, b, c] = bounds.map((v) => this.constInt(v, "range bound", span));
+        const [start, end, step] = b === undefined ? [0, a ?? 0, 1] : [a ?? 0, b, c ?? 1];
+        if (step === 0) {
+          throw new CompileError("range step must not be 0", span);
+        }
+        const values: number[] = [];
+        for (let v = start; step > 0 ? v < end : v > end; v += step) {
+          values.push(v);
+        }
+        if (values.length > 256) {
+          throw new CompileError(`range of ${values.length} elements is too long to unroll (at most 256)`, span);
+        }
+        return { k: "array", items: values.map((v): CVal => ({ k: "scalar", ty: NUM, op: konst(v) })), present: values.map(() => konst(1)) };
+      }
+      case "repeat": {
+        arity(2);
+        const [valueExpr, countExpr] = argExprs;
+        const value = valueExpr ? this.value(valueExpr, env) : { k: "unit" as const };
+        const count = this.constInt(countExpr ? this.value(countExpr, env) : undefined, "repeat count", span);
+        return { k: "array", items: Array.from({ length: count }, () => value), present: Array.from({ length: count }, () => konst(1)) };
+      }
       case "min":
       case "max": {
         if (argExprs.length < 2) {
@@ -1343,12 +1958,22 @@ const isSimple = (expr: Expr): boolean => {
   }
 };
 
+const BOOL_SHAPE: Shape = { k: "scalar", ty: BOOL, index: 0 };
+
+const isMasked = (present: Operand[]): boolean => present.some((p) => !(p.k === "c" && p.v === 1));
+
 const shapeOf = (value: CVal): Shape => {
   switch (value.k) {
     case "scalar":
       return { k: "scalar", ty: value.ty, index: 0 };
     case "tuple":
       return { k: "tuple", items: value.items.map(shapeOf) };
+    case "array": {
+      const masked = isMasked(value.present);
+      return { k: "array", items: value.items.map(shapeOf), masked, present: masked ? value.present.map(() => BOOL_SHAPE) : [] };
+    }
+    case "record":
+      return { k: "record", def: value.def, fields: value.fields.map(shapeOf) };
     case "unit":
     case "never":
       return { k: "unit" };
@@ -1370,6 +1995,10 @@ const shapeKey = (shape: Shape): string => {
       return shape.key;
     case "tuple":
       return `(${shape.items.map(shapeKey).join(",")})`;
+    case "array":
+      return `[${shape.items.map(shapeKey).join(",")}${shape.masked ? "?" : ""}]`;
+    case "record":
+      return `${shape.def.name}{${shape.fields.map(shapeKey).join(",")}}`;
     case "unit":
       return "u";
   }
@@ -1381,9 +2010,26 @@ const flatten = (value: CVal): Operand[] => {
       return [value.op];
     case "tuple":
       return value.items.flatMap(flatten);
+    case "array":
+      return [...value.items.flatMap(flatten), ...(isMasked(value.present) ? value.present : [])];
+    case "record":
+      return value.fields.flatMap(flatten);
     default:
       return [];
   }
+};
+
+const flattenAs = (value: CVal, shape: Shape): Operand[] => {
+  if (shape.k === "tuple" && value.k === "tuple") {
+    return value.items.flatMap((item, n) => flattenAs(item, shape.items[n] ?? shapeOf(item)));
+  }
+  if (shape.k === "array" && value.k === "array") {
+    return [...value.items.flatMap((item, n) => flattenAs(item, shape.items[n] ?? shapeOf(item))), ...(shape.masked ? value.present : [])];
+  }
+  if (shape.k === "record" && value.k === "record") {
+    return value.fields.flatMap((field, n) => flattenAs(field, shape.fields[n] ?? shapeOf(field)));
+  }
+  return flatten(value);
 };
 
 const countScalars = (shape: Shape): number => {
@@ -1392,6 +2038,10 @@ const countScalars = (shape: Shape): number => {
       return 1;
     case "tuple":
       return shape.items.reduce((acc, s) => acc + countScalars(s), 0);
+    case "array":
+      return shape.items.reduce((acc, s) => acc + countScalars(s), 0) + shape.present.length;
+    case "record":
+      return shape.fields.reduce((acc, s) => acc + countScalars(s), 0);
     default:
       return 0;
   }
@@ -1406,6 +2056,12 @@ const renumber = (shape: Shape): Shape => {
         return { ...s, index: counter };
       case "tuple":
         return { k: "tuple", items: s.items.map(walk) };
+      case "array": {
+        const items = s.items.map(walk);
+        return { k: "array", items, masked: s.masked, present: s.present.map(walk) };
+      }
+      case "record":
+        return { k: "record", def: s.def, fields: s.fields.map(walk) };
       default:
         return s;
     }
@@ -1421,6 +2077,13 @@ const rebuild = (shape: Shape, params: number[]): CVal => {
         return { k: "scalar", ty: s.ty, op: vref(params[s.index] ?? -1) };
       case "tuple":
         return { k: "tuple", items: s.items.map(walk) };
+      case "array": {
+        const items = s.items.map(walk);
+        const present = s.masked ? s.present.map((p) => (p.k === "scalar" ? vref(params[p.index] ?? -1) : konst(1))) : s.items.map(() => konst(1));
+        return { k: "array", items, present };
+      }
+      case "record":
+        return { k: "record", def: s.def, fields: s.fields.map(walk) };
       case "static":
         return s.value;
       case "unit":
@@ -1428,6 +2091,23 @@ const rebuild = (shape: Shape, params: number[]): CVal => {
     }
   };
   return walk(numbered);
+};
+
+const zeroOf = (shape: Shape): CVal => {
+  switch (shape.k) {
+    case "scalar":
+      return { k: "scalar", ty: shape.ty, op: konst(0) };
+    case "tuple":
+      return { k: "tuple", items: shape.items.map(zeroOf) };
+    case "array":
+      return { k: "array", items: shape.items.map(zeroOf), present: shape.items.map(() => konst(shape.masked ? 0 : 1)) };
+    case "record":
+      return { k: "record", def: shape.def, fields: shape.fields.map(zeroOf) };
+    case "static":
+      return shape.value;
+    case "unit":
+      return { k: "unit" };
+  }
 };
 
 const unify = (a: Shape, b: Shape, span: Span): Shape => {
@@ -1442,6 +2122,18 @@ const unify = (a: Shape, b: Shape, span: Span): Shape => {
   }
   if (a.k === "tuple" && b.k === "tuple" && a.items.length === b.items.length) {
     return { k: "tuple", items: a.items.map((item, n) => unify(item, b.items[n] ?? item, span)) };
+  }
+  if (a.k === "array" && b.k === "array") {
+    if (a.items.length !== b.items.length) {
+      throw new CompileError(`branches produce arrays of ${a.items.length} and ${b.items.length} elements`, span);
+    }
+    if (!a.masked && b.masked) {
+      throw new CompileError("branches produce a filtered and an unfiltered array; filter both or neither", span);
+    }
+    return { k: "array", items: a.items.map((item, n) => unify(item, b.items[n] ?? item, span)), masked: a.masked, present: a.present };
+  }
+  if (a.k === "record" && b.k === "record" && a.def === b.def) {
+    return { k: "record", def: a.def, fields: a.fields.map((field, n) => unify(field, b.fields[n] ?? field, span)) };
   }
   if (a.k === "static" && b.k === "static" && a.key === b.key) {
     return a;

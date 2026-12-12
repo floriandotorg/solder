@@ -1,0 +1,25 @@
+// A small airlock state machine that keeps its state in a struct.
+enum Phase { Closed, Draining, Open }
+
+struct Lock { phase: Phase, ticks: num }
+
+device door: Airlock at d0
+device pump: VolumePump at d1
+device sensor: GasSensor at d2
+
+fn step(lock: Lock, requested: bool, pressure: num): Lock = match lock {
+  Lock(phase: Closed, ticks: _) if requested => Lock(Draining, 0),
+  Lock(phase: Draining, ticks) if pressure < 1 or ticks > 20 => Lock(Open, 0),
+  Lock(phase: Draining, ticks) => lock.with(ticks: ticks + 1),
+  Lock(phase: Open, ticks) if ticks > 10 => Lock(Closed, 0),
+  Lock(phase: Open, ticks) => lock.with(ticks: ticks + 1),
+  _ => lock,
+}
+
+fn main(lock: Lock = Lock(Closed, 0)) {
+  let next = step(lock, self.Setting > 0, sensor.Pressure)
+  door.Open <- next.phase == Open
+  pump.On <- next.phase == Draining
+  yield
+  main(next)
+}

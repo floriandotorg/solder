@@ -1,5 +1,6 @@
-import { builtinDocs } from "../../src/service/builtins";
-import { builtinId, docEntry, docIndex, memberId, moduleId, type DocEntry } from "../../src/service/docindex";
+import { arrayFunctionDocs, arrayMethodDocs, builtinDocs } from "../../src/service/builtins";
+import { guides } from "../../src/service/guides";
+import { builtinId, docEntry, docIndex, guideId, memberId, methodId, moduleId, type DocEntry } from "../../src/service/docindex";
 import { stdCatalog } from "../../src/std/docs";
 import { highlightSolder, renderMarkdown } from "./markdown";
 
@@ -14,10 +15,14 @@ const homeHtml = (): string => {
   const modules = stdCatalog()
     .map((m) => link(moduleId(m.name), `std.${m.name}`, m.summary))
     .join("");
-  const builtins = builtinDocs.map((b) => link(builtinId(b.name), b.name, docEntry(builtinId(b.name))?.summary ?? "", b.signature)).join("");
+  const builtins = [...builtinDocs, ...arrayFunctionDocs].map((b) => link(builtinId(b.name), b.name, docEntry(builtinId(b.name))?.summary ?? "", b.signature)).join("");
+  const methods = arrayMethodDocs.map((b) => link(methodId(b.name), docEntry(methodId(b.name))?.title ?? b.name, docEntry(methodId(b.name))?.summary ?? "", b.signature)).join("");
+  const guideLinks = guides.map((g) => link(guideId(g.id), g.title, g.summary)).join("");
   return `<p class="doc-intro">Import a module with <code>import std.math</code> and call its functions as <code>math.hypot(3, 4)</code>, or import single names with <code>import std.math.{hypot, PI}</code>. Library functions are inlined, so imports cost no lines. Hover over a name in the editor or press F1 to open its article.</p>
+<h3>Guides</h3><ul class="doc-list">${guideLinks}</ul>
 <h3>Standard library</h3><ul class="doc-list">${modules}</ul>
-<h3>Built-in functions</h3><ul class="doc-list">${builtins}</ul>`;
+<h3>Built-in functions</h3><ul class="doc-list">${builtins}</ul>
+<h3>Array methods</h3><ul class="doc-list">${methods}</ul>`;
 };
 
 const searchHtml = (query: string): string => {
@@ -31,7 +36,7 @@ const searchHtml = (query: string): string => {
 };
 
 const entryHtml = (entry: DocEntry): string => {
-  const crumbs = entry.section === "member" && entry.module ? `<button type="button" class="doc-crumb" data-doc="${moduleId(entry.module)}">std.${escapeHtml(entry.module)}</button>` : entry.section === "builtin" ? `<span class="doc-crumb-text">Built-in function</span>` : `<span class="doc-crumb-text">Module</span>`;
+  const crumbs = entry.section === "member" && entry.module ? `<button type="button" class="doc-crumb" data-doc="${moduleId(entry.module)}">std.${escapeHtml(entry.module)}</button>` : entry.section === "builtin" ? `<span class="doc-crumb-text">Built-in function</span>` : entry.section === "method" ? `<span class="doc-crumb-text">Array method</span>` : entry.section === "guide" ? `<span class="doc-crumb-text">Guide</span>` : `<span class="doc-crumb-text">Module</span>`;
   const usage =
     entry.section === "module" && entry.module
       ? `<pre class="doc-code"><code>${highlightSolder(`import std.${entry.module}`)}</code></pre>`

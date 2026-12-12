@@ -33,4 +33,44 @@ export const builtinDocs: BuiltinDoc[] = [
   entry("str", 'str("TEXT"): num', "Packs up to six ASCII characters into one number for displays that show text.\n\n```solder\nfn main() { self.Setting <- str(\"HELLO\") }\n```"),
 ];
 
-export const builtinDoc = (name: string): BuiltinDoc | undefined => builtinDocs.find((b) => b.name === name);
+
+export const arrayMethodDocs: BuiltinDoc[] = [
+  entry("length", "xs.length: num", "The number of elements. After `filter` it counts only the elements that passed.\n\n```solder\n[4, 5, 6].length // => 3\n[4, 5, 6].filter(fn(x) => x > 4).length // => 2\n```"),
+  entry("map", "xs.map(f: fn(x) or fn(x, index)): array", "Applies `f` to every element and returns the results. If `f` takes two parameters, the second is the element's index.\n\n```solder\n[1, 2, 3].map(fn(x) => x * 10).sum() // => 60\n[5, 5, 5].map(fn(x, i) => x * i).sum() // => 15\n```"),
+  entry("filter", "xs.filter(p: fn(x) -> bool): array", "Keeps the elements for which `p` is true. The array keeps its slots and remembers which elements passed, so filtering never needs memory; reductions like `sum`, `count` and `average` only see the kept elements.\n\n```solder\n[1, 2, 3, 4].filter(fn(x) => x % 2 == 0).sum() // => 6\n```"),
+  entry("forEach", "xs.forEach(f: fn(x)): ()", "Runs `f` for every element, for example to write to a list of devices.\n\n```solder\ndevice a: WallLight at d0\ndevice b: WallLight at d1\nfn main() {\n  [a, b].forEach(fn(light) => { light.On <- true })\n}\n```"),
+  entry("fold", "xs.fold(initial, f: fn(acc, x) -> acc): acc", "Combines all elements into one value, starting from `initial`. The accumulator can be any value, also a tuple or a struct.\n\n```solder\n[1, 2, 3].fold(100, fn(acc, x) => acc - x) // => 94\n```"),
+  entry("reduce", "xs.reduce(f: fn(a, b) -> a): a", "Like `fold`, but starts with the first element. Needs a non-empty, unfiltered array.\n\n```solder\n[2, 3, 4].reduce(fn(a, b) => a * b) // => 24\n```"),
+  entry("sum", "xs.sum(): num", "The sum of all (kept) elements. 0 for an empty array.\n\n```solder\n[1, 2, 3].sum() // => 6\n```"),
+  entry("product", "xs.product(): num", "The product of all (kept) elements. 1 for an empty array.\n\n```solder\n[2, 3, 4].product() // => 24\n```"),
+  entry("min", "xs.min(): num", "The smallest element. Infinity if nothing is left after a filter.\n\n```solder\n[3, 9, 1].min() // => 1\n```"),
+  entry("max", "xs.max(): num", "The largest element. Minus infinity if nothing is left after a filter.\n\n```solder\n[3, 9, 1].max() // => 9\n```"),
+  entry("average", "xs.average(): num", "The mean of the (kept) elements. `nan` if none are left.\n\n```solder\n[2, 4, 9].average() // => 5\n```"),
+  entry("count", "xs.count(p?: fn(x) -> bool): num", "The number of elements, or of the elements for which `p` is true.\n\n```solder\n[5, 6, 7, 8].count(fn(x) => x > 6) // => 2\n```"),
+  entry("any", "xs.any(p?: fn(x) -> bool): bool", "Whether `p` holds for at least one element. Without `p`: whether any element is left.\n\n```solder\n[1, 2, 3].any(fn(x) => x > 2) // => true\n```"),
+  entry("all", "xs.all(p?: fn(x) -> bool): bool", "Whether `p` holds for every element. True for an empty array.\n\n```solder\n[1, 2, 3].all(fn(x) => x > 0) // => true\n```"),
+  entry("none", "xs.none(p?: fn(x) -> bool): bool", "Whether `p` holds for no element.\n\n```solder\n[1, 2, 3].none(fn(x) => x > 5) // => true\n```"),
+  entry("contains", "xs.contains(value): bool", "Whether an element equals `value`. Works for numbers, enums and devices.\n\n```solder\n[4, 8, 15].contains(8) // => true\n```"),
+  entry("indexOf", "xs.indexOf(value): num", "The index of the first element equal to `value`, or -1.\n\n```solder\n[4, 8, 15].indexOf(15) // => 2\n```"),
+  entry("find", "xs.find(p: fn(x) -> bool, default): x", "The first element for which `p` is true, or `default`.\n\n```solder\n[4, 8, 15].find(fn(x) => x > 5, 0) // => 8\n```"),
+  entry("first", "xs.first(default?): x", "The first element. After a filter, the first kept element; then a default is required.\n\n```solder\n[4, 8, 15].first() // => 4\n[4, 8, 15].filter(fn(x) => x > 4).first(0) // => 8\n```"),
+  entry("last", "xs.last(default?): x", "The last element. After a filter, the last kept element; then a default is required.\n\n```solder\n[4, 8, 15].last() // => 15\n```"),
+  entry("reverse", "xs.reverse(): array", "The elements in reverse order.\n\n```solder\n[1, 2, 3].reverse()[0] // => 3\n```"),
+  entry("take", "xs.take(n): array", "The first `n` elements. `n` must be known at compile time.\n\n```solder\n[1, 2, 3, 4].take(2).sum() // => 3\n```"),
+  entry("drop", "xs.drop(n): array", "All but the first `n` elements. Together with `append` this makes a shift register for the last readings.\n\n```solder\n[1, 2, 3, 4].drop(1).append(5).sum() // => 14\n```"),
+  entry("append", "xs.append(value): array", "A new array with `value` added at the end.\n\n```solder\n[1, 2].append(3).length // => 3\n```"),
+  entry("prepend", "xs.prepend(value): array", "A new array with `value` added at the front.\n\n```solder\n[1, 2].prepend(0)[0] // => 0\n```"),
+  entry("concat", "xs.concat(ys): array", "Both arrays one after the other.\n\n```solder\n[1, 2].concat([3, 4])[3] // => 4\n```"),
+  entry("set", "xs.set(index, value): array", "A new array with one element replaced. The index may be a runtime value.\n\n```solder\n[1, 2, 3].set(1, 20).sum() // => 24\n```"),
+  entry("zip", "xs.zip(ys): array of (x, y)", "Pairs up elements of two arrays. The result is as long as the shorter one.\n\n```solder\n[1, 2, 3].zip([10, 20, 30]).map(fn(p) => p._0 * p._1).sum() // => 140\n```"),
+  entry("withIndex", "xs.withIndex(): array of (index, x)", "Pairs every element with its index.\n\n```solder\n[7, 8].withIndex()[1]._0 // => 1\n```"),
+  entry("sort", "xs.sort(): array", "The numbers in ascending order, using a sorting network of `min` and `max`. Use `.reverse()` for descending order.\n\n```solder\n[5, 1, 4].sort()[0] // => 1\n```"),
+  entry("index", "xs[i]", "The element at index `i` (counting from 0). A runtime index picks the element without branches; an index outside the array gives the last element.\n\n```solder\n[10, 20, 30][1] // => 20\n```"),
+];
+
+export const arrayFunctionDocs: BuiltinDoc[] = [
+  entry("range", "range(end) or range(start, end, step?): array", "The whole numbers from `start` (default 0) up to, but not including, `end`. The bounds must be known at compile time.\n\n```solder\nrange(5).sum() // => 10\nrange(2, 8, 2).length // => 3\n```"),
+  entry("repeat", "repeat(value, n): array", "An array of `n` copies of `value`, for example the initial state of a history.\n\n```solder\nrepeat(0, 4).length // => 4\n```"),
+];
+
+export const builtinDoc = (name: string): BuiltinDoc | undefined => builtinDocs.find((b) => b.name === name) ?? arrayFunctionDocs.find((b) => b.name === name);

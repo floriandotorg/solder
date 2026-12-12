@@ -1,6 +1,6 @@
 import { deviceTypes, game, housingType, type DeviceInfo } from "../game";
-import { builtinDocs } from "./builtins";
-import { builtinId, docEntry, memberId, moduleId, moduleMembers, stdModuleNames } from "./docindex";
+import { arrayFunctionDocs, arrayMethodDocs, builtinDocs } from "./builtins";
+import { builtinId, docEntry, memberId, methodId, moduleId, moduleMembers, stdModuleNames } from "./docindex";
 
 export type CompletionKind = "keyword" | "type" | "property" | "function" | "enum" | "variant" | "variable" | "constant" | "device" | "module";
 
@@ -8,7 +8,7 @@ export type Completion = { label: string; kind: CompletionKind; detail?: string;
 
 export type CompletionResult = { from: number; options: Completion[] };
 
-const KEYWORDS = ["fn", "let", "match", "if", "else", "enum", "const", "device", "devices", "import", "yield", "sleep", "wait", "halt", "and", "or", "not", "true", "false", "self"];
+const KEYWORDS = ["fn", "let", "match", "if", "else", "enum", "struct", "const", "device", "devices", "import", "yield", "sleep", "wait", "halt", "and", "or", "not", "true", "false", "self"];
 
 const BATCH_MODES = ["avg", "sum", "min", "max"];
 const PINS = ["d0", "d1", "d2", "d3", "d4", "d5", "db"];
@@ -19,6 +19,9 @@ export type Declarations = {
   devices: Map<string, DeviceDecl>;
   modules: Map<string, string>;
   imported: Map<string, { module: string; member: string }>;
+  structs: Map<string, { name: string; type: string }[]>;
+  arrays: Set<string>;
+  structVars: Map<string, string>;
   enums: Map<string, string[]>;
   functions: Map<string, string>;
   constants: string[];
@@ -99,7 +102,52 @@ export const declarations = (source: string): Declarations => {
       imported.set(alias ?? rest, { module, member: rest });
     }
   }
-  return { devices, modules, imported, enums, functions, constants, locals: [...locals] };
+  const structs = new Map<string, { name: string; type: string }[]>();
+  for (const m of text.matchAll(/\bstruct\s+([A-Za-z_]\w*)\s*\{([^}]*)\}?/g)) {
+    const [, name, body] = m;
+    if (name) {
+      structs.set(
+        name,
+        (body ?? "")
+          .split(/[,\n]/)
+          .map((f) => /^\s*([A-Za-z_]\w*)\s*(?::\s*(.+?))?\s*$/.exec(f))
+          .filter((f): f is RegExpExecArray => f !== null)
+          .map((f) => ({ name: f[1] ?? "", type: f[2] ?? "" })),
+      );
+    }
+  }
+  const arrays = new Set<string>();
+  const structVars = new Map<string, string>();
+  for (const m of text.matchAll(/\blet\s+([A-Za-z_]\w*)\s*=\s*([^\n]*)/g)) {
+    const [, name, value] = m;
+    if (!name || value === undefined) {
+      continue;
+    }
+    const constructed = /^([A-Za-z_]\w*)\s*\(/.exec(value)?.[1];
+    if (/^\[/.test(value) || /^(range|repeat)\s*\(/.test(value) || new RegExp(`\\.(${[...ARRAY_RETURNING].join("|")})\\s*\\(`).test(value)) {
+      arrays.add(name);
+    } else if (constructed && structs.has(constructed)) {
+      structVars.set(name, constructed);
+    } else if (/\.with\s*\(/.test(value)) {
+      const base = /^([A-Za-z_]\w*)\.with/.exec(value)?.[1];
+      const struct = base ? structVars.get(base) : undefined;
+      if (struct) {
+        structVars.set(name, struct);
+      }
+    }
+  }
+  for (const m of text.matchAll(/([A-Za-z_]\w*)\s*:\s*(\[|[A-Za-z_]\w*)/g)) {
+    const [, name, type] = m;
+    if (!name || !type) {
+      continue;
+    }
+    if (type === "[") {
+      arrays.add(name);
+    } else if (structs.has(type)) {
+      structVars.set(name, type);
+    }
+  }
+  return { devices, modules, imported, structs, arrays, structVars, enums, functions, constants, locals: [...locals] };
 };
 
 const logicInfo = (name: string): string | undefined => game.logicDescriptions[name];
@@ -109,6 +157,7 @@ const deviceTypeOptions = (): Completion[] =>
 
 const typeOptions = (decls: Declarations): Completion[] => [
   { label: "num", kind: "type", detail: "number" },
+  ...[...decls.structs.keys()].map((label): Completion => ({ label, kind: "type", detail: "struct" })),
   { label: "bool", kind: "type", detail: "true or false" },
   ...[...decls.enums.keys()].map((label): Completion => ({ label, kind: "enum", detail: "enum" })),
   ...Object.keys(game.enums).map((label): Completion => ({ label, kind: "enum", detail: "game enum" })),
@@ -154,11 +203,66 @@ const moduleListCompletions = (): Completion[] =>
     return { label: name, kind: "module", detail: entry?.summary ?? "", info: entry?.markdown, docId: entry?.id };
   });
 
-const builtinCompletions = (): Completion[] => builtinDocs.map((b) => ({ label: b.name, kind: "function", detail: b.signature, info: b.doc, docId: builtinId(b.name) }));
+const builtinCompletions = (): Completion[] => [...builtinDocs, ...arrayFunctionDocs].map((b) => ({ label: b.name, kind: "function", detail: b.signature, info: b.doc, docId: builtinId(b.name) }));
+
+const ARRAY_RETURNING = new Set(["map", "filter", "reverse", "take", "drop", "append", "prepend", "concat", "set", "zip", "withIndex", "sort", "range", "repeat"]);
+
+const arrayMethodCompletions = (): Completion[] =>
+  arrayMethodDocs
+    .filter((d) => d.name !== "index")
+    .map((d) => ({ label: d.name, kind: d.name === "length" ? "property" : "function", detail: d.signature.replace(/^xs\./, ""), info: d.doc, docId: methodId(d.name) }));
+
+const structFieldCompletions = (fields: { name: string; type: string }[]): Completion[] => [
+  ...fields.map((f): Completion => ({ label: f.name, kind: "property", detail: f.type || "field" })),
+  { label: "with", kind: "function", detail: "with(field: value, ...)", info: "A copy with some fields changed, e.g. `p.with(x: 3)`." },
+];
+
+type ValueKind = { k: "array" } | { k: "struct"; name: string };
+
+const expressionKind = (before: string, decls: Declarations): ValueKind | undefined => {
+  const text = before.replace(/\s*\.\s*$/, "");
+  if (text.endsWith("]")) {
+    return { k: "array" };
+  }
+  if (text.endsWith(")")) {
+    let depth = 0;
+    for (let n = text.length - 1; n >= 0; --n) {
+      if (text[n] === ")") {
+        ++depth;
+      } else if (text[n] === "(" && --depth === 0) {
+        const callee = /([A-Za-z_]\w*)\s*$/.exec(text.slice(0, n))?.[1];
+        if (callee && ARRAY_RETURNING.has(callee)) {
+          return { k: "array" };
+        }
+        if (callee && decls.structs.has(callee)) {
+          return { k: "struct", name: callee };
+        }
+        return undefined;
+      }
+    }
+    return undefined;
+  }
+  const name = /([A-Za-z_]\w*)$/.exec(text)?.[1];
+  if (!name) {
+    return undefined;
+  }
+  if (decls.arrays.has(name)) {
+    return { k: "array" };
+  }
+  const struct = decls.structVars.get(name);
+  return struct ? { k: "struct", name: struct } : undefined;
+};
 
 const memberChain = /([A-Za-z_]\w*)((?:\s*\.\s*(?:slot\s*\([^()]*\)|[A-Za-z_]\w*))*)\s*\.\s*$/;
 
 const members = (before: string, after: string, decls: Declarations): Completion[] | undefined => {
+  const kind = expressionKind(before, decls);
+  if (kind?.k === "array") {
+    return arrayMethodCompletions();
+  }
+  if (kind?.k === "struct") {
+    return structFieldCompletions(decls.structs.get(kind.name) ?? []);
+  }
   const m = memberChain.exec(before);
   if (!m?.[1]) {
     return undefined;
@@ -212,6 +316,7 @@ const general = (decls: Declarations): Completion[] => {
     add({ label, kind: "module", detail: `std.${module}`, info: entry?.markdown, docId: entry?.id });
   });
   decls.functions.forEach((detail, label) => add({ label, kind: "function", detail }));
+  decls.structs.forEach((fields, name) => add({ label: name, kind: "type", detail: `struct ${name}(${fields.map((f) => f.name).join(", ")})` }));
   decls.enums.forEach((variants, name) => {
     add({ label: name, kind: "enum", detail: "enum" });
     variants.forEach((label) => add({ label, kind: "variant", detail: name }));

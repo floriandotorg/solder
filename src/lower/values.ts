@@ -1,5 +1,5 @@
 import type { DeviceInfo } from "../game";
-import type { Expr, Param, Span } from "../lang/ast";
+import type { Expr, Param, Span, TypeExpr } from "../lang/ast";
 import type { Block, Operand } from "../ir/ir";
 
 export type Scalar = { k: "num" } | { k: "bool" } | { k: "enum"; name: string };
@@ -16,8 +16,11 @@ export type ModuleScope = {
   file?: string;
   env: Env;
   consts: Map<string, { expr: Expr; scope: ModuleScope }>;
+  structs: Map<string, StructDef>;
   exports: Set<string>;
 };
+
+export type StructDef = { name: string; scope: ModuleScope; fields: { name: string; type?: TypeExpr }[]; span: Span };
 
 export type Env = { vars: Map<string, CVal>; parent?: Env; scope?: ModuleScope };
 
@@ -46,9 +49,19 @@ export type CVal =
   | { k: "enumType"; name: string }
   | { k: "deviceType"; info: DeviceInfo; typeName: string }
   | { k: "builtin"; name: string }
-  | { k: "module"; scope: ModuleScope };
+  | { k: "module"; scope: ModuleScope }
+  | { k: "array"; items: CVal[]; present: Operand[] }
+  | { k: "record"; def: StructDef; fields: CVal[] }
+  | { k: "structType"; def: StructDef }
+  | { k: "method"; receiver: CVal; name: string };
 
-export type Shape = { k: "scalar"; ty: Scalar; index: number } | { k: "static"; value: CVal; key: string } | { k: "tuple"; items: Shape[] } | { k: "unit" };
+export type Shape =
+  | { k: "scalar"; ty: Scalar; index: number }
+  | { k: "static"; value: CVal; key: string }
+  | { k: "tuple"; items: Shape[] }
+  | { k: "array"; items: Shape[]; masked: boolean; present: Shape[] }
+  | { k: "record"; def: StructDef; fields: Shape[] }
+  | { k: "unit" };
 
 export type Cont = { id: number; halt: boolean; join?: Block; shape?: Shape };
 
@@ -80,6 +93,14 @@ export const describeValue = (v: CVal): string => {
       return `builtin ${v.name}`;
     case "module":
       return `module ${v.scope.name}`;
+    case "array":
+      return `array of ${v.items.length}`;
+    case "record":
+      return v.def.name;
+    case "structType":
+      return `struct type ${v.def.name}`;
+    case "method":
+      return `method ${v.name}`;
   }
 };
 
@@ -110,6 +131,8 @@ export const staticKey = (v: CVal): string | undefined => {
       return `builtin:${v.name}`;
     case "module":
       return `module:${v.scope.name}`;
+    case "structType":
+      return `struct:${v.def.scope.name}.${v.def.name}`;
     case "unit":
       return "unit";
     default:

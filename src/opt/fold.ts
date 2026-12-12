@@ -65,6 +65,8 @@ export const booleanVars = (func: Func): Set<number> => {
   return bools;
 };
 
+const sameOperand = (x: Operand | undefined, y: Operand): boolean => x !== undefined && x.k === y.k && (x.k === "c" ? y.k === "c" && Object.is(x.v, y.v) : y.k === "v" && x.id === y.id);
+
 const isConst = (o: Operand | undefined, v: number): boolean => o?.k === "c" && o.v === v;
 
 const VALUE_SET_LIMIT = 12;
@@ -358,6 +360,18 @@ const simplifyOp = (inst: Extract<Inst, { k: "op" }>, ctx: FoldContext): Rewrite
       }
       if (a && isBool(a) && isConst(b, 1) && c && isBool(c)) {
         return op("or", [a, c]);
+      }
+      if (a?.k === "v" && b?.k === "v" && c) {
+        const inner = ctx.defs.get(b.id);
+        if (inner?.op === "select" && sameOperand(inner.args[0], a) && inner.args[1]) {
+          return op("select", [a, inner.args[1], c]);
+        }
+      }
+      if (a?.k === "v" && c?.k === "v" && b) {
+        const inner = ctx.defs.get(c.id);
+        if (inner?.op === "select" && sameOperand(inner.args[0], a) && inner.args[2]) {
+          return op("select", [a, b, inner.args[2]]);
+        }
       }
       return undefined;
     case "and":

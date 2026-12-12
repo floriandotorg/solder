@@ -176,3 +176,34 @@ describe("hover", () => {
     expect(hover("device s: GasSensor at d0\nfn main() { self.Setting <- s.Temp|erature }")?.signature).toBe("GasSensor: read");
   });
 });
+
+describe("arrays and structs in the editor", () => {
+  test("array methods after literals, array variables and array-returning calls", () => {
+    expect(labels("fn main() { [1, 2].| }")).toContain("map");
+    expect(labels("fn main() { let xs = [1, 2]\n  xs.| }")).toContain("filter");
+    expect(labels("fn main() { let xs = range(3)\n  xs.map(fn(x) => x).fil| }")).toContain("filter");
+    expect(labels("fn f(xs: [num]) = xs.su|")).toContain("sum");
+    const map = at("fn main() { [1].| }")?.options.find((o) => o.label === "map");
+    expect(map?.docId).toBe("array.map");
+  });
+
+  test("struct fields after struct variables and constructors", () => {
+    const source = "struct Point { x: num, y: num }\nfn main() { let p = Point(1, 2)\n  p.| }";
+    expect(labels(source)).toEqual(["x", "y", "with"]);
+    expect(labels("struct Point { x: num, y: num }\nfn f(p: Point) = p.|")).toContain("y");
+    expect(labels("struct Point { x: num, y: num }\nfn main() { Point(1, 2).| }")).toContain("x");
+  });
+
+  test("struct names, range and repeat in expressions", () => {
+    const names = labels("struct Point { x: num, y: num }\nfn main() { | }");
+    expect(names).toContain("Point");
+    expect(names).toContain("range");
+    expect(names).toContain("struct");
+  });
+
+  test("hover on array methods", () => {
+    const source = "fn main() { self.Setting <- [1, 2].su|m() }";
+    const offset = source.indexOf("|");
+    expect(hoverAt(source.slice(0, offset) + source.slice(offset + 1), offset)?.docId).toBe("array.sum");
+  });
+});

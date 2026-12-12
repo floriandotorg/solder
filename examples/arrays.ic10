@@ -1,0 +1,41 @@
+move r1 0
+move r0 0
+l r5 d0 Pressure
+l r4 d1 Pressure
+l r3 d2 Pressure
+sgt r6 r5 1
+slt r7 r5 1000
+and r7 r6 r7
+sgt r6 r4 1
+slt r8 r4 1000
+and r8 r6 r8
+sgt r6 r3 1
+slt r9 r3 1000
+and r9 r6 r9
+add r6 r7 r8
+add r6 r6 r9
+select r5 r7 r5 0
+select r4 r8 r4 0
+select r3 r9 r3 0
+add r4 r5 r4
+add r3 r4 r3
+div r3 r3 r6
+bgtz r6 24
+move r3 0
+add r4 sp r1
+add r4 r4 r0
+add r4 r4 r3
+div r4 r4 4
+s d3 Setting r4
+sgt sp sp 50
+sgt r4 r1 50
+and sp sp r4
+sgt r4 r0 50
+and sp sp r4
+sgt r4 r3 50
+and sp sp r4
+sb -1129453144 On sp
+move sp r1
+move r1 r0
+move r0 r3
+j -2
