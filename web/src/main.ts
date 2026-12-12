@@ -152,6 +152,10 @@ const solderCompletions = (context: CompletionContext): CompletionResult | null 
   if (!result) {
     return null;
   }
+  const word = source.slice(result.from, context.pos);
+  if (word && result.options.some((o) => o.label === word) && !result.options.some((o) => o.label !== word && o.label.startsWith(word))) {
+    return null;
+  }
   const typed = result.from < context.pos;
   const triggered = /([.:]|\bat)\s*$/.test(source.slice(Math.max(0, result.from - 8), result.from));
   if (!typed && !triggered && !context.explicit) {

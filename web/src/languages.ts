@@ -4,7 +4,9 @@ import { tags } from "@lezer/highlight";
 const KEYWORDS = new Set(["fn", "let", "match", "if", "else", "enum", "struct", "const", "device", "devices", "import", "as", "yield", "sleep", "wait", "halt", "and", "or", "not", "at", "id", "named", "self"]);
 const BUILTINS = new Set(["abs", "sqrt", "round", "trunc", "ceil", "floor", "exp", "log", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sgn", "min", "max", "clamp", "lerp", "isnan", "approx", "rand", "num", "bits", "hash", "str", "range", "repeat", "num", "bool"]);
 
-type SolderState = { inBlockComment: boolean; afterDot: boolean; afterFn: boolean };
+type SolderState = { inBlockComment: boolean; afterDot: boolean; afterFn: boolean; depth: number; continued: boolean };
+
+const CONTINUATION = new Set(["=", "=>", "<-", "+", "-", "*", "/", "%", "**", "==", "!=", "<", "<=", ">", ">=", "&", "|", "^", "<<", ">>", ">>>", "and", "or", "not"]);
 
 const blockComment = (stream: StringStream, state: SolderState): string => {
   while (!stream.eol()) {
@@ -17,67 +19,90 @@ const blockComment = (stream: StringStream, state: SolderState): string => {
   return "comment";
 };
 
+const trackLevel = (style: string | null, text: string, state: SolderState): void => {
+  if (style === "comment" || text.trim() === "") {
+    return;
+  }
+  if (text === "{" || text === "(" || text === "[") {
+    ++state.depth;
+  } else if (text === "}" || text === ")" || text === "]") {
+    state.depth = Math.max(0, state.depth - 1);
+  }
+  state.continued = style !== "string" && CONTINUATION.has(text);
+};
+
+const solderToken = (stream: StringStream, state: SolderState): string | null => {
+  if (state.inBlockComment) {
+    return blockComment(stream, state);
+  }
+  if (stream.eatSpace()) {
+    return null;
+  }
+  if (stream.match("//")) {
+    stream.skipToEnd();
+    return "comment";
+  }
+  if (stream.match("/*")) {
+    state.inBlockComment = true;
+    return blockComment(stream, state);
+  }
+  const afterDot = state.afterDot;
+  const afterFn = state.afterFn;
+  state.afterDot = false;
+  state.afterFn = false;
+  if (stream.match(/^"[^"]*"?/)) {
+    return "string";
+  }
+  if (stream.match(/^(0x[0-9a-fA-F_]+|0b[01_]+|\d[\d_]*(\.\d[\d_]*)?([eE][-+]?\d+)?)/)) {
+    return "number";
+  }
+  const word = stream.match(/^[A-Za-z_]\w*/);
+  if (word && typeof word !== "boolean") {
+    const text = word[0];
+    if (afterDot) {
+      return "propertyName";
+    }
+    if (text === "fn") {
+      state.afterFn = true;
+      return "keyword";
+    }
+    if (KEYWORDS.has(text)) {
+      return "keyword";
+    }
+    if (text === "true" || text === "false") {
+      return "bool";
+    }
+    if (afterFn) {
+      return "variableName.definition";
+    }
+    if (BUILTINS.has(text)) {
+      return "variableName.standard";
+    }
+    return /^[A-Z]/.test(text) ? "typeName" : "variableName";
+  }
+  if (stream.match(".") && !stream.match(".")) {
+    state.afterDot = true;
+    return "punctuation";
+  }
+  if (stream.match(/^(<-|=>|->|\.\.=|\.\.|==|!=|<=|>=|\*\*|<<|>>>|>>|[-+*/%<>=|&^~!])/)) {
+    return "operator";
+  }
+  stream.next();
+  return "punctuation";
+};
+
 export const solder = StreamLanguage.define<SolderState>({
   name: "solder",
-  startState: () => ({ inBlockComment: false, afterDot: false, afterFn: false }),
+  startState: () => ({ inBlockComment: false, afterDot: false, afterFn: false, depth: 0, continued: false }),
   token: (stream, state) => {
-    if (state.inBlockComment) {
-      return blockComment(stream, state);
-    }
-    if (stream.eatSpace()) {
-      return null;
-    }
-    if (stream.match("//")) {
-      stream.skipToEnd();
-      return "comment";
-    }
-    if (stream.match("/*")) {
-      state.inBlockComment = true;
-      return blockComment(stream, state);
-    }
-    const afterDot = state.afterDot;
-    const afterFn = state.afterFn;
-    state.afterDot = false;
-    state.afterFn = false;
-    if (stream.match(/^"[^"]*"?/)) {
-      return "string";
-    }
-    if (stream.match(/^(0x[0-9a-fA-F_]+|0b[01_]+|\d[\d_]*(\.\d[\d_]*)?([eE][-+]?\d+)?)/)) {
-      return "number";
-    }
-    const word = stream.match(/^[A-Za-z_]\w*/);
-    if (word && typeof word !== "boolean") {
-      const text = word[0];
-      if (afterDot) {
-        return "propertyName";
-      }
-      if (text === "fn") {
-        state.afterFn = true;
-        return "keyword";
-      }
-      if (KEYWORDS.has(text)) {
-        return "keyword";
-      }
-      if (text === "true" || text === "false") {
-        return "bool";
-      }
-      if (afterFn) {
-        return "variableName.definition";
-      }
-      if (BUILTINS.has(text)) {
-        return "variableName.standard";
-      }
-      return /^[A-Z]/.test(text) ? "typeName" : "variableName";
-    }
-    if (stream.match(".") && !stream.match(".")) {
-      state.afterDot = true;
-      return "punctuation";
-    }
-    if (stream.match(/^(<-|=>|->|\.\.=|\.\.|==|!=|<=|>=|\*\*|<<|>>>|>>|[-+*/%<>=|&^~!])/)) {
-      return "operator";
-    }
-    stream.next();
-    return "punctuation";
+    const style = solderToken(stream, state);
+    trackLevel(style, stream.current(), state);
+    return style;
+  },
+  indent: (state, textAfter, context) => {
+    const closing = /^\s*[}\])]/.test(textAfter);
+    const level = Math.max(0, state.depth - (closing ? 1 : 0)) + (state.continued && !closing ? 1 : 0);
+    return level * context.unit;
   },
   languageData: {
     commentTokens: { line: "//", block: { open: "/*", close: "*/" } },
