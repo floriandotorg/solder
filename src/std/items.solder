@@ -1,0 +1,357 @@
+//! Prefab hashes of ores, ingots, ices and other common items, and checks for whole
+//! groups of them. Use these with sorters, vending machines, stackers and slot reads
+//! (`OccupantHash`).
+//!
+//! Every hash is computed from the prefab name at compile time, so the constants cost
+//! nothing.
+//!
+//! ```solder
+//! import std.items
+//!
+//! device sorter: Sorter at d0
+//!
+//! fn main() {
+//!   sorter.Mode <- if items.isOre(sorter.slot(0).OccupantHash) { 2 } else { 1 }
+//!   yield
+//!   main()
+//! }
+//! ```
+
+/// Iron ore.
+///
+/// ```solder
+/// items.IRON_ORE == hash("ItemIronOre") // => true
+/// ```
+const IRON_ORE = hash("ItemIronOre")
+
+/// Copper ore.
+///
+/// ```solder
+/// items.COPPER_ORE == hash("ItemCopperOre") // => true
+/// ```
+const COPPER_ORE = hash("ItemCopperOre")
+
+/// Gold ore.
+///
+/// ```solder
+/// items.GOLD_ORE == hash("ItemGoldOre") // => true
+/// ```
+const GOLD_ORE = hash("ItemGoldOre")
+
+/// Silver ore.
+///
+/// ```solder
+/// items.SILVER_ORE == hash("ItemSilverOre") // => true
+/// ```
+const SILVER_ORE = hash("ItemSilverOre")
+
+/// Lead ore.
+///
+/// ```solder
+/// items.LEAD_ORE == hash("ItemLeadOre") // => true
+/// ```
+const LEAD_ORE = hash("ItemLeadOre")
+
+/// Nickel ore.
+///
+/// ```solder
+/// items.NICKEL_ORE == hash("ItemNickelOre") // => true
+/// ```
+const NICKEL_ORE = hash("ItemNickelOre")
+
+/// Silicon ore.
+///
+/// ```solder
+/// items.SILICON_ORE == hash("ItemSiliconOre") // => true
+/// ```
+const SILICON_ORE = hash("ItemSiliconOre")
+
+/// Cobalt ore.
+///
+/// ```solder
+/// items.COBALT_ORE == hash("ItemCobaltOre") // => true
+/// ```
+const COBALT_ORE = hash("ItemCobaltOre")
+
+/// Uranium ore.
+///
+/// ```solder
+/// items.URANIUM_ORE == hash("ItemUraniumOre") // => true
+/// ```
+const URANIUM_ORE = hash("ItemUraniumOre")
+
+/// Coal ore.
+///
+/// ```solder
+/// items.COAL_ORE == hash("ItemCoalOre") // => true
+/// ```
+const COAL_ORE = hash("ItemCoalOre")
+
+/// Iron ingot.
+///
+/// ```solder
+/// items.IRON_INGOT == hash("ItemIronIngot") // => true
+/// ```
+const IRON_INGOT = hash("ItemIronIngot")
+
+/// Copper ingot.
+///
+/// ```solder
+/// items.COPPER_INGOT == hash("ItemCopperIngot") // => true
+/// ```
+const COPPER_INGOT = hash("ItemCopperIngot")
+
+/// Gold ingot.
+///
+/// ```solder
+/// items.GOLD_INGOT == hash("ItemGoldIngot") // => true
+/// ```
+const GOLD_INGOT = hash("ItemGoldIngot")
+
+/// Silver ingot.
+///
+/// ```solder
+/// items.SILVER_INGOT == hash("ItemSilverIngot") // => true
+/// ```
+const SILVER_INGOT = hash("ItemSilverIngot")
+
+/// Lead ingot.
+///
+/// ```solder
+/// items.LEAD_INGOT == hash("ItemLeadIngot") // => true
+/// ```
+const LEAD_INGOT = hash("ItemLeadIngot")
+
+/// Nickel ingot.
+///
+/// ```solder
+/// items.NICKEL_INGOT == hash("ItemNickelIngot") // => true
+/// ```
+const NICKEL_INGOT = hash("ItemNickelIngot")
+
+/// Silicon ingot.
+///
+/// ```solder
+/// items.SILICON_INGOT == hash("ItemSiliconIngot") // => true
+/// ```
+const SILICON_INGOT = hash("ItemSiliconIngot")
+
+/// Cobalt ingot.
+///
+/// ```solder
+/// items.COBALT_INGOT == hash("ItemCobaltIngot") // => true
+/// ```
+const COBALT_INGOT = hash("ItemCobaltIngot")
+
+/// Steel ingot (iron and coal).
+///
+/// ```solder
+/// items.STEEL_INGOT == hash("ItemSteelIngot") // => true
+/// ```
+const STEEL_INGOT = hash("ItemSteelIngot")
+
+/// Solder ingot (iron and lead).
+///
+/// ```solder
+/// items.SOLDER_INGOT == hash("ItemSolderIngot") // => true
+/// ```
+const SOLDER_INGOT = hash("ItemSolderIngot")
+
+/// Electrum ingot (gold and silver).
+///
+/// ```solder
+/// items.ELECTRUM_INGOT == hash("ItemElectrumIngot") // => true
+/// ```
+const ELECTRUM_INGOT = hash("ItemElectrumIngot")
+
+/// Invar ingot (iron and nickel).
+///
+/// ```solder
+/// items.INVAR_INGOT == hash("ItemInvarIngot") // => true
+/// ```
+const INVAR_INGOT = hash("ItemInvarIngot")
+
+/// Constantan ingot (copper and nickel).
+///
+/// ```solder
+/// items.CONSTANTAN_INGOT == hash("ItemConstantanIngot") // => true
+/// ```
+const CONSTANTAN_INGOT = hash("ItemConstantanIngot")
+
+/// Astroloy ingot.
+///
+/// ```solder
+/// items.ASTROLOY_INGOT == hash("ItemAstroloyIngot") // => true
+/// ```
+const ASTROLOY_INGOT = hash("ItemAstroloyIngot")
+
+/// Hastelloy ingot.
+///
+/// ```solder
+/// items.HASTELLOY_INGOT == hash("ItemHastelloyIngot") // => true
+/// ```
+const HASTELLOY_INGOT = hash("ItemHastelloyIngot")
+
+/// Inconel ingot.
+///
+/// ```solder
+/// items.INCONEL_INGOT == hash("ItemInconelIngot") // => true
+/// ```
+const INCONEL_INGOT = hash("ItemInconelIngot")
+
+/// Stellite ingot.
+///
+/// ```solder
+/// items.STELLITE_INGOT == hash("ItemStelliteIngot") // => true
+/// ```
+const STELLITE_INGOT = hash("ItemStelliteIngot")
+
+/// Waspaloy ingot.
+///
+/// ```solder
+/// items.WASPALOY_INGOT == hash("ItemWaspaloyIngot") // => true
+/// ```
+const WASPALOY_INGOT = hash("ItemWaspaloyIngot")
+
+/// Water ice.
+///
+/// ```solder
+/// items.ICE == hash("ItemIce") // => true
+/// ```
+const ICE = hash("ItemIce")
+
+/// Oxygen ice.
+///
+/// ```solder
+/// items.OXYGEN_ICE == hash("ItemPureIceOxygen") // => true
+/// ```
+const OXYGEN_ICE = hash("ItemPureIceOxygen")
+
+/// Nitrogen ice.
+///
+/// ```solder
+/// items.NITROGEN_ICE == hash("ItemPureIceNitrogen") // => true
+/// ```
+const NITROGEN_ICE = hash("ItemPureIceNitrogen")
+
+/// Carbon dioxide ice.
+///
+/// ```solder
+/// items.CARBON_DIOXIDE_ICE == hash("ItemPureIceCarbonDioxide") // => true
+/// ```
+const CARBON_DIOXIDE_ICE = hash("ItemPureIceCarbonDioxide")
+
+/// Volatiles (methane) ice.
+///
+/// ```solder
+/// items.VOLATILES_ICE == hash("ItemPureIceVolatiles") // => true
+/// ```
+const VOLATILES_ICE = hash("ItemPureIceVolatiles")
+
+/// Pollutant ice.
+///
+/// ```solder
+/// items.POLLUTANT_ICE == hash("ItemPureIcePollutant") // => true
+/// ```
+const POLLUTANT_ICE = hash("ItemPureIcePollutant")
+
+/// Nitrous oxide ice.
+///
+/// ```solder
+/// items.NITROUS_ICE == hash("ItemPureIceNitrous") // => true
+/// ```
+const NITROUS_ICE = hash("ItemPureIceNitrous")
+
+/// Hydrogen ice.
+///
+/// ```solder
+/// items.HYDROGEN_ICE == hash("ItemPureIceHydrogen") // => true
+/// ```
+const HYDROGEN_ICE = hash("ItemPureIceHydrogen")
+
+/// Charcoal.
+///
+/// ```solder
+/// items.CHARCOAL == hash("ItemCharcoal") // => true
+/// ```
+const CHARCOAL = hash("ItemCharcoal")
+
+/// Biomass.
+///
+/// ```solder
+/// items.BIOMASS == hash("ItemBiomass") // => true
+/// ```
+const BIOMASS = hash("ItemBiomass")
+
+/// Flour.
+///
+/// ```solder
+/// items.FLOUR == hash("ItemFlour") // => true
+/// ```
+const FLOUR = hash("ItemFlour")
+
+/// Whether an item hash is a raw ore (iron, copper, gold, silver, lead, nickel,
+/// silicon, cobalt, uranium or coal).
+///
+/// ```solder
+/// items.isOre(items.GOLD_ORE) // => true
+/// items.isOre(items.GOLD_INGOT) // => false
+/// ```
+fn isOre(h: num): bool = h == IRON_ORE or h == COPPER_ORE or h == GOLD_ORE or h == SILVER_ORE or h == LEAD_ORE or h == NICKEL_ORE or h == SILICON_ORE or h == COBALT_ORE or h == URANIUM_ORE or h == COAL_ORE
+
+/// Whether an item hash is an ingot of a pure metal.
+///
+/// ```solder
+/// items.isPureIngot(items.IRON_INGOT) // => true
+/// items.isPureIngot(items.STEEL_INGOT) // => false
+/// ```
+fn isPureIngot(h: num): bool = h == IRON_INGOT or h == COPPER_INGOT or h == GOLD_INGOT or h == SILVER_INGOT or h == LEAD_INGOT or h == NICKEL_INGOT or h == SILICON_INGOT or h == COBALT_INGOT
+
+/// Whether an item hash is an alloy ingot (steel, solder, electrum, invar, constantan
+/// and the super alloys).
+///
+/// ```solder
+/// items.isAlloy(items.INVAR_INGOT) // => true
+/// ```
+fn isAlloy(h: num): bool = h == STEEL_INGOT or h == SOLDER_INGOT or h == ELECTRUM_INGOT or h == INVAR_INGOT or h == CONSTANTAN_INGOT or h == ASTROLOY_INGOT or h == HASTELLOY_INGOT or h == INCONEL_INGOT or h == STELLITE_INGOT or h == WASPALOY_INGOT
+
+/// Whether an item hash is any ingot.
+///
+/// ```solder
+/// items.isIngot(items.SOLDER_INGOT) // => true
+/// ```
+fn isIngot(h: num): bool = isPureIngot(h) or isAlloy(h)
+
+/// Whether an item hash is ice of any kind.
+///
+/// ```solder
+/// items.isIce(items.OXYGEN_ICE) // => true
+/// items.isIce(items.IRON_ORE) // => false
+/// ```
+fn isIce(h: num): bool = h == ICE or h == OXYGEN_ICE or h == NITROGEN_ICE or h == CARBON_DIOXIDE_ICE or h == VOLATILES_ICE or h == POLLUTANT_ICE or h == NITROUS_ICE or h == HYDROGEN_ICE
+
+/// The ingot a pure ore smelts into, or 0 if the hash is not a smeltable ore.
+///
+/// ```solder
+/// items.ingotOf(items.COPPER_ORE) == items.COPPER_INGOT // => true
+/// ```
+fn ingotOf(ore: num): num = match ore {
+  IRON_ORE => IRON_INGOT,
+  COPPER_ORE => COPPER_INGOT,
+  GOLD_ORE => GOLD_INGOT,
+  SILVER_ORE => SILVER_INGOT,
+  LEAD_ORE => LEAD_INGOT,
+  NICKEL_ORE => NICKEL_INGOT,
+  SILICON_ORE => SILICON_INGOT,
+  COBALT_ORE => COBALT_INGOT,
+  _ => 0,
+}
+
+/// The minimum furnace temperature in K to smelt an ore (at 100 kPa or more), or
+/// `nan` if unknown.
+///
+/// ```solder
+/// items.smeltingTemperature(items.LEAD_ORE) // => 400
+/// items.smeltingTemperature(items.SILICON_ORE) // => 900
+/// ```
+fn smeltingTemperature(ore: num): num = if ore == LEAD_ORE { 400 } else if ore == COPPER_ORE or ore == GOLD_ORE or ore == SILVER_ORE { 600 } else if ore == IRON_ORE or ore == NICKEL_ORE { 800 } else if ore == SILICON_ORE { 900 } else { 0 / 0 }

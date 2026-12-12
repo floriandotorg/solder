@@ -2,7 +2,9 @@ import { deviceTypes, game, housingType, lookupPrefabHash, prefabHash, type Devi
 import { packAscii6, pureOps } from "../ic10/semantics";
 import { CompileError, type Expr, type Item, type MatchArm, type Pattern, type Program, type Span, type Stmt, type TypeExpr } from "../lang/ast";
 import { Func, konst, vref, type Block, type BatchRef, type DeviceRef, type Inst, type Operand } from "../ir/ir";
-import { BOOL, NUM, bindingKey, describeValue, scalarName, staticKey, type CVal, type Cont, type DeviceVal, type Env, type FnLike, type Scalar, type Shape } from "./values";
+import { stdModules } from "../std";
+import { parse } from "../lang/parser";
+import { BOOL, NUM, bindingKey, describeValue, scalarName, scopeOf, staticKey, type CVal, type Cont, type DeviceVal, type Env, type FnLike, type ModuleScope, type Scalar, type Shape } from "./values";
 
 const BOOL_PROPS = new Set(["On", "Open", "Lock", "Activate", "Power", "Error"]);
 const ENUM_PROPS: Record<string, string> = { Color: "Color" };
@@ -59,6 +61,12 @@ const evaluateConstant = (func: Func, entry: number, result: Operand): number | 
   return undefined;
 };
 
+const createScope = (name: string, file?: string): ModuleScope => {
+  const scope: ModuleScope = { name, file, env: { vars: new Map() }, consts: new Map(), exports: new Set() };
+  scope.env.scope = scope;
+  return scope;
+};
+
 type UserEnum = { name: string; variants: Map<string, number> };
 
 export type EnumEncoding = Map<string, Map<string, number>>;
@@ -76,12 +84,13 @@ export const lowerProgram = (program: Program, encoding?: EnumEncoding): LowerRe
 class Lowerer {
   private readonly func = new Func();
   private cur: Block | undefined;
-  private readonly globals: Env = { vars: new Map() };
+  private readonly mainScope: ModuleScope = createScope("program");
+  private readonly globals: Env = this.mainScope.env;
+  private readonly modules = new Map<string, ModuleScope | "loading">();
   private readonly enums = new Map<string, UserEnum>();
   private readonly bareVariants = new Map<string, { enumName: string; value: number }[]>();
-  private readonly consts = new Map<string, Expr>();
-  private readonly constCache = new Map<string, CVal>();
-  private readonly constActive = new Set<string>();
+  private readonly constCache = new Map<Expr, Extract<CVal, { k: "scalar" }>>();
+  private readonly constActive = new Set<Expr>();
   private readonly memo = new Map<string, { entry: Block; params: number }>();
   private readonly active = new Map<number, number>();
   private readonly devices: DeviceVal[] = [];
@@ -100,7 +109,7 @@ class Lowerer {
 
   run(): LowerResult {
     for (const item of this.program.items) {
-      this.declare(item);
+      this.declare(item, this.mainScope);
     }
     const main = this.globals.vars.get("main");
     if (!main || main.k !== "fn") {
@@ -120,10 +129,19 @@ class Lowerer {
     return { func: this.func, devices: this.devices, presenceChecked: this.presenceChecked, enums, observedEnums: this.observedEnums };
   }
 
-  private declare(item: Item): void {
-    if (this.globals.vars.has(item.name) || this.consts.has(item.name) || this.enums.has(item.name)) {
+  private declare(item: Item, scope: ModuleScope): void {
+    if (item.k === "import") {
+      this.declareImport(item, scope);
+      return;
+    }
+    const isMain = scope === this.mainScope;
+    if (scope.exports.has(item.name) || scope.env.vars.has(item.name) || scope.consts.has(item.name) || (isMain && this.enums.has(item.name))) {
       throw new CompileError(`'${item.name}' is declared twice`, item.span);
     }
+    if (!isMain && (item.k === "enum" || item.k === "device")) {
+      throw new CompileError(`library modules cannot declare ${item.k === "enum" ? "enums" : "devices"}`, item.span);
+    }
+    scope.exports.add(item.name);
     switch (item.k) {
       case "enum": {
         const variants = new Map<string, number>();
@@ -138,10 +156,10 @@ class Lowerer {
         return;
       }
       case "const":
-        this.consts.set(item.name, item.value);
+        scope.consts.set(item.name, { expr: item.value, scope });
         return;
       case "fn":
-        this.globals.vars.set(item.name, { k: "fn", decl: item, env: this.globals, id: this.fnId(item) });
+        scope.env.vars.set(item.name, { k: "fn", decl: item, env: scope.env, id: this.fnId(item) });
         return;
       case "device": {
         const info = this.deviceType(item.type, item.span);
@@ -170,6 +188,85 @@ class Lowerer {
     }
   }
 
+  private declareImport(item: Extract<Item, { k: "import" }>, scope: ModuleScope): void {
+    const [root, moduleName, member, ...rest] = item.path;
+    if (root === "std" && moduleName !== undefined && member !== undefined && rest.length === 0 && item.names === undefined) {
+      this.declareImport({ k: "import", path: [root, moduleName], names: [{ name: member, alias: item.alias, span: item.span }], span: item.span }, scope);
+      return;
+    }
+    const module = this.loadModule(item.path, item.span);
+    const bind = (name: string, span: Span, value: () => void): void => {
+      if (scope.env.vars.has(name) || scope.consts.has(name) || scope.exports.has(name)) {
+        throw new CompileError(`'${name}' is declared twice`, span);
+      }
+      value();
+    };
+    const importMember = (member: string, as: string, span: Span): void => {
+      const fn = module.exports.has(member) ? module.env.vars.get(member) : undefined;
+      const constant = module.exports.has(member) ? module.consts.get(member) : undefined;
+      if (!fn && !constant) {
+        throw new CompileError(this.missingMember(module, member), span);
+      }
+      bind(as, span, () => {
+        if (fn) {
+          scope.env.vars.set(as, fn);
+        } else if (constant) {
+          scope.consts.set(as, constant);
+        }
+      });
+    };
+    if (item.names === "all") {
+      for (const member of module.exports) {
+        importMember(member, member, item.span);
+      }
+      return;
+    }
+    if (item.names) {
+      for (const name of item.names) {
+        importMember(name.name, name.alias ?? name.name, name.span);
+      }
+      return;
+    }
+    const alias = item.alias ?? item.path[item.path.length - 1] ?? module.name;
+    bind(alias, item.span, () => scope.env.vars.set(alias, { k: "module", scope: module }));
+  }
+
+  private missingMember(module: ModuleScope, member: string): string {
+    const lower = member.toLowerCase();
+    const suggestions = [...module.exports]
+      .map((k) => ({ k, d: k.toLowerCase().includes(lower) ? 0 : editDistance(k.toLowerCase(), lower) }))
+      .filter((x) => x.d <= Math.max(2, Math.floor(member.length / 3)))
+      .sort((a, b) => a.d - b.d)
+      .slice(0, 3)
+      .map((x) => x.k);
+    return `${module.name} has no member '${member}'${suggestions.length ? `, did you mean ${suggestions.join(", ")}?` : ""}`;
+  }
+
+  private loadModule(path: string[], span: Span): ModuleScope {
+    const name = path.join(".");
+    const cached = this.modules.get(name);
+    if (cached === "loading") {
+      throw new CompileError(`module ${name} imports itself`, span);
+    }
+    if (cached) {
+      return cached;
+    }
+    const [root, member, ...rest] = path;
+    const source = root === "std" && member !== undefined && rest.length === 0 ? stdModules[member] : undefined;
+    if (source === undefined) {
+      const known = Object.keys(stdModules).map((m) => `std.${m}`);
+      throw new CompileError(`unknown module '${name}' (available: ${known.join(", ")})`, span);
+    }
+    this.modules.set(name, "loading");
+    const file = `std/${member}.solder`;
+    const scope = createScope(name, file);
+    for (const item of parse(source, file).items) {
+      this.declare(item, scope);
+    }
+    this.modules.set(name, scope);
+    return scope;
+  }
+
   private fnId(key: object): number {
     const existing = this.fnIds.get(key);
     if (existing !== undefined) {
@@ -195,12 +292,12 @@ class Lowerer {
     return info;
   }
 
-  private constScalar(expr: Expr, span: Span): Extract<CVal, { k: "scalar" }> {
+  private constScalar(expr: Expr, span: Span, env: Env = this.globals): Extract<CVal, { k: "scalar" }> {
     const saved = this.cur;
     const existing = new Set(this.func.blocks.keys());
     const scratch = this.func.newBlock();
     this.cur = scratch;
-    const v = this.value(expr, this.globals);
+    const v = this.value(expr, env);
     const value = v.k === "scalar" ? (v.op.k === "c" ? v.op.v : evaluateConstant(this.func, scratch.id, v.op)) : undefined;
     for (const id of [...this.func.blocks.keys()]) {
       if (!existing.has(id)) {
@@ -260,20 +357,9 @@ class Lowerer {
     if (local) {
       return local;
     }
-    const constant = this.consts.get(name);
+    const constant = scopeOf(env).consts.get(name);
     if (constant) {
-      const cached = this.constCache.get(name);
-      if (cached) {
-        return cached;
-      }
-      if (this.constActive.has(name)) {
-        throw new CompileError(`constant '${name}' refers to itself`, span);
-      }
-      this.constActive.add(name);
-      const result = this.constScalar(constant, constant.span);
-      this.constActive.delete(name);
-      this.constCache.set(name, result);
-      return result;
+      return this.constant(name, constant.expr, constant.scope, span);
     }
     if (name === "self") {
       return { k: "device", info: housingType(), typeName: "CircuitHousing", binding: { k: "self" }, label: "self" };
@@ -297,6 +383,38 @@ class Lowerer {
       return { k: "deviceType", info, typeName: name };
     }
     throw new CompileError(`unknown name '${name}'`, span);
+  }
+
+  private constant(name: string, expr: Expr, scope: ModuleScope, span: Span): Extract<CVal, { k: "scalar" }> {
+    const cached = this.constCache.get(expr);
+    if (cached) {
+      return cached;
+    }
+    if (this.constActive.has(expr)) {
+      throw new CompileError(`constant '${name}' refers to itself`, span);
+    }
+    this.constActive.add(expr);
+    try {
+      const result = this.constScalar(expr, expr.span, scope.env);
+      this.constCache.set(expr, result);
+      return result;
+    } finally {
+      this.constActive.delete(expr);
+    }
+  }
+
+  private moduleMember(module: ModuleScope, name: string, span: Span): CVal {
+    if (module.exports.has(name)) {
+      const fn = module.env.vars.get(name);
+      if (fn) {
+        return fn;
+      }
+      const constant = module.consts.get(name);
+      if (constant) {
+        return this.constant(name, constant.expr, constant.scope, span);
+      }
+    }
+    throw new CompileError(this.missingMember(module, name), span);
   }
 
   private enumVariant(enumName: string, variant: string, span: Span): number {
@@ -385,6 +503,8 @@ class Lowerer {
     switch (target.k) {
       case "enumType":
         return { k: "scalar", ty: { k: "enum", name: target.name }, op: konst(this.enumVariant(target.name, name, span)) };
+      case "module":
+        return this.moduleMember(target.scope, name, span);
       case "deviceType":
         if (name === "hash") {
           return { k: "scalar", ty: NUM, op: konst(target.info.hash) };
@@ -539,12 +659,28 @@ class Lowerer {
     if (args.some((a) => a.k === "never")) {
       return { k: "never" };
     }
+    const calleeScope = scopeOf(callee.env);
+    const callerFile = scopeOf(env).file;
+    const invoke = (cont: Cont): void => {
+      if (calleeScope.file === undefined || calleeScope.file === callerFile) {
+        this.callFunction(callee, args, cont, expr.span);
+        return;
+      }
+      try {
+        this.callFunction(callee, args, cont, expr.span);
+      } catch (e) {
+        if (e instanceof CompileError && e.span?.file !== callerFile) {
+          throw new CompileError(`in ${calleeScope.name}.${callee.decl.name}: ${e.message}`, expr.span);
+        }
+        throw e;
+      }
+    };
     if (tail) {
-      this.callFunction(callee, args, tail, expr.span);
+      invoke(tail);
       return { k: "never" };
     }
     const cont = this.newCont();
-    this.callFunction(callee, args, cont, expr.span);
+    invoke(cont);
     return this.resume(cont);
   }
 
@@ -620,6 +756,24 @@ class Lowerer {
     }
   }
 
+  private checkFunctionType(type: Extract<TypeExpr, { k: "fn" }>, value: CVal, what: string): void {
+    const arity = type.params.length;
+    if (value.k === "builtin") {
+      const fixed = UNARY_BUILTINS.has(value.name) ? 1 : BINARY_BUILTINS.has(value.name) ? 2 : TERNARY_BUILTINS.has(value.name) ? 3 : undefined;
+      if (fixed !== undefined && fixed !== arity) {
+        throw new CompileError(`${what} must take ${arity} argument${arity === 1 ? "" : "s"}, but ${value.name} takes ${fixed}`, type.span);
+      }
+      return;
+    }
+    if (value.k !== "fn") {
+      throw new CompileError(`${what} must be a function, found ${describeValue(value)}`, type.span);
+    }
+    const required = value.decl.params.filter((p) => !p.init).length;
+    if (arity < required || arity > value.decl.params.length) {
+      throw new CompileError(`${what} must take ${arity} argument${arity === 1 ? "" : "s"}, but ${value.decl.name} takes ${required === value.decl.params.length ? required : `${required} to ${value.decl.params.length}`}`, type.span);
+    }
+  }
+
   private checkType(type: TypeExpr, value: CVal, what: string): void {
     if (value.k === "never") {
       return;
@@ -634,6 +788,10 @@ class Lowerer {
           this.checkType(t, item, what);
         }
       });
+      return;
+    }
+    if (type.k === "fn") {
+      this.checkFunctionType(type, value, what);
       return;
     }
     const name = type.name;
@@ -656,7 +814,7 @@ class Lowerer {
       return;
     }
     if (name === "fn") {
-      if (value.k !== "fn") {
+      if (value.k !== "fn" && value.k !== "builtin") {
         throw new CompileError(`${what} must be a function, found ${describeValue(value)}`, type.span);
       }
       return;
@@ -929,7 +1087,7 @@ class Lowerer {
     if (subject.k === "never") {
       return subject;
     }
-    this.checkExhaustive(subject, expr.arms, expr.span);
+    this.checkExhaustive(subject, expr.arms, expr.span, env);
     const cont = tail ?? this.newCont();
     expr.arms.forEach((arm, n) => {
       if (!this.cur) {
@@ -970,9 +1128,9 @@ class Lowerer {
     throw new CompileError("guards with function calls are not supported on non-trivial patterns", arm.span);
   }
 
-  private checkExhaustive(subject: CVal, arms: MatchArm[], span: Span): void {
+  private checkExhaustive(subject: CVal, arms: MatchArm[], span: Span, env: Env): void {
     const unguarded = arms.filter((a) => !a.guard).map((a) => a.pattern);
-    const irrefutable = (p: Pattern): boolean => p.k === "wild" || (p.k === "name" && !this.isVariantName(p.name, subject)) || (p.k === "or" && p.alts.some(irrefutable)) || (p.k === "tuple" && p.items.every(irrefutable));
+    const irrefutable = (p: Pattern): boolean => p.k === "wild" || (p.k === "name" && !this.isVariantName(p.name, subject) && !this.constantPattern(p.name, env)) || (p.k === "or" && p.alts.some(irrefutable)) || (p.k === "tuple" && p.items.every(irrefutable));
     if (unguarded.some(irrefutable)) {
       return;
     }
@@ -1012,6 +1170,10 @@ class Lowerer {
     throw new CompileError("match is not exhaustive, add a '_ =>' arm", span);
   }
 
+  private constantPattern(name: string, env: Env): { expr: Expr; scope: ModuleScope } | undefined {
+    return this.lookup(env, name) ? undefined : scopeOf(env).consts.get(name);
+  }
+
   private isVariantName(name: string, subject: CVal): boolean {
     if (subject.k !== "scalar" || subject.ty.k !== "enum") {
       return false;
@@ -1028,6 +1190,16 @@ class Lowerer {
       case "name":
         if (this.isVariantName(pattern.name, subject) && subject.k === "scalar" && subject.ty.k === "enum") {
           return this.op("seq", [subject.op, konst(this.enumVariant(subject.ty.name, pattern.name, pattern.span))]);
+        }
+        {
+          const constant = this.constantPattern(pattern.name, scope);
+          if (constant) {
+            const value = this.constant(pattern.name, constant.expr, constant.scope, pattern.span);
+            if (subject.k !== "scalar" || subject.ty.k !== value.ty.k) {
+              throw new CompileError(`constant pattern ${pattern.name} does not match ${describeValue(subject)}`, pattern.span);
+            }
+            return this.op("seq", [subject.op, value.op]);
+          }
         }
         scope.vars.set(pattern.name, subject);
         return konst(1);

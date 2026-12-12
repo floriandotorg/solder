@@ -11,7 +11,26 @@ export type Binding = { k: "pin"; pin: number } | { k: "self" } | { k: "ref"; id
 
 export type DeviceVal = { k: "device"; info: DeviceInfo; typeName: string; binding: Binding; label: string };
 
-export type Env = { vars: Map<string, CVal>; parent?: Env };
+export type ModuleScope = {
+  name: string;
+  file?: string;
+  env: Env;
+  consts: Map<string, { expr: Expr; scope: ModuleScope }>;
+  exports: Set<string>;
+};
+
+export type Env = { vars: Map<string, CVal>; parent?: Env; scope?: ModuleScope };
+
+export const scopeOf = (env: Env): ModuleScope => {
+  let root = env;
+  while (root.parent) {
+    root = root.parent;
+  }
+  if (!root.scope) {
+    throw new Error("environment without module scope");
+  }
+  return root.scope;
+};
 
 export type FnLike = { name: string; params: Param[]; body: Expr; span: Span };
 
@@ -26,7 +45,8 @@ export type CVal =
   | { k: "batchProp"; dev: DeviceVal; prop: string; slot?: Operand }
   | { k: "enumType"; name: string }
   | { k: "deviceType"; info: DeviceInfo; typeName: string }
-  | { k: "builtin"; name: string };
+  | { k: "builtin"; name: string }
+  | { k: "module"; scope: ModuleScope };
 
 export type Shape = { k: "scalar"; ty: Scalar; index: number } | { k: "static"; value: CVal; key: string } | { k: "tuple"; items: Shape[] } | { k: "unit" };
 
@@ -58,6 +78,8 @@ export const describeValue = (v: CVal): string => {
       return `device type ${v.typeName}`;
     case "builtin":
       return `builtin ${v.name}`;
+    case "module":
+      return `module ${v.scope.name}`;
   }
 };
 
@@ -86,6 +108,8 @@ export const staticKey = (v: CVal): string | undefined => {
       return `type:${v.typeName}`;
     case "builtin":
       return `builtin:${v.name}`;
+    case "module":
+      return `module:${v.scope.name}`;
     case "unit":
       return "unit";
     default:

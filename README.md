@@ -156,6 +156,60 @@ Statements in blocks: `let`, assignments to devices (`<-`), `yield` (wait one ti
 
 Built-in functions: `abs sqrt round trunc ceil floor exp log sin cos tan asin acos atan atan2 pow sgn min max clamp lerp isnan approx rand num bits hash str`. Operators: `+ - * / % **`, comparisons, `and or not`, bitwise `& | ^ ~ << >> >>>`.
 
+A constant used as a `match` pattern is compared by value instead of binding a new name, so `match h { IRON_ORE => ..., _ => ... }` works as expected.
+
+### Functions as parameters
+
+Functions are values. Pass named functions, lambdas, built-ins or library functions to other functions, and return functions from functions. A parameter can declare a function type; the compiler then checks the number of arguments:
+
+```solder
+import std.math
+
+fn apply(f: fn(num) -> num, x: num): num = f(x)
+fn compose(f: fn(num) -> num, g: fn(num) -> num) = fn(x) => f(g(x))
+fn double(x: num) = x * 2
+
+fn main() {
+  let inc = fn(v) => v + 1
+  self.Setting <- apply(double, 3) + apply(sqrt, 16) + apply(math.sq, 3) + compose(double, inc)(4)
+}
+```
+
+Everything is inlined, so higher-order code compiles to the same IC10 as if you had written the calls out by hand. This example becomes a single `s db Setting 29`.
+
+### Standard library
+
+The standard library is written in Solder itself (`src/std/*.solder`) and imported with `import`:
+
+```solder
+import std.math                      // use as math.hypot(3, 4)
+import std.temperature as t          // use as t.toCelsius(k)
+import std.atmos.isBreathable        // one name, unqualified
+import std.control.{latch, smooth}   // several names
+import std.time.*                    // everything
+```
+
+Library functions are inlined where you call them, so an import costs no lines and constant arguments are folded away at compile time.
+
+| Module | Contents |
+|---|---|
+| `std.math` | Constants (`PI`, `E`, `DEG`, ...), roots, logarithms, hyperbolic and degree-based trigonometry, angle wrapping, interpolation (`remap`, `smoothstep`, ...), rounding to steps, `median3`, integer functions (`gcd`, `factorial`, `isPrime`, ...), 2D vectors |
+| `std.temperature` | Kelvin, Celsius, Fahrenheit and Rankine conversion; the game's limits for lungs, suits and water |
+| `std.atmos` | Pressure units, the ideal gas law with the game's gas constant, partial pressures, breathability and toxin checks for a gas sensor, specific heats, and the game's phase change curves for every gas |
+| `std.time` | Ticks and seconds, periodic counters, blink patterns, `waitTicks`, `waitSeconds` |
+| `std.control` | Hysteresis for heating and cooling, dead bands, edge detection, latches, smoothing, rate limiting, P and PID controllers |
+| `std.power` | Battery capacities, per-tick and watt units, charge ratio of a battery or a whole network, runtime estimates, backup generator logic |
+| `std.solar` | Panel angle ranges, aiming and sun tracking with calibration offsets, total output |
+| `std.plants` | The game's temperature, pressure, light and gas requirements for crops, air checks, grow light schedules |
+| `std.items` | Prefab hashes of ores, ingots, alloys and ices, group checks (`isOre`, `isAlloy`, ...), ingot and smelting temperature for an ore |
+| `std.color` | Colors from states and levels (`status`, `traffic`, `level`, `heat`, `rainbow`) |
+| `std.bitwise` | Single bits, bit fields, packing two values into one number |
+| `std.random` | Ranges, whole numbers, chances, coin flips, jitter, random colors |
+
+The game constants (gas constant 8.3144, phase change coefficients, survival limits, plant requirements, battery capacities, pipe limits) were read from the decompiled game code of version 0.2.6429.27802.
+
+Every function has an article with examples in the website's docs panel. Every example that shows a result (`math.hypot(3, 4) // => 5`) is executed by the test suite, and every example program is compiled.
+
 ### Semantics
 
 * Every write is executed as often as it appears in the program. The compiler never merges writes across ticks, because players or other chips might change values in between.
@@ -186,7 +240,8 @@ Result: 1177 devices with exact read and write permissions, 783 items with hashe
 | `src/backend` | Instruction selection, register allocation, layout, peephole, output |
 | `src/ic10` | Exact IC10 emulator, rebuilt from the decompiled game code |
 | `src/interp` | IR interpreter (reference semantics) and differential fuzzing harness |
-| `src/service` | Language service for the editor: autocompletion from the game data, error positions |
+| `src/std` | The standard library in Solder (`*.solder`), its doc catalog, and the generated source bundle (`bun run std` regenerates it) |
+| `src/service` | Language service for the editor: autocompletion, hover documentation, doc index, error positions |
 | `web` | Website: CodeMirror editor, compiler in a web worker, IC10 view with copy button |
 | `bench` | Benchmark programs, hand-optimized reference solutions, runner |
 | `tools` | Game data extraction, pass bisection |
@@ -197,7 +252,8 @@ Result: 1177 devices with exact read and write permissions, 783 items with hashe
 * `tests/machine.test.ts`: the emulator against known game semantics.
 * `tests/equivalence.test.ts`: every example and benchmark is compiled and fuzzed tick by tick against the IR interpreter (random sensor values, edge values around program constants).
 * `tests/passes.test.ts`: every single optimization pass and search transformation is checked on its own against the reference semantics.
-* `tests/service.test.ts`: the editor's autocompletion and error positions.
+* `tests/service.test.ts`: the editor's autocompletion, hover and error positions.
+* `tests/std.test.ts`: doc tests. Every result shown in a library or built-in example is checked, every example program compiles, every hashed prefab exists in the game, and the generated library bundle is up to date.
 * `bun tools/bisect.ts file.solder` finds the pass that changes a program's behavior.
 
 ## Website
@@ -205,7 +261,8 @@ Result: 1177 devices with exact read and write permissions, 783 items with hashe
 `bun run dev` starts the site locally, `bun run build` writes it to `dist/`. The compiler runs unchanged in the browser, in a web worker:
 
 * While you type, a quick draft appears after about 0.1 seconds (narrow search, no enum encoding search), followed by the fully optimized result. New input cancels a running optimization.
-* Autocompletion knows every device type and offers, per device, only the properties its type can read or write. To the left of `<-` it offers only writable ones. It also completes enum variants, batch modes, slot properties, functions and local names. `Ctrl+Space` opens it at any time.
+* Autocompletion knows every device type and offers, per device, only the properties its type can read or write. To the left of `<-` it offers only writable ones. It also completes imports, library modules and their members (with signature and documentation), enum variants, batch modes, slot properties, functions and local names. `Ctrl+Space` opens it at any time.
+* Hovering over a library function, module, built-in, device type or device property shows its documentation. F1 opens the full article for the name under the cursor, and the Docs button opens a searchable reference of the whole standard library and all built-ins.
 * Errors are underlined in the editor. Clicking the message at the bottom jumps to the location.
 * The grid above the output shows the 128 lines of an IC. Output line numbers start at 0, as in the game.
 * "Copy link" packs the source code, compressed, into the URL. Without a link, the site remembers the last state in the browser.

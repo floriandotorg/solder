@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { completeAt } from "../src/service/completions";
 import { diagnose } from "../src/service/diagnostics";
+import { hoverAt } from "../src/service/hover";
 
 const at = (source: string) => {
   const offset = source.indexOf("|");
@@ -114,5 +115,64 @@ describe("diagnostics", () => {
 
   test("valid programs have no diagnostics", () => {
     expect(diagnose(`${program}fn main() { yield\n main() }`)).toEqual([]);
+  });
+});
+
+describe("standard library in the editor", () => {
+  test("module names after import std.", () => {
+    const options = at("import std.|")?.options ?? [];
+    expect(options.map((o) => o.label)).toContain("math");
+    expect(options.find((o) => o.label === "atmos")?.info).toContain("ideal gas");
+  });
+
+  test("members after import std.module.", () => {
+    expect(labels("import std.math.hy|")).toContain("hypot");
+    expect(labels("import std.math.{sq, hy|")).toContain("hypot");
+  });
+
+  test("members of an imported module carry signature and documentation", () => {
+    const options = at("import std.temperature as t\nfn main() { t.| }")?.options ?? [];
+    const toCelsius = options.find((o) => o.label === "toCelsius");
+    expect(toCelsius?.detail).toBe("toCelsius(kelvin: num): num");
+    expect(toCelsius?.docId).toBe("std.temperature.toCelsius");
+    expect(toCelsius?.info).toContain("Converts kelvin");
+  });
+
+  test("unqualified imports and module aliases appear in expressions", () => {
+    const names = labels("import std.math.{hypot as h}\nimport std.atmos\nimport std.time.*\nfn main() { | }");
+    expect(names).toContain("h");
+    expect(names).toContain("atmos");
+    expect(names).toContain("blink");
+  });
+
+  test("built-ins carry documentation", () => {
+    const options = at("fn main() { cla| }")?.options ?? [];
+    expect(options.find((o) => o.label === "clamp")?.docId).toBe("builtin.clamp");
+  });
+});
+
+describe("hover", () => {
+  const hover = (source: string) => {
+    const offset = source.indexOf("|");
+    return hoverAt(source.slice(0, offset) + source.slice(offset + 1), offset);
+  };
+
+  test("qualified library functions", () => {
+    const h = hover("import std.math\nfn main() { self.Setting <- math.hy|pot(3, 4) }");
+    expect(h?.title).toBe("math.hypot");
+    expect(h?.signature).toBe("fn hypot(a: num, b: num): num");
+    expect(h?.docId).toBe("std.math.hypot");
+  });
+
+  test("modules, imported names and import lines", () => {
+    expect(hover("import std.at|mos\nfn main() { }")?.docId).toBe("std.atmos");
+    expect(hover("import std.math.{hypot as h}\nfn main() { self.Setting <- |h(3, 4) }")?.docId).toBe("std.math.hypot");
+    expect(hover("import std.math\nfn main() { self.Setting <- ma|th.PI }")?.docId).toBe("std.math");
+  });
+
+  test("built-ins, device types and device properties", () => {
+    expect(hover("fn main() { self.Setting <- cl|amp(1, 2, 3) }")?.docId).toBe("builtin.clamp");
+    expect(hover("device s: GasSen|sor at d0\nfn main() { }")?.signature).toBe("Gas Sensor");
+    expect(hover("device s: GasSensor at d0\nfn main() { self.Setting <- s.Temp|erature }")?.signature).toBe("GasSensor: read");
   });
 });

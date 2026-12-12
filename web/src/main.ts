@@ -8,11 +8,14 @@ import { bracketMatching, indentOnInput, indentUnit } from "@codemirror/language
 import { lintGutter, setDiagnostics } from "@codemirror/lint";
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
 import { EditorSelection, EditorState } from "@codemirror/state";
-import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
+import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, hoverTooltip, keymap, lineNumbers } from "@codemirror/view";
 import { game } from "../../src/game";
 import { completeAt, type CompletionKind } from "../../src/service/completions";
 import type { Diagnostic } from "../../src/service/diagnostics";
+import { hoverAt } from "../../src/service/hover";
+import { createDocsPanel } from "./docs";
 import { highlighting, ic10, solder } from "./languages";
+import { highlightSolder, renderMarkdown } from "./markdown";
 import type { CompiledOutput, CompileResponse } from "./protocol";
 
 const element = <T extends HTMLElement>(id: string, type: { new (): T }): T => {
@@ -29,6 +32,8 @@ const ui = {
   examples: element("examples", HTMLSelectElement),
   share: element("share", HTMLButtonElement),
   docs: element("docs", HTMLAnchorElement),
+  docsToggle: element("docs-toggle", HTMLButtonElement),
+  docsPanel: element("docs-panel", HTMLElement),
   copy: element("copy", HTMLButtonElement),
   count: element("count", HTMLSpanElement),
   meter: element("meter", HTMLDivElement),
@@ -100,6 +105,41 @@ const completionType: Record<CompletionKind, string> = {
   variable: "variable",
   constant: "constant",
   device: "variable",
+  module: "namespace",
+};
+
+const docsPanel = createDocsPanel(ui.docsPanel, ui.docsToggle);
+
+const docNode = (markdown: string, docId: string | undefined, title?: string, signature?: string): HTMLElement => {
+  const node = document.createElement("div");
+  node.className = "doc-popup";
+  node.innerHTML = `${title ? `<div class="doc-popup-title">${title.replace(/</g, "&lt;")}</div>` : ""}${signature ? `<pre class="doc-code doc-signature"><code>${highlightSolder(signature)}</code></pre>` : ""}<div class="doc-body">${renderMarkdown(markdown)}</div>`;
+  if (docId) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "doc-open";
+    button.textContent = "Open in docs";
+    button.addEventListener("mousedown", (event) => {
+      event.preventDefault();
+      docsPanel.open(docId);
+    });
+    node.append(button);
+  }
+  return node;
+};
+
+const solderHover = hoverTooltip((view, pos) => {
+  const hover = hoverAt(view.state.doc.toString(), pos);
+  if (!hover) {
+    return null;
+  }
+  return { pos: hover.from, end: hover.to, above: true, create: () => ({ dom: docNode(hover.markdown, hover.docId, hover.title, hover.signature) }) };
+});
+
+const openDocsAtCursor = (view: EditorView): boolean => {
+  const hover = hoverAt(view.state.doc.toString(), view.state.selection.main.head);
+  docsPanel.open(hover?.docId);
+  return true;
 };
 
 const solderCompletions = (context: CompletionContext): CompletionResult | null => {
@@ -121,7 +161,7 @@ const solderCompletions = (context: CompletionContext): CompletionResult | null 
         label: o.label,
         type: completionType[o.kind],
         detail: o.detail,
-        info: o.info,
+        info: o.info ? () => docNode(o.info ?? "", o.docId) : undefined,
         apply: o.apply,
         boost: o.kind === "variable" || o.kind === "property" ? 1 : 0,
       }),
@@ -150,7 +190,8 @@ const theme = EditorView.theme(
     "li[aria-selected] .cm-completionDetail": { color: "var(--hull)" },
     ".cm-completionMatchedText": { textDecoration: "none", color: "var(--hazard)" },
     "li[aria-selected] .cm-completionMatchedText": { color: "inherit", fontWeight: "700" },
-    ".cm-completionInfo": { fontFamily: "var(--ui)", maxWidth: "26em", padding: "8px 10px", lineHeight: "1.45" },
+    ".cm-completionInfo": { fontFamily: "var(--ui)", maxWidth: "30em", padding: "0", lineHeight: "1.45" },
+    ".cm-tooltip-hover": { maxWidth: "480px" },
     ".cm-diagnostic-error": { borderLeftColor: "var(--fault)" },
     ".cm-lintRange-error": { backgroundImage: "none", textDecoration: "underline wavy var(--fault)", textUnderlineOffset: "3px" },
     ".cm-lint-marker-error": { content: "none" },
@@ -180,7 +221,8 @@ const sourceView = new EditorView({
       highlightSelectionMatches(),
       autocompletion({ override: [solderCompletions], icons: false, activateOnTyping: true }),
       lintGutter(),
-      keymap.of([...closeBracketsKeymap, ...completionKeymap, ...searchKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
+      keymap.of([{ key: "F1", run: openDocsAtCursor }, ...closeBracketsKeymap, ...completionKeymap, ...searchKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
+      solderHover,
       solder,
       highlighting,
       theme,

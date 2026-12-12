@@ -1,15 +1,15 @@
-export type Span = { line: number; col: number };
+export type Span = { line: number; col: number; file?: string };
 
 export class CompileError extends Error {
   constructor(
     message: string,
     readonly span?: Span,
   ) {
-    super(span ? `${span.line}:${span.col}: ${message}` : message);
+    super(span ? `${span.file ? `${span.file}:` : ""}${span.line}:${span.col}: ${message}` : message);
   }
 }
 
-export type TypeExpr = { k: "named"; name: string; span: Span } | { k: "tuple"; items: TypeExpr[]; span: Span };
+export type TypeExpr = { k: "named"; name: string; span: Span } | { k: "tuple"; items: TypeExpr[]; span: Span } | { k: "fn"; params: TypeExpr[]; ret?: TypeExpr; span: Span };
 
 export type Param = { name: string; type?: TypeExpr; init?: Expr; span: Span };
 
@@ -55,7 +55,10 @@ export type DeviceBinding =
   | { k: "reference"; id: Expr }
   | { k: "batch"; name?: string };
 
+export type ImportName = { name: string; alias?: string; span: Span };
+
 export type Item =
+  | { k: "import"; path: string[]; alias?: string; names?: ImportName[] | "all"; span: Span }
   | { k: "enum"; name: string; variants: { name: string; value?: number; span: Span }[]; span: Span }
   | { k: "const"; name: string; value: Expr; span: Span }
   | { k: "device"; name: string; type: string; binding: DeviceBinding; span: Span }

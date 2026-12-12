@@ -1,0 +1,184 @@
+//! Growing plants: the temperature, pressure, light and gas requirements the game uses,
+//! and checks to keep a greenhouse in the ideal range.
+//!
+//! The values are the game's defaults for plants without gene modifications. Most crops
+//! share them; the exceptions are listed per function.
+//!
+//! ```solder
+//! import std.plants
+//!
+//! device air: GasSensor at d0
+//! device heater: WallHeater at d1
+//! devices lights: GrowLight
+//!
+//! fn main(tick: num = 0) {
+//!   heater.On <- air.Temperature < plants.IDEAL_MIN
+//!   lights.On <- plants.lightOn(tick, 600, 300)
+//!   yield
+//!   main((tick + 1) % 1800)
+//! }
+//! ```
+
+/// Plants freeze below this temperature: 273.15 K (0 °C).
+///
+/// ```solder
+/// plants.TEMPERATURE_MIN // => 273.15
+/// ```
+const TEMPERATURE_MIN = 273.15
+
+/// Lower end of the ideal temperature range: 293.15 K (20 °C).
+///
+/// ```solder
+/// plants.IDEAL_MIN // => 293.15
+/// ```
+const IDEAL_MIN = 293.15
+
+/// Upper end of the ideal temperature range: 303.15 K (30 °C). Switchgrass and cocoa
+/// tolerate up to 40 °C.
+///
+/// ```solder
+/// plants.IDEAL_MAX // => 303.15
+/// ```
+const IDEAL_MAX = 303.15
+
+/// Plants take heat damage above this temperature: 323.15 K (50 °C).
+///
+/// ```solder
+/// plants.TEMPERATURE_MAX // => 323.15
+/// ```
+const TEMPERATURE_MAX = 323.15
+
+/// Plants take damage below this total pressure: 25 kPa.
+///
+/// ```solder
+/// plants.PRESSURE_MIN // => 25
+/// ```
+const PRESSURE_MIN = 25
+
+/// Lower end of the ideal pressure range: 50 kPa.
+///
+/// ```solder
+/// plants.IDEAL_PRESSURE_MIN // => 50
+/// ```
+const IDEAL_PRESSURE_MIN = 50
+
+/// Upper end of the ideal pressure range: 100 kPa.
+///
+/// ```solder
+/// plants.IDEAL_PRESSURE_MAX // => 100
+/// ```
+const IDEAL_PRESSURE_MAX = 100
+
+/// Plants take damage above this total pressure: 200 kPa.
+///
+/// ```solder
+/// plants.PRESSURE_MAX // => 200
+/// ```
+const PRESSURE_MAX = 200
+
+/// Partial pressure in kPa of pollutant, volatiles or silanol that harms plants.
+///
+/// ```solder
+/// plants.HARMFUL_GAS // => 1
+/// ```
+const HARMFUL_GAS = 1
+
+/// Partial pressure in kPa of hydrochloric acid or hydrazine that harms plants.
+///
+/// ```solder
+/// plants.HARMFUL_ACID // => 0.1
+/// ```
+const HARMFUL_ACID = 0.1
+
+/// Seconds of light most plants need per day (600). Tomatoes and ferns need 480,
+/// corn and pumpkins 500, potatoes 300, mushrooms none.
+///
+/// ```solder
+/// plants.LIGHT_SECONDS // => 600
+/// ```
+const LIGHT_SECONDS = 600
+
+/// Seconds of darkness most plants need per day (300). Mushrooms need 1100.
+///
+/// ```solder
+/// plants.DARK_SECONDS // => 300
+/// ```
+const DARK_SECONDS = 300
+
+/// Carbon dioxide a typical plant inhales per tick, in moles.
+///
+/// ```solder
+/// plants.CO2_PER_TICK // => 0.0012
+/// ```
+const CO2_PER_TICK = 0.0012
+
+/// Water a typical plant uses per tick, in moles.
+///
+/// ```solder
+/// plants.WATER_PER_TICK // => 0.00006
+/// ```
+const WATER_PER_TICK = 0.00006
+
+/// Whether a temperature in K is in the ideal range for most plants.
+///
+/// ```solder
+/// plants.idealTemperature(298) // => true
+/// plants.idealTemperature(285) // => false
+/// ```
+fn idealTemperature(kelvin: num): bool = kelvin >= IDEAL_MIN and kelvin <= IDEAL_MAX
+
+/// Whether plants survive this temperature in K.
+///
+/// ```solder
+/// plants.survivableTemperature(285) // => true
+/// ```
+fn survivableTemperature(kelvin: num): bool = kelvin >= TEMPERATURE_MIN and kelvin <= TEMPERATURE_MAX
+
+/// Whether a total pressure in kPa is ideal for plants.
+///
+/// ```solder
+/// plants.idealPressure(80) // => true
+/// plants.idealPressure(120) // => false
+/// ```
+fn idealPressure(kpa: num): bool = kpa >= IDEAL_PRESSURE_MIN and kpa <= IDEAL_PRESSURE_MAX
+
+/// Whether plants survive this total pressure in kPa.
+///
+/// ```solder
+/// plants.survivablePressure(150) // => true
+/// ```
+fn survivablePressure(kpa: num): bool = kpa >= PRESSURE_MIN and kpa <= PRESSURE_MAX
+
+/// Whether the air at a sensor is ideal for most plants: ideal temperature and
+/// pressure, some carbon dioxide, and no harmful gases.
+///
+/// ```solder
+/// import std.plants
+/// device air: GasSensor at d0
+/// device led: ConsoleLED5 at d1
+/// fn main() { led.Setting <- plants.idealAir(air) }
+/// ```
+fn idealAir(sensor): bool {
+  let p = sensor.Pressure
+  idealTemperature(sensor.Temperature) and idealPressure(p) and sensor.RatioCarbonDioxide > 0.001 and p * (sensor.RatioPollutant + sensor.RatioMethane + sensor.RatioSilanol) < HARMFUL_GAS and p * (sensor.RatioHydrochloricAcid + sensor.RatioHydrazine) < HARMFUL_ACID
+}
+
+/// A grow light schedule: on for `lightSeconds`, then off for `darkSeconds`, given a
+/// tick counter. Pair it with a counter that wraps at the period in ticks
+/// (`2 * (lightSeconds + darkSeconds)`).
+///
+/// ```solder
+/// plants.lightOn(100, 600, 300) // => true
+/// plants.lightOn(1500, 600, 300) // => false
+/// ```
+fn lightOn(tick: num, lightSeconds: num, darkSeconds: num): bool = tick % (2 * (lightSeconds + darkSeconds)) < 2 * lightSeconds
+
+/// How much heat a greenhouse needs, from -1 (cool) through 0 (fine) to 1 (heat),
+/// aiming for the middle of the ideal range.
+///
+/// ```solder
+/// plants.heatDemand(290) // => 1
+/// plants.heatDemand(298.15) // => 0
+/// plants.heatDemand(310) // => -1
+/// ```
+fn heatDemand(kelvin: num): num = if kelvin < IDEAL_MIN { 1 } else if kelvin > IDEAL_MAX { -1 } else { 0 }

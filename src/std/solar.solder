@@ -1,0 +1,124 @@
+//! Aiming solar panels and estimating their output.
+//!
+//! Panels accept a horizontal angle from 0 to 360 degrees and a vertical angle from 15
+//! to 165 degrees. A daylight sensor reports where the sun is. How the two map onto each
+//! other depends on how the sensor and the panels are mounted, so `track` takes offsets
+//! that you calibrate once: point the panels by hand at the sun, compare with the
+//! sensor's readings, and use the difference.
+//!
+//! ```solder
+//! import std.solar
+//!
+//! device sun: DaylightSensor at d0
+//! devices panels: SolarPanel
+//!
+//! fn main() {
+//!   solar.track(sun, panels, 0, 0)
+//!   yield
+//!   main()
+//! }
+//! ```
+
+/// The lowest vertical angle a solar panel can take, in degrees.
+///
+/// ```solder
+/// solar.VERTICAL_MIN // => 15
+/// ```
+const VERTICAL_MIN = 15
+
+/// The highest vertical angle a solar panel can take, in degrees.
+///
+/// ```solder
+/// solar.VERTICAL_MAX // => 165
+/// ```
+const VERTICAL_MAX = 165
+
+/// The most a standard solar panel generates per tick.
+///
+/// ```solder
+/// solar.MAX_OUTPUT // => 500
+/// ```
+const MAX_OUTPUT = 500
+
+/// The most a large (1x5) solar panel generates per tick.
+///
+/// ```solder
+/// solar.MAX_OUTPUT_LARGE // => 2750
+/// ```
+const MAX_OUTPUT_LARGE = 2750
+
+/// Wraps a horizontal angle into the panel's range `[0, 360)`.
+///
+/// ```solder
+/// solar.horizontal(-30) // => 330
+/// ```
+fn horizontal(degrees: num): num = degrees % 360
+
+/// Clamps a vertical angle into the panel's range `[15, 165]`.
+///
+/// ```solder
+/// solar.vertical(5) // => 15
+/// solar.vertical(90) // => 90
+/// ```
+fn vertical(degrees: num): num = clamp(degrees, VERTICAL_MIN, VERTICAL_MAX)
+
+/// Points all panels of a batch (or a single panel) at the given angles, wrapped and
+/// clamped into their valid ranges.
+///
+/// ```solder
+/// import std.solar
+/// devices panels: SolarPanel
+/// fn main() { solar.aim(panels, 120, 45) }
+/// ```
+fn aim(panels, horizontalDegrees: num, verticalDegrees: num) {
+  panels.Horizontal <- horizontal(horizontalDegrees)
+  panels.Vertical <- vertical(verticalDegrees)
+}
+
+/// Copies the sun position from a daylight sensor to the panels, with calibration
+/// offsets in degrees.
+///
+/// ```solder
+/// import std.solar
+/// device sun: DaylightSensor at d0
+/// devices panels: SolarPanel
+/// fn main() {
+///   solar.track(sun, panels, 0, 0)
+///   yield
+///   main()
+/// }
+/// ```
+fn track(sensor, panels, horizontalOffset: num, verticalOffset: num) {
+  aim(panels, sensor.Horizontal + horizontalOffset, sensor.Vertical + verticalOffset)
+}
+
+/// Whether the sun is up, judged by the irradiance a daylight sensor reports.
+///
+/// ```solder
+/// import std.solar
+/// device sun: DaylightSensor at d0
+/// devices lights: WallLight
+/// fn main() {
+///   lights.On <- not solar.isDay(sun)
+///   yield
+///   main()
+/// }
+/// ```
+fn isDay(sensor): bool = sensor.SolarIrradiance > 0
+
+/// The fraction of a panel's maximum output it currently delivers, from a panel's
+/// `Charge` (output per tick) and the panel maximum.
+///
+/// ```solder
+/// solar.efficiency(250, solar.MAX_OUTPUT) // => 0.5
+/// ```
+fn efficiency(output: num, maximum: num): num = output / maximum
+
+/// The total output per tick of all panels of a type on the network.
+///
+/// ```solder
+/// import std.solar
+/// devices panels: SolarPanel
+/// fn main() { self.Setting <- solar.totalOutput(panels) }
+/// ```
+fn totalOutput(panels): num = panels.Charge.sum

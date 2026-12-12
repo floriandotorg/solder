@@ -1,7 +1,7 @@
 import { HighlightStyle, StreamLanguage, syntaxHighlighting, type StringStream } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 
-const KEYWORDS = new Set(["fn", "let", "match", "if", "else", "enum", "const", "device", "devices", "yield", "sleep", "wait", "halt", "and", "or", "not", "at", "id", "named", "self"]);
+const KEYWORDS = new Set(["fn", "let", "match", "if", "else", "enum", "const", "device", "devices", "import", "as", "yield", "sleep", "wait", "halt", "and", "or", "not", "at", "id", "named", "self"]);
 const BUILTINS = new Set(["abs", "sqrt", "round", "trunc", "ceil", "floor", "exp", "log", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sgn", "min", "max", "clamp", "lerp", "isnan", "approx", "rand", "num", "bits", "hash", "str", "num", "bool"]);
 
 type SolderState = { inBlockComment: boolean; afterDot: boolean; afterFn: boolean };
@@ -135,8 +135,7 @@ const palette = {
   pin: "#f2b630",
 };
 
-export const highlighting = syntaxHighlighting(
-  HighlightStyle.define([
+export const solderHighlighter = HighlightStyle.define([
     { tag: tags.keyword, color: palette.keyword },
     { tag: tags.typeName, color: palette.type },
     { tag: tags.propertyName, color: palette.property },
@@ -148,5 +147,6 @@ export const highlighting = syntaxHighlighting(
     { tag: [tags.operator, tags.punctuation], color: palette.operator },
     { tag: tags.atom, color: palette.register },
     { tag: tags.className, color: palette.pin },
-  ]),
-);
+]);
+
+export const highlighting = syntaxHighlighting(solderHighlighter);

@@ -15,7 +15,7 @@ const parseNumber = (text: string): number => {
   return Number(clean);
 };
 
-export const lex = (source: string): Token[] => {
+export const lex = (source: string, file?: string): Token[] => {
   const tokens: Token[] = [];
   let pos = 0;
   let line = 1;
@@ -34,7 +34,7 @@ export const lex = (source: string): Token[] => {
   };
   while (pos < source.length) {
     const ch = source[pos] ?? "";
-    const span = { line, col };
+    const span: Span = file === undefined ? { line, col } : { line, col, file };
     if (ch === "\n") {
       const top = brackets[brackets.length - 1];
       if (top !== "(" && top !== "[") {
@@ -98,6 +98,6 @@ export const lex = (source: string): Token[] => {
     tokens.push({ t: "op", value: op, span });
     advance(op.length);
   }
-  tokens.push({ t: "eof", span: { line, col } });
+  tokens.push({ t: "eof", span: file === undefined ? { line, col } : { line, col, file } });
   return tokens;
 };

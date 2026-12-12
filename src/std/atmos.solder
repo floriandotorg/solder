@@ -1,0 +1,480 @@
+//! Atmospherics: pressure units, the ideal gas law as the game computes it, partial
+//! pressures, breathability, and the phase change curves of every gas.
+//!
+//! The game measures pressure in kPa, temperature in K, volume in litres and
+//! amounts in moles. All constants and curves come from the game code, so results
+//! match what the simulation does (including its own gas constant, 8.3144).
+//!
+//! ```solder
+//! import std.atmos
+//!
+//! device room: GasSensor at d0
+//! devices alarms: FlashingLight
+//!
+//! fn main() {
+//!   alarms.On <- not atmos.isBreathable(room)
+//!   yield
+//!   main()
+//! }
+//! ```
+
+/// The gas constant used by the game's atmosphere simulation, 8.3144 J/(mol K).
+/// The IC10 constant `rgas` is slightly different (8.31446), so use this one to match the game.
+///
+/// ```solder
+/// atmos.R // => 8.3144
+/// ```
+const R = 8.3144
+
+/// One standard atmosphere in kPa.
+///
+/// ```solder
+/// atmos.ONE_ATMOSPHERE // => 101.325
+/// ```
+const ONE_ATMOSPHERE = 101.325
+
+/// The Armstrong limit, 6.3 kPa. Below it no liquid can exist and the game treats
+/// the pressure as critically low.
+///
+/// ```solder
+/// atmos.ARMSTRONG_LIMIT // => 6.3
+/// ```
+const ARMSTRONG_LIMIT = 6.3
+
+/// The oxygen partial pressure a human needs for full lung efficiency, 16 kPa.
+///
+/// ```solder
+/// atmos.MIN_OXYGEN // => 16
+/// ```
+const MIN_OXYGEN = 16
+
+/// Summed partial pressure of toxins (pollutant, volatiles, hydrazine, silanol,
+/// hydrochloric acid) at which the game warns a human, 0.5 kPa.
+///
+/// ```solder
+/// atmos.TOXIN_WARNING // => 0.5
+/// ```
+const TOXIN_WARNING = 0.5
+
+/// Summed partial pressure of toxins at which a human takes damage, 1 kPa.
+///
+/// ```solder
+/// atmos.TOXIN_DAMAGE // => 1
+/// ```
+const TOXIN_DAMAGE = 1
+
+/// Nitrous oxide partial pressure above which a human gets stunned, 5 kPa.
+///
+/// ```solder
+/// atmos.N2O_LIMIT // => 5
+/// ```
+const N2O_LIMIT = 5
+
+/// The lowest pressure the game considers safe for a human, 20 kPa.
+///
+/// ```solder
+/// atmos.SAFE_PRESSURE_MIN // => 20
+/// ```
+const SAFE_PRESSURE_MIN = 20
+
+/// The highest pressure the game considers safe for a human, 607.95 kPa (six atmospheres).
+///
+/// ```solder
+/// atmos.SAFE_PRESSURE_MAX // => 607.95
+/// ```
+const SAFE_PRESSURE_MAX = 607.95
+
+/// Below this pressure a human cannot breathe at all, 0.5 kPa.
+///
+/// ```solder
+/// atmos.NO_BREATHING // => 0.5
+/// ```
+const NO_BREATHING = 0.5
+
+/// The pressure at which a gas pipe bursts, 60795 kPa.
+///
+/// ```solder
+/// atmos.GAS_PIPE_MAX // => 60795
+/// ```
+const GAS_PIPE_MAX = 60795
+
+/// The pressure at which a liquid pipe bursts, 6079.5 kPa.
+///
+/// ```solder
+/// atmos.LIQUID_PIPE_MAX // => 6079.5
+/// ```
+const LIQUID_PIPE_MAX = 6079.5
+
+/// The safe pressure of a pipe network that contains a gas tank storage or suit storage, 8106 kPa.
+///
+/// ```solder
+/// atmos.TANK_NETWORK_SAFE // => 8106
+/// ```
+const TANK_NETWORK_SAFE = 8106
+
+/// The volume of one gas pipe segment, 10 litres.
+///
+/// ```solder
+/// atmos.GAS_PIPE_VOLUME // => 10
+/// ```
+const GAS_PIPE_VOLUME = 10
+
+/// The volume of one liquid pipe segment, 20 litres.
+///
+/// ```solder
+/// atmos.LIQUID_PIPE_VOLUME // => 20
+/// ```
+const LIQUID_PIPE_VOLUME = 20
+
+/// The volume of one world grid cell (a room tile), 8000 litres.
+///
+/// ```solder
+/// atmos.GRID_VOLUME // => 8000
+/// ```
+const GRID_VOLUME = 8000
+
+/// Converts kPa to atmospheres.
+///
+/// ```solder
+/// atmos.toAtmospheres(202.65) // => 2
+/// ```
+fn toAtmospheres(kpa: num): num = kpa / ONE_ATMOSPHERE
+
+/// Converts atmospheres to kPa.
+///
+/// ```solder
+/// atmos.fromAtmospheres(1) // => 101.325
+/// ```
+fn fromAtmospheres(atm: num): num = atm * ONE_ATMOSPHERE
+
+/// Converts kPa to bar.
+///
+/// ```solder
+/// atmos.toBar(250) // => 2.5
+/// ```
+fn toBar(kpa: num): num = kpa / 100
+
+/// Converts bar to kPa.
+///
+/// ```solder
+/// atmos.fromBar(1.5) // => 150
+/// ```
+fn fromBar(bar: num): num = bar * 100
+
+/// Converts kPa to pounds per square inch.
+///
+/// ```solder
+/// atmos.toPsi(101.325) // => 14.695948775513449
+/// ```
+fn toPsi(kpa: num): num = kpa / 6.894757293168361
+
+/// Converts pounds per square inch to kPa.
+///
+/// ```solder
+/// atmos.fromPsi(14.695948775513449) // => 101.325
+/// ```
+fn fromPsi(psi: num): num = psi * 6.894757293168361
+
+/// Converts kPa to millimetres of mercury.
+///
+/// ```solder
+/// atmos.toMmHg(101.325) // => 760
+/// ```
+fn toMmHg(kpa: num): num = kpa * 760 / ONE_ATMOSPHERE
+
+/// The amount of gas in moles for a pressure (kPa), volume (L) and temperature (K): `n = pV / (RT)`.
+///
+/// ```solder
+/// atmos.moles(101.325, 8000, 293.15) // => 332.5720799724175
+/// ```
+fn moles(pressure: num, volume: num, temperature: num): num = pressure * volume / (R * temperature)
+
+/// The pressure in kPa of `n` moles in `volume` litres at `temperature` K: `p = nRT / V`.
+///
+/// ```solder
+/// atmos.pressure(100, 1000, 300) // => 249.432
+/// ```
+fn pressure(n: num, volume: num, temperature: num): num = n * R * temperature / volume
+
+/// The temperature in K of `n` moles at `pressure` kPa in `volume` litres: `T = pV / (nR)`.
+///
+/// ```solder
+/// atmos.temperatureOf(249.432, 1000, 100) // => 300
+/// ```
+fn temperatureOf(pressure: num, volume: num, n: num): num = pressure * volume / (n * R)
+
+/// The volume in litres that `n` moles take at `pressure` kPa and `temperature` K.
+///
+/// ```solder
+/// atmos.volumeOf(100, 249.432, 300) // => 1000
+/// ```
+fn volumeOf(n: num, pressure: num, temperature: num): num = n * R * temperature / pressure
+
+/// How many moles must be added to a volume to raise its pressure to `target` kPa
+/// at constant temperature. Negative means moles must be removed.
+///
+/// ```solder
+/// atmos.molesToReach(50, 100, 8000, 300) // => 160.3643477981975
+/// ```
+fn molesToReach(current: num, target: num, volume: num, temperature: num): num = (target - current) * volume / (R * temperature)
+
+/// The partial pressure of a gas from the total pressure and its ratio (0 to 1).
+///
+/// ```solder
+/// atmos.partialPressure(100, 0.21) // => 21
+/// ```
+fn partialPressure(total: num, ratio: num): num = total * ratio
+
+/// The ratio a gas needs in a mixture to reach a given partial pressure.
+///
+/// ```solder
+/// atmos.ratioFor(16, 80) // => 0.2
+/// ```
+fn ratioFor(partial: num, total: num): num = partial / total
+
+/// The temperature after mixing two gas amounts with the same specific heat.
+/// Each amount is given as moles and temperature.
+///
+/// ```solder
+/// atmos.mixTemperature(10, 300, 30, 200) // => 225
+/// ```
+fn mixTemperature(n1: num, t1: num, n2: num, t2: num): num = (n1 * t1 + n2 * t2) / (n1 + n2)
+
+/// The temperature after mixing two gases with different specific heats (J/(mol K)).
+///
+/// ```solder
+/// atmos.mixTemperatureWith(1, 400, 21.1, 1, 300, 72) // => 322.66380236305047
+/// ```
+fn mixTemperatureWith(n1: num, t1: num, heat1: num, n2: num, t2: num, heat2: num): num = (n1 * heat1 * t1 + n2 * heat2 * t2) / (n1 * heat1 + n2 * heat2)
+
+/// The thermal energy of a gas amount in joules, as the game computes it: `T * Cp * n`.
+///
+/// ```solder
+/// atmos.energy(300, atmos.specificHeat(GasType.Oxygen), 10) // => 63300
+/// ```
+fn energy(temperature: num, heat: num, n: num): num = temperature * heat * n
+
+/// The specific heat in J/(mol K) the game uses for a gas.
+///
+/// ```solder
+/// atmos.specificHeat(GasType.Oxygen) // => 21.1
+/// atmos.specificHeat(GasType.Water) // => 72
+/// ```
+fn specificHeat(gas: GasType): num = match gas {
+  GasType.Oxygen | GasType.LiquidOxygen => 21.1,
+  GasType.Nitrogen | GasType.LiquidNitrogen => 20.6,
+  GasType.CarbonDioxide | GasType.LiquidCarbonDioxide => 28.2,
+  GasType.Methane | GasType.LiquidMethane => 20.4,
+  GasType.Pollutant | GasType.LiquidPollutant => 24.8,
+  GasType.Water | GasType.Steam => 72,
+  GasType.PollutedWater => 64,
+  GasType.NitrousOxide | GasType.LiquidNitrousOxide => 37.2,
+  GasType.Hydrogen | GasType.LiquidHydrogen => 20.4,
+  GasType.Hydrazine | GasType.LiquidHydrazine => 48.4,
+  GasType.LiquidAlcohol => 33,
+  GasType.Helium => 20.8,
+  GasType.LiquidSodiumChloride => 130,
+  GasType.Silanol | GasType.LiquidSilanol => 101,
+  GasType.HydrochloricAcid | GasType.LiquidHydrochloricAcid => 37,
+  GasType.Ozone | GasType.LiquidOzone => 38.6,
+  _ => 12,
+}
+
+/// The coefficients `(A, B)` of a gas's evaporation curve `p = A * T^B` in the game.
+/// Helium never liquefies and returns `(0, 0)`.
+///
+/// ```solder
+/// atmos.evaporationCoefficients(GasType.Water)._1 // => 7.90030107708
+/// ```
+fn evaporationCoefficients(gas: GasType): (num, num) = match gas {
+  GasType.Oxygen | GasType.LiquidOxygen => (0.000000000026854996004, 6.49214937325),
+  GasType.Nitrogen | GasType.LiquidNitrogen => (0.00000055757107833, 4.40221368946),
+  GasType.CarbonDioxide | GasType.LiquidCarbonDioxide => (0.00000000000000000000000001579573, 12.195837931),
+  GasType.Methane | GasType.LiquidMethane => (0.000000000000005863496734, 7.8643601035),
+  GasType.Pollutant | GasType.LiquidPollutant => (2.079033884, 1.31202194555),
+  GasType.Water | GasType.Steam => (0.00000000000000000038782059839, 7.90030107708),
+  GasType.PollutedWater => (0.00000000000000000004, 8.27025711260823),
+  GasType.NitrousOxide | GasType.LiquidNitrousOxide => (0.065353501531, 1.70297431874),
+  GasType.Hydrogen | GasType.LiquidHydrogen => (0.0000318041, 4.4843872973),
+  GasType.Hydrazine | GasType.LiquidHydrazine => (0.0000000000000000000008, 9.15642808045339),
+  GasType.LiquidAlcohol => (0.00000000000000000009, 8.391884446078986),
+  GasType.LiquidSodiumChloride => (0.00000006211737044295, 2.8774143233482707),
+  GasType.Silanol | GasType.LiquidSilanol => (0.48388429552357676, 1.4041336082044964),
+  GasType.HydrochloricAcid | GasType.LiquidHydrochloricAcid => (0.000000000000000000001, 9.108844460789863),
+  GasType.Ozone | GasType.LiquidOzone => (0.22905767012828845, 1.7787987515586163),
+  _ => (0, 0),
+}
+
+/// The temperature range `(freezing, critical)` in K in which a substance can be liquid.
+/// Above the critical temperature it always boils off.
+///
+/// ```solder
+/// atmos.liquidRange(GasType.Water)._0 // => 273.15
+/// atmos.liquidRange(GasType.Oxygen)._1 // => 162.27
+/// ```
+fn liquidRange(gas: GasType): (num, num) = match gas {
+  GasType.Oxygen | GasType.LiquidOxygen => (56.42, 162.27),
+  GasType.Nitrogen | GasType.LiquidNitrogen => (40.01, 190.03),
+  GasType.CarbonDioxide | GasType.LiquidCarbonDioxide => (217.82, 266.31),
+  GasType.Methane | GasType.LiquidMethane => (81.53, 195.02),
+  GasType.Pollutant | GasType.LiquidPollutant => (173.32, 433.88),
+  GasType.Water | GasType.Steam => (273.15, 643.71),
+  GasType.PollutedWater => (276.15, 634.37),
+  GasType.NitrousOxide | GasType.LiquidNitrousOxide => (251.42, 430.6),
+  GasType.Hydrogen | GasType.LiquidHydrogen => (15.18, 70.06),
+  GasType.Hydrazine | GasType.LiquidHydrazine => (246.24, 520.81),
+  GasType.LiquidAlcohol => (231.63, 423.68),
+  GasType.LiquidSodiumChloride => (605.9, 2799.31),
+  GasType.Silanol | GasType.LiquidSilanol => (143.36, 822.73),
+  GasType.HydrochloricAcid | GasType.LiquidHydrochloricAcid => (247.29, 431.32),
+  GasType.Ozone | GasType.LiquidOzone => (51.04, 304.66),
+  _ => (0, 0),
+}
+
+/// The pressure range `(minimum, at critical temperature)` in kPa in which a substance
+/// can be liquid. The minimum is never below the Armstrong limit.
+///
+/// ```solder
+/// atmos.liquidPressureRange(GasType.CarbonDioxide)._0 // => 517
+/// ```
+fn liquidPressureRange(gas: GasType): (num, num) = match gas {
+  GasType.CarbonDioxide | GasType.LiquidCarbonDioxide => (517, 6000),
+  GasType.Pollutant | GasType.LiquidPollutant => (1800, 6000),
+  GasType.NitrousOxide | GasType.LiquidNitrousOxide => (800, 2000),
+  GasType.LiquidAlcohol => (6.3, 1000),
+  GasType.LiquidSodiumChloride => (6.3, 515),
+  GasType.Silanol | GasType.LiquidSilanol => (516, 6000),
+  GasType.HydrochloricAcid | GasType.LiquidHydrochloricAcid => (6.3, 1000),
+  GasType.Ozone | GasType.LiquidOzone => (250, 6000),
+  GasType.Helium => (0, 0),
+  _ => (6.3, 6000),
+}
+
+/// The temperature in K below which a gas condenses (and above which its liquid
+/// evaporates) at the given total gas pressure in kPa. This is the game's clamped
+/// curve: it never leaves the substance's liquid range.
+///
+/// ```solder
+/// atmos.condensationTemperature(GasType.Water, 101.325) // => 384.01018306
+/// atmos.condensationTemperature(GasType.Nitrogen, 101.325) // => 75.19624420592208
+/// ```
+fn condensationTemperature(gas: GasType, pressure: num): num {
+  let (a, b) = evaporationCoefficients(gas)
+  let (freezing, critical) = liquidRange(gas)
+  clamp(pow(pressure / a, 1 / b), freezing, critical)
+}
+
+/// The evaporation pressure in kPa of a liquid at the given temperature: below this
+/// total pressure the liquid evaporates. Clamped like the game does.
+///
+/// ```solder
+/// atmos.evaporationPressure(GasType.Water, 384.01018306) // => 101.325
+/// ```
+fn evaporationPressure(gas: GasType, temperature: num): num {
+  let (a, b) = evaporationCoefficients(gas)
+  let (freezing, critical) = liquidRange(gas)
+  let (lowest, highest) = liquidPressureRange(gas)
+  clamp(a * pow(clamp(temperature, freezing, critical), b), lowest, highest)
+}
+
+/// Whether a gas condenses to liquid at this total pressure (kPa) and temperature (K).
+///
+/// ```solder
+/// atmos.condenses(GasType.Water, 101.325, 350) // => true
+/// atmos.condenses(GasType.CarbonDioxide, 101.325, 220) // => false
+/// ```
+fn condenses(gas: GasType, pressure: num, temperature: num): bool {
+  let (lowest, _) = liquidPressureRange(gas)
+  pressure >= lowest and temperature < condensationTemperature(gas, pressure)
+}
+
+/// Whether a substance freezes at this temperature.
+///
+/// ```solder
+/// atmos.freezes(GasType.Water, 270) // => true
+/// ```
+fn freezes(gas: GasType, temperature: num): bool = temperature <= liquidRange(gas)._0
+
+/// The temperature in K at which a fuel ignites on its own, or `nan` if it does not.
+/// Nitrous oxide lowers this by 250 K and ozone by 150 K (when at least 1 mol is present).
+///
+/// ```solder
+/// atmos.autoIgnition(GasType.Methane) // => 573.15
+/// ```
+fn autoIgnition(gas: GasType): num = match gas {
+  GasType.Methane | GasType.Hydrogen => 573.15,
+  GasType.LiquidAlcohol => 673.15,
+  GasType.Hydrazine => 520.81,
+  _ => 0 / 0,
+}
+
+/// The oxygen partial pressure in kPa measured by a gas sensor (or any device with
+/// `Pressure` and `RatioOxygen`).
+///
+/// ```solder
+/// import std.atmos
+/// device room: GasSensor at d0
+/// fn main() { self.Setting <- atmos.oxygen(room) }
+/// ```
+fn oxygen(sensor): num = sensor.Pressure * sensor.RatioOxygen
+
+/// The carbon dioxide partial pressure in kPa measured by a gas sensor.
+///
+/// ```solder
+/// import std.atmos
+/// device room: GasSensor at d0
+/// fn main() { self.Setting <- atmos.carbonDioxide(room) }
+/// ```
+fn carbonDioxide(sensor): num = sensor.Pressure * sensor.RatioCarbonDioxide
+
+/// The summed partial pressure in kPa of everything toxic to humans: pollutant,
+/// volatiles (methane), hydrazine, silanol and hydrochloric acid. This is the value
+/// the game compares against `TOXIN_WARNING` and `TOXIN_DAMAGE`.
+///
+/// ```solder
+/// import std.atmos
+/// device room: GasSensor at d0
+/// fn main() { self.Setting <- atmos.toxins(room) }
+/// ```
+fn toxins(sensor): num = sensor.Pressure * (sensor.RatioPollutant + sensor.RatioMethane + sensor.RatioHydrazine + sensor.RatioSilanol + sensor.RatioHydrochloricAcid)
+
+/// Whether a human can breathe without a helmet: enough pressure and oxygen, a safe
+/// temperature, no toxins at damaging levels and not enough nitrous oxide to stun.
+///
+/// ```solder
+/// import std.atmos
+/// device room: GasSensor at d0
+/// device door: Airlock at d1
+/// fn main() { door.Lock <- not atmos.isBreathable(room) }
+/// ```
+fn isBreathable(sensor): bool {
+  let p = sensor.Pressure
+  let t = sensor.Temperature
+  p >= SAFE_PRESSURE_MIN and p <= SAFE_PRESSURE_MAX and p * sensor.RatioOxygen >= MIN_OXYGEN and t >= 263.15 and t <= 323.15 and toxins(sensor) < TOXIN_DAMAGE and p * sensor.RatioNitrousOxide <= N2O_LIMIT
+}
+
+/// Lung efficiency for an oxygen partial pressure in kPa, as the game computes it:
+/// `clamp(ppO2 / 16, 0, 1.5)`. 1 means full efficiency.
+///
+/// ```solder
+/// atmos.lungEfficiency(8) // => 0.5
+/// atmos.lungEfficiency(40) // => 1.5
+/// ```
+fn lungEfficiency(oxygenPressure: num): num = clamp(oxygenPressure / MIN_OXYGEN, 0, 1.5)
+
+/// The game's status color for a room pressure in kPa: red below 6.3 or above 607.95,
+/// orange below 20 or above 303.975, green otherwise.
+///
+/// ```solder
+/// atmos.pressureColor(101.325) == Color.Green // => true
+/// atmos.pressureColor(10) == Color.Orange // => true
+/// ```
+fn pressureColor(kpa: num): Color {
+  if kpa < ARMSTRONG_LIMIT or kpa > SAFE_PRESSURE_MAX {
+    Color.Red
+  } else if kpa < SAFE_PRESSURE_MIN or kpa > SAFE_PRESSURE_MAX / 2 {
+    Color.Orange
+  } else {
+    Color.Green
+  }
+}

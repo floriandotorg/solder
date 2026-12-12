@@ -1,0 +1,93 @@
+//! Picking colors for lights, LEDs and displays from values and states.
+//!
+//! Colors are the game's `Color` enum: `Blue`, `Gray`, `Green`, `Orange`, `Red`,
+//! `Yellow`, `White`, `Black`, `Brown`, `Khaki`, `Pink`, `Purple`.
+//!
+//! ```solder
+//! import std.color
+//!
+//! device battery: Battery at d0
+//! device lamp: WallLight at d1
+//! device led: ConsoleLED5 at d2
+//!
+//! fn main() {
+//!   led.Color <- color.level(battery.Charge / battery.Maximum)
+//!   lamp.On <- true
+//!   yield
+//!   main()
+//! }
+//! ```
+
+/// Green when `ok`, red otherwise.
+///
+/// ```solder
+/// color.status(true) == Color.Green // => true
+/// color.status(false) == Color.Red // => true
+/// ```
+fn status(ok: bool): Color = if ok { Color.Green } else { Color.Red }
+
+/// A traffic light: red on `alarm`, yellow on `warning`, green otherwise.
+///
+/// ```solder
+/// color.traffic(false, true) == Color.Yellow // => true
+/// color.traffic(true, true) == Color.Red // => true
+/// ```
+fn traffic(alarm: bool, warning: bool): Color = if alarm { Color.Red } else if warning { Color.Yellow } else { Color.Green }
+
+/// A fill level from 0 to 1 as a color: red below 0.25, orange below 0.5, yellow
+/// below 0.75, green from 0.75 on. Good for batteries and tanks.
+///
+/// ```solder
+/// color.level(0.1) == Color.Red // => true
+/// color.level(0.6) == Color.Yellow // => true
+/// color.level(0.9) == Color.Green // => true
+/// ```
+fn level(ratio: num): Color {
+  if ratio < 0.25 {
+    Color.Red
+  } else if ratio < 0.5 {
+    Color.Orange
+  } else if ratio < 0.75 {
+    Color.Yellow
+  } else {
+    Color.Green
+  }
+}
+
+/// A temperature in K as a color: blue when colder than `cold`, red when hotter than
+/// `hot`, green in between.
+///
+/// ```solder
+/// color.heat(250, 273.15, 323.15) == Color.Blue // => true
+/// color.heat(293.15, 273.15, 323.15) == Color.Green // => true
+/// ```
+fn heat(kelvin: num, cold: num, hot: num): Color = if kelvin < cold { Color.Blue } else if kelvin > hot { Color.Red } else { Color.Green }
+
+/// Cycles through the rainbow colors red, orange, yellow, green, blue, purple by index.
+///
+/// ```solder
+/// color.rainbow(2) == Color.Yellow // => true
+/// color.rainbow(7) == Color.Orange // => true
+/// ```
+fn rainbow(index: num): Color = match index % 6 {
+  0 => Color.Red,
+  1 => Color.Orange,
+  2 => Color.Yellow,
+  3 => Color.Green,
+  4 => Color.Blue,
+  _ => Color.Purple,
+}
+
+/// Picks one of two colors.
+///
+/// ```solder
+/// color.pick(true, Color.White, Color.Black) == Color.White // => true
+/// ```
+fn pick(condition: bool, whenTrue: Color, whenFalse: Color): Color = if condition { whenTrue } else { whenFalse }
+
+/// The numeric value the game uses for a color, for writing to `Setting` or memory.
+///
+/// ```solder
+/// color.code(Color.Red) // => 4
+/// ```
+fn code(c: Color): num = num(c)

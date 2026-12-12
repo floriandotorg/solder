@@ -1,51 +1,24 @@
 import { deviceTypes, game, housingType, type DeviceInfo } from "../game";
+import { builtinDocs } from "./builtins";
+import { builtinId, docEntry, memberId, moduleId, moduleMembers, stdModuleNames } from "./docindex";
 
-export type CompletionKind = "keyword" | "type" | "property" | "function" | "enum" | "variant" | "variable" | "constant" | "device";
+export type CompletionKind = "keyword" | "type" | "property" | "function" | "enum" | "variant" | "variable" | "constant" | "device" | "module";
 
-export type Completion = { label: string; kind: CompletionKind; detail?: string; info?: string; apply?: string };
+export type Completion = { label: string; kind: CompletionKind; detail?: string; info?: string; apply?: string; docId?: string };
 
 export type CompletionResult = { from: number; options: Completion[] };
 
-const KEYWORDS = ["fn", "let", "match", "if", "else", "enum", "const", "device", "devices", "yield", "sleep", "wait", "halt", "and", "or", "not", "true", "false", "self"];
-
-const BUILTINS: Record<string, string> = {
-  abs: "abs(x)",
-  sqrt: "sqrt(x)",
-  round: "round(x)",
-  trunc: "trunc(x)",
-  ceil: "ceil(x)",
-  floor: "floor(x)",
-  exp: "exp(x)",
-  log: "log(x)",
-  sin: "sin(x)",
-  cos: "cos(x)",
-  tan: "tan(x)",
-  asin: "asin(x)",
-  acos: "acos(x)",
-  atan: "atan(x)",
-  atan2: "atan2(y, x)",
-  pow: "pow(x, y)",
-  sgn: "sgn(x)",
-  min: "min(a, b, ...)",
-  max: "max(a, b, ...)",
-  clamp: "clamp(x, lo, hi)",
-  lerp: "lerp(a, b, t)",
-  isnan: "isnan(x)",
-  approx: "approx(a, b, eps)",
-  rand: "rand()",
-  num: "num(enum or bool)",
-  bits: "bits(...)",
-  hash: 'hash("PrefabName")',
-  str: 'str("TEXT")',
-};
+const KEYWORDS = ["fn", "let", "match", "if", "else", "enum", "const", "device", "devices", "import", "yield", "sleep", "wait", "halt", "and", "or", "not", "true", "false", "self"];
 
 const BATCH_MODES = ["avg", "sum", "min", "max"];
 const PINS = ["d0", "d1", "d2", "d3", "d4", "d5", "db"];
 
-type DeviceDecl = { name: string; type: string; info: DeviceInfo; batch: boolean; pin: boolean };
+export type DeviceDecl = { name: string; type: string; info: DeviceInfo; batch: boolean; pin: boolean };
 
-type Declarations = {
+export type Declarations = {
   devices: Map<string, DeviceDecl>;
+  modules: Map<string, string>;
+  imported: Map<string, { module: string; member: string }>;
   enums: Map<string, string[]>;
   functions: Map<string, string>;
   constants: string[];
@@ -54,7 +27,7 @@ type Declarations = {
 
 const withoutComments = (source: string): string => source.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " ")).replace(/\/\/[^\n]*/g, (m) => " ".repeat(m.length));
 
-const declarations = (source: string): Declarations => {
+export const declarations = (source: string): Declarations => {
   const text = withoutComments(source);
   const devices = new Map<string, DeviceDecl>([["self", { name: "self", type: "CircuitHousing", info: housingType(), batch: false, pin: false }]]);
   for (const m of text.matchAll(/\b(devices?)\s+([A-Za-z_]\w*)\s*:\s*([A-Za-z_]\w*)(\s+at\s+\w+)?/g)) {
@@ -102,7 +75,31 @@ const declarations = (source: string): Declarations => {
       }
     }
   }
-  return { devices, enums, functions, constants, locals: [...locals] };
+  const modules = new Map<string, string>();
+  const imported = new Map<string, { module: string; member: string }>();
+  const known = new Set(stdModuleNames());
+  for (const m of text.matchAll(/\bimport\s+std\.(\w+)(?:\.(\w+|\*|\{[^}]*\}?))?(?:\s+as\s+(\w+))?/g)) {
+    const [, module, rest, alias] = m;
+    if (!module || !known.has(module)) {
+      continue;
+    }
+    const exported = new Set(moduleMembers(module).map((member) => member.name));
+    if (rest === undefined) {
+      modules.set(alias ?? module, module);
+    } else if (rest === "*") {
+      exported.forEach((member) => imported.set(member, { module, member }));
+    } else if (rest.startsWith("{")) {
+      for (const part of rest.slice(1).replace("}", "").split(",")) {
+        const [member, as] = part.split(/\s+as\s+/).map((x) => x.trim());
+        if (member && exported.has(member)) {
+          imported.set(as || member, { module, member });
+        }
+      }
+    } else if (exported.has(rest)) {
+      imported.set(alias ?? rest, { module, member: rest });
+    }
+  }
+  return { devices, modules, imported, enums, functions, constants, locals: [...locals] };
 };
 
 const logicInfo = (name: string): string | undefined => game.logicDescriptions[name];
@@ -143,6 +140,22 @@ const slotMembers = (): Completion[] => Object.keys(game.logicSlotTypes).map((la
 
 const batchModes = (): Completion[] => BATCH_MODES.map((label) => ({ label, kind: "function", detail: "batch mode" }));
 
+const memberCompletion = (module: string, name: string, label = name): Completion => {
+  const entry = docEntry(memberId(module, name));
+  const isConst = /^const\b/.test(entry?.signature ?? "");
+  return { label, kind: isConst ? "constant" : "function", detail: entry?.signature?.replace(/^(fn|const)\s+/, "") ?? "", info: entry?.markdown, docId: entry?.id };
+};
+
+const moduleCompletions = (module: string): Completion[] => moduleMembers(module).map((m) => memberCompletion(module, m.name));
+
+const moduleListCompletions = (): Completion[] =>
+  stdModuleNames().map((name) => {
+    const entry = docEntry(moduleId(name));
+    return { label: name, kind: "module", detail: entry?.summary ?? "", info: entry?.markdown, docId: entry?.id };
+  });
+
+const builtinCompletions = (): Completion[] => builtinDocs.map((b) => ({ label: b.name, kind: "function", detail: b.signature, info: b.doc, docId: builtinId(b.name) }));
+
 const memberChain = /([A-Za-z_]\w*)((?:\s*\.\s*(?:slot\s*\([^()]*\)|[A-Za-z_]\w*))*)\s*\.\s*$/;
 
 const members = (before: string, after: string, decls: Declarations): Completion[] | undefined => {
@@ -152,6 +165,10 @@ const members = (before: string, after: string, decls: Declarations): Completion
   }
   const root = m[1];
   const steps = [...(m[2] ?? "").matchAll(/\.\s*(slot\s*\([^()]*\)|[A-Za-z_]\w*)/g)].map((s) => (s[1]?.startsWith("slot") ? "slot()" : s[1] ?? ""));
+  const module = decls.modules.get(root);
+  if (module && steps.length === 0) {
+    return moduleCompletions(module);
+  }
   const userEnum = decls.enums.get(root);
   if (userEnum && steps.length === 0) {
     return userEnum.map((label) => ({ label, kind: "variant", detail: root }));
@@ -189,13 +206,18 @@ const general = (decls: Declarations): Completion[] => {
   decls.locals.forEach((label) => add({ label, kind: "variable" }));
   decls.devices.forEach((d) => add({ label: d.name, kind: "device", detail: d.batch ? `all ${d.type}` : d.type }));
   decls.constants.forEach((label) => add({ label, kind: "constant" }));
+  decls.imported.forEach(({ module, member }, label) => add(memberCompletion(module, member, label)));
+  decls.modules.forEach((module, label) => {
+    const entry = docEntry(moduleId(module));
+    add({ label, kind: "module", detail: `std.${module}`, info: entry?.markdown, docId: entry?.id });
+  });
   decls.functions.forEach((detail, label) => add({ label, kind: "function", detail }));
   decls.enums.forEach((variants, name) => {
     add({ label: name, kind: "enum", detail: "enum" });
     variants.forEach((label) => add({ label, kind: "variant", detail: name }));
   });
   KEYWORDS.forEach((label) => add({ label, kind: "keyword" }));
-  Object.entries(BUILTINS).forEach(([label, detail]) => add({ label, kind: "function", detail }));
+  builtinCompletions().forEach(add);
   Object.keys(game.enums).forEach((label) => add({ label, kind: "enum", detail: "game enum" }));
   return options;
 };
@@ -227,6 +249,16 @@ export const completeAt = (source: string, offset: number): CompletionResult | u
   const before = source.slice(0, from);
   const after = source.slice(offset, lineEnd < 0 ? undefined : lineEnd);
   const decls = declarations(source);
+  if (/\bimport\s+$/.test(before)) {
+    return { from, options: [{ label: "std", kind: "module", detail: "standard library" }] };
+  }
+  if (/\bimport\s+std\.$/.test(before)) {
+    return { from, options: moduleListCompletions() };
+  }
+  const importMember = /\bimport\s+std\.(\w+)\.(?:\{[^}]*)?$/.exec(before);
+  if (importMember?.[1]) {
+    return { from, options: moduleCompletions(importMember[1]) };
+  }
   if (/\bdevices?\s+[A-Za-z_]\w*\s*:\s*$/.test(before)) {
     return { from, options: deviceTypeOptions() };
   }

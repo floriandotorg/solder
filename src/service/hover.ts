@@ -1,0 +1,70 @@
+import { deviceTypes, game } from "../game";
+import { builtinDocs } from "./builtins";
+import { declarations } from "./completions";
+import { builtinId, docEntry, memberId, moduleId } from "./docindex";
+
+export type Hover = { from: number; to: number; title: string; signature?: string; markdown: string; docId?: string };
+
+const BUILTIN_NAMES = new Set(builtinDocs.map((b) => b.name));
+
+const fromEntry = (id: string, from: number, to: number): Hover | undefined => {
+  const entry = docEntry(id);
+  return entry ? { from, to, title: entry.title, signature: entry.signature, markdown: entry.markdown, docId: entry.id } : undefined;
+};
+
+export const hoverAt = (source: string, offset: number): Hover | undefined => {
+  const isWord = (ch: string | undefined): boolean => ch !== undefined && /\w/.test(ch);
+  let from = offset;
+  let to = offset;
+  while (from > 0 && isWord(source[from - 1])) {
+    --from;
+  }
+  while (isWord(source[to])) {
+    ++to;
+  }
+  const word = source.slice(from, to);
+  if (!/^[A-Za-z_]\w*$/.test(word)) {
+    return undefined;
+  }
+  const lineStart = source.lastIndexOf("\n", from - 1) + 1;
+  const before = source.slice(lineStart, from);
+  const after = source.slice(to);
+  const decls = declarations(source);
+  const importPath = /\bimport\s+std\.(?:(\w+)\.(?:\{[^}]*)?)?$/.exec(before);
+  if (importPath) {
+    return importPath[1] ? fromEntry(memberId(importPath[1], word), from, to) : fromEntry(moduleId(word), from, to);
+  }
+  const qualifier = /([A-Za-z_]\w*)\s*\.\s*$/.exec(before)?.[1];
+  if (qualifier) {
+    const module = decls.modules.get(qualifier);
+    if (module) {
+      return fromEntry(memberId(module, word), from, to);
+    }
+    const device = decls.devices.get(qualifier);
+    const description = game.logicDescriptions[word];
+    if (device && description !== undefined) {
+      const access = [device.info.read.includes(word) ? "read" : "", device.info.write.includes(word) ? "write" : ""].filter(Boolean).join(" and ");
+      return { from, to, title: `${qualifier}.${word}`, signature: access ? `${device.type}: ${access}` : undefined, markdown: description };
+    }
+    return undefined;
+  }
+  if (/^\s*\.\s*\w/.test(after) && decls.modules.has(word)) {
+    return fromEntry(moduleId(decls.modules.get(word) ?? word), from, to);
+  }
+  const imported = decls.imported.get(word);
+  if (imported) {
+    return fromEntry(memberId(imported.module, imported.member), from, to);
+  }
+  const module = decls.modules.get(word);
+  if (module) {
+    return fromEntry(moduleId(module), from, to);
+  }
+  if (BUILTIN_NAMES.has(word) && /^\s*\(/.test(after)) {
+    return fromEntry(builtinId(word), from, to);
+  }
+  const device = deviceTypes.get(word);
+  if (device) {
+    return { from, to, title: word, signature: device.name, markdown: device.description || `Prefab \`${device.prefab}\`, hash ${device.hash}.` };
+  }
+  return undefined;
+};

@@ -1,0 +1,588 @@
+//! Mathematical constants and functions beyond the built-ins: powers and roots,
+//! logarithms, hyperbolic and degree-based trigonometry, interpolation, rounding,
+//! integer arithmetic and 2D vectors.
+//!
+//! Every function is inlined where you call it, so importing this module costs no
+//! lines. Constant arguments are folded away at compile time.
+//!
+//! ```solder
+//! import std.math
+//!
+//! fn main() {
+//!   self.Setting <- math.hypot(3, 4)
+//! }
+//! ```
+
+/// The ratio of a circle's circumference to its diameter.
+///
+/// ```solder
+/// math.PI // => 3.141592653589793
+/// ```
+const PI = 3.141592653589793
+
+/// A full turn in radians, `2 * PI`.
+///
+/// ```solder
+/// math.TAU // => 6.283185307179586
+/// ```
+const TAU = 6.283185307179586
+
+/// Euler's number, the base of the natural logarithm.
+///
+/// ```solder
+/// math.E // => 2.718281828459045
+/// ```
+const E = 2.718281828459045
+
+/// The golden ratio `(1 + sqrt(5)) / 2`.
+///
+/// ```solder
+/// math.PHI // => 1.618033988749895
+/// ```
+const PHI = 1.618033988749895
+
+/// The square root of 2.
+///
+/// ```solder
+/// math.SQRT2 // => 1.4142135623730951
+/// ```
+const SQRT2 = 1.4142135623730951
+
+/// The natural logarithm of 2.
+///
+/// ```solder
+/// math.LN2 // => 0.6931471805599453
+/// ```
+const LN2 = 0.6931471805599453
+
+/// The natural logarithm of 10.
+///
+/// ```solder
+/// math.LN10 // => 2.302585092994046
+/// ```
+const LN10 = 2.302585092994046
+
+/// Degrees per radian. Multiply radians by this to get degrees.
+///
+/// ```solder
+/// math.PI * math.DEG // => 180
+/// ```
+const DEG = 57.29577951308232
+
+/// Radians per degree. Multiply degrees by this to get radians.
+///
+/// ```solder
+/// 180 * math.RAD // => 3.141592653589793
+/// ```
+const RAD = 0.017453292519943295
+
+/// The square of `x`.
+///
+/// ```solder
+/// math.sq(-3) // => 9
+/// ```
+fn sq(x: num): num = x * x
+
+/// The cube of `x`.
+///
+/// ```solder
+/// math.cube(-2) // => -8
+/// ```
+fn cube(x: num): num = x * x * x
+
+/// The cube root of `x`. Unlike `pow(x, 1 / 3)` it also works for negative numbers.
+///
+/// ```solder
+/// math.cbrt(27) // => 3
+/// math.cbrt(-8) // => -2
+/// ```
+fn cbrt(x: num): num = sgn(x) * pow(abs(x), 1 / 3)
+
+/// The `n`-th root of `x`.
+///
+/// ```solder
+/// math.root(81, 4) // => 3
+/// ```
+fn root(x: num, n: num): num = pow(x, 1 / n)
+
+/// The length of the hypotenuse of a right triangle with legs `a` and `b`.
+///
+/// ```solder
+/// math.hypot(3, 4) // => 5
+/// ```
+fn hypot(a: num, b: num): num = sqrt(a * a + b * b)
+
+/// The length of the 3D vector `(a, b, c)`.
+///
+/// ```solder
+/// math.hypot3(2, 3, 6) // => 7
+/// ```
+fn hypot3(a: num, b: num, c: num): num = sqrt(a * a + b * b + c * c)
+
+/// The logarithm of `x` to base 2.
+///
+/// ```solder
+/// math.log2(1024) // => 10
+/// ```
+fn log2(x: num): num = log(x) / LN2
+
+/// The logarithm of `x` to base 10.
+///
+/// ```solder
+/// math.log10(1000) // => 3
+/// ```
+fn log10(x: num): num = log(x) / LN10
+
+/// The logarithm of `x` to an arbitrary `base`.
+///
+/// ```solder
+/// math.logBase(81, 3) // => 4
+/// ```
+fn logBase(x: num, base: num): num = log(x) / log(base)
+
+/// The hyperbolic sine.
+///
+/// ```solder
+/// math.sinh(1) // => 1.1752011936438014
+/// ```
+fn sinh(x: num): num = (exp(x) - exp(-x)) / 2
+
+/// The hyperbolic cosine.
+///
+/// ```solder
+/// math.cosh(1) // => 1.5430806348152437
+/// ```
+fn cosh(x: num): num = (exp(x) + exp(-x)) / 2
+
+/// The hyperbolic tangent, a smooth step from -1 to 1.
+///
+/// ```solder
+/// math.tanh(0.5) // => 0.46211715726000974
+/// ```
+fn tanh(x: num): num = 1 - 2 / (exp(2 * x) + 1)
+
+/// The inverse hyperbolic sine.
+///
+/// ```solder
+/// math.asinh(1.1752011936438014) // => 1
+/// ```
+fn asinh(x: num): num = log(x + sqrt(x * x + 1))
+
+/// The inverse hyperbolic cosine, for `x >= 1`.
+///
+/// ```solder
+/// math.acosh(1.5430806348152437) // => 1
+/// ```
+fn acosh(x: num): num = log(x + sqrt(x * x - 1))
+
+/// The inverse hyperbolic tangent, for `-1 < x < 1`.
+///
+/// ```solder
+/// math.atanh(0.46211715726000974) // => 0.5
+/// ```
+fn atanh(x: num): num = log((1 + x) / (1 - x)) / 2
+
+/// The logistic sigmoid `1 / (1 + e^-x)`, a smooth step from 0 to 1.
+///
+/// ```solder
+/// math.sigmoid(0) // => 0.5
+/// ```
+fn sigmoid(x: num): num = 1 / (1 + exp(-x))
+
+/// Converts degrees to radians.
+///
+/// ```solder
+/// math.toRadians(90) // => 1.5707963267948966
+/// ```
+fn toRadians(degrees: num): num = degrees * RAD
+
+/// Converts radians to degrees.
+///
+/// ```solder
+/// math.toDegrees(math.PI) // => 180
+/// ```
+fn toDegrees(radians: num): num = radians * DEG
+
+/// The sine of an angle in degrees.
+///
+/// ```solder
+/// math.sinDeg(30) // => 0.5
+/// ```
+fn sinDeg(degrees: num): num = sin(degrees * RAD)
+
+/// The cosine of an angle in degrees.
+///
+/// ```solder
+/// math.cosDeg(60) // => 0.5
+/// ```
+fn cosDeg(degrees: num): num = cos(degrees * RAD)
+
+/// The tangent of an angle in degrees.
+///
+/// ```solder
+/// math.tanDeg(45) // => 1
+/// ```
+fn tanDeg(degrees: num): num = tan(degrees * RAD)
+
+/// The arcsine in degrees.
+///
+/// ```solder
+/// math.asinDeg(0.5) // => 30
+/// ```
+fn asinDeg(x: num): num = asin(x) * DEG
+
+/// The arccosine in degrees.
+///
+/// ```solder
+/// math.acosDeg(0.5) // => 60
+/// ```
+fn acosDeg(x: num): num = acos(x) * DEG
+
+/// The arctangent in degrees.
+///
+/// ```solder
+/// math.atanDeg(1) // => 45
+/// ```
+fn atanDeg(x: num): num = atan(x) * DEG
+
+/// The angle of the vector `(x, y)` in degrees, from -180 to 180.
+///
+/// ```solder
+/// math.atan2Deg(1, -1) // => 135
+/// ```
+fn atan2Deg(y: num, x: num): num = atan2(y, x) * DEG
+
+/// Wraps an angle in degrees into the range `[0, 360)`.
+///
+/// ```solder
+/// math.wrapDegrees(-90) // => 270
+/// math.wrapDegrees(725) // => 5
+/// ```
+fn wrapDegrees(degrees: num): num = degrees % 360
+
+/// Wraps an angle in degrees into the range `[-180, 180)`.
+///
+/// ```solder
+/// math.wrapDegrees180(270) // => -90
+/// ```
+fn wrapDegrees180(degrees: num): num = (degrees + 180) % 360 - 180
+
+/// The shortest signed turn in degrees from angle `from` to angle `to`.
+/// Positive means counterclockwise, the result lies in `[-180, 180)`.
+///
+/// ```solder
+/// math.angleDifference(350, 10) // => 20
+/// math.angleDifference(10, 350) // => -20
+/// ```
+fn angleDifference(from: num, to: num): num = (to - from + 180) % 360 - 180
+
+/// Interpolates between two angles in degrees along the shortest path.
+///
+/// ```solder
+/// math.lerpDegrees(350, 10, 0.5) // => 0
+/// ```
+fn lerpDegrees(from: num, to: num, t: num): num = (from + angleDifference(from, to) * t) % 360
+
+/// The fractional part of `x`, always in `[0, 1)`.
+///
+/// ```solder
+/// math.fract(3.75) // => 0.75
+/// math.fract(-0.25) // => 0.75
+/// ```
+fn fract(x: num): num = x - floor(x)
+
+/// Wraps `x` into the range `[lo, hi)`, like a clock face.
+///
+/// ```solder
+/// math.wrap(12, 0, 10) // => 2
+/// math.wrap(-1, 0, 10) // => 9
+/// ```
+fn wrap(x: num, lo: num, hi: num): num = (x - lo) % (hi - lo) + lo
+
+/// Clamps `x` into `[0, 1]`.
+///
+/// ```solder
+/// math.clamp01(1.5) // => 1
+/// ```
+fn clamp01(x: num): num = clamp(x, 0, 1)
+
+/// Where `x` lies between `a` and `b`, as a fraction: 0 at `a`, 1 at `b`.
+/// The inverse of `lerp`. Not clamped.
+///
+/// ```solder
+/// math.inverseLerp(10, 20, 15) // => 0.5
+/// ```
+fn inverseLerp(a: num, b: num, x: num): num = (x - a) / (b - a)
+
+/// Maps `x` from the range `[inLo, inHi]` to `[outLo, outHi]`. Not clamped.
+///
+/// ```solder
+/// math.remap(50, 0, 100, 0, 1) // => 0.5
+/// math.remap(5, 0, 10, 100, 200) // => 150
+/// ```
+fn remap(x: num, inLo: num, inHi: num, outLo: num, outHi: num): num = outLo + (x - inLo) * (outHi - outLo) / (inHi - inLo)
+
+/// Like `remap`, but clamps the result to the output range.
+///
+/// ```solder
+/// math.remapClamped(150, 0, 100, 0, 1) // => 1
+/// ```
+fn remapClamped(x: num, inLo: num, inHi: num, outLo: num, outHi: num): num = lerp(outLo, outHi, (x - inLo) / (inHi - inLo))
+
+/// 0 below `edge`, 1 from `edge` on.
+///
+/// ```solder
+/// math.step(5, 4) // => 0
+/// math.step(5, 5) // => 1
+/// ```
+fn step(edge: num, x: num): num = x >= edge
+
+/// A smooth S-curve from 0 at `edge0` to 1 at `edge1` (Hermite interpolation).
+///
+/// ```solder
+/// math.smoothstep(0, 10, 5) // => 0.5
+/// math.smoothstep(0, 10, 2.5) // => 0.15625
+/// ```
+fn smoothstep(edge0: num, edge1: num, x: num): num {
+  let t = clamp((x - edge0) / (edge1 - edge0), 0, 1)
+  t * t * (3 - 2 * t)
+}
+
+/// An even smoother S-curve than `smoothstep`, with zero first and second derivatives at the ends.
+///
+/// ```solder
+/// math.smootherstep(0, 10, 2.5) // => 0.103515625
+/// ```
+fn smootherstep(edge0: num, edge1: num, x: num): num {
+  let t = clamp((x - edge0) / (edge1 - edge0), 0, 1)
+  t * t * t * (t * (6 * t - 15) + 10)
+}
+
+/// Rounds `x` to the nearest multiple of `step`. Halves round to even, like the game.
+///
+/// ```solder
+/// math.roundTo(17, 5) // => 15
+/// math.roundTo(0.237, 0.05) // => 0.25
+/// ```
+fn roundTo(x: num, step: num): num = round(x / step) * step
+
+/// Rounds `x` down to a multiple of `step`.
+///
+/// ```solder
+/// math.floorTo(19, 5) // => 15
+/// ```
+fn floorTo(x: num, step: num): num = floor(x / step) * step
+
+/// Rounds `x` up to a multiple of `step`.
+///
+/// ```solder
+/// math.ceilTo(11, 5) // => 15
+/// ```
+fn ceilTo(x: num, step: num): num = ceil(x / step) * step
+
+/// Rounds `x` to `digits` decimal places.
+///
+/// ```solder
+/// math.roundDecimals(3.14159, 2) // => 3.14
+/// ```
+fn roundDecimals(x: num, digits: num): num {
+  let factor = pow(10, digits)
+  round(x * factor) / factor
+}
+
+/// Whether `a` and `b` differ by at most `epsilon`.
+///
+/// ```solder
+/// math.nearlyEqual(0.1 + 0.2, 0.3) // => true
+/// math.nearlyEqual(1, 1.5, 0.1) // => false
+/// ```
+fn nearlyEqual(a: num, b: num, epsilon: num = 0.000001): bool = abs(a - b) <= epsilon
+
+/// Whether `x` lies in the closed range `[lo, hi]`.
+///
+/// ```solder
+/// math.between(5, 0, 10) // => true
+/// math.between(10, 0, 10) // => true
+/// ```
+fn between(x: num, lo: num, hi: num): bool = x >= lo and x <= hi
+
+/// The arithmetic mean of `a` and `b`.
+///
+/// ```solder
+/// math.mean(3, 8) // => 5.5
+/// ```
+fn mean(a: num, b: num): num = (a + b) / 2
+
+/// The arithmetic mean of three numbers.
+///
+/// ```solder
+/// math.mean3(1, 2, 6) // => 3
+/// ```
+fn mean3(a: num, b: num, c: num): num = (a + b + c) / 3
+
+/// The geometric mean of two non-negative numbers.
+///
+/// ```solder
+/// math.geometricMean(4, 9) // => 6
+/// ```
+fn geometricMean(a: num, b: num): num = sqrt(a * b)
+
+/// The middle value of three numbers. Good for rejecting a single bad sensor reading.
+///
+/// ```solder
+/// math.median3(5, 900, 7) // => 7
+/// ```
+fn median3(a: num, b: num, c: num): num = max(min(a, b), min(max(a, b), c))
+
+/// The smallest of three numbers.
+///
+/// ```solder
+/// math.min3(4, 2, 9) // => 2
+/// ```
+fn min3(a: num, b: num, c: num): num = min(a, min(b, c))
+
+/// The largest of three numbers.
+///
+/// ```solder
+/// math.max3(4, 2, 9) // => 9
+/// ```
+fn max3(a: num, b: num, c: num): num = max(a, max(b, c))
+
+/// Whether `x` is a whole number.
+///
+/// ```solder
+/// math.isInteger(4) // => true
+/// math.isInteger(4.5) // => false
+/// ```
+fn isInteger(x: num): bool = x == trunc(x)
+
+/// Whether the whole number `x` is even.
+///
+/// ```solder
+/// math.isEven(-4) // => true
+/// ```
+fn isEven(x: num): bool = x % 2 == 0
+
+/// Whether the whole number `x` is odd.
+///
+/// ```solder
+/// math.isOdd(7) // => true
+/// ```
+fn isOdd(x: num): bool = x % 2 == 1
+
+/// The greatest common divisor of two whole numbers (Euclid's algorithm).
+/// Runs a loop, so it costs a few lines when the arguments are not constants.
+///
+/// ```solder
+/// math.gcd(48, 18) // => 6
+/// ```
+fn gcd(a: num, b: num): num = if b == 0 { abs(a) } else { gcd(b, a % b) }
+
+/// The least common multiple of two whole numbers.
+///
+/// ```solder
+/// math.lcm(4, 6) // => 12
+/// ```
+fn lcm(a: num, b: num): num = abs(a * b) / gcd(a, b)
+
+fn factorialFrom(n: num, acc: num): num = if n <= 1 { acc } else { factorialFrom(n - 1, acc * n) }
+
+/// `n!`, the product `1 * 2 * ... * n`.
+///
+/// ```solder
+/// math.factorial(5) // => 120
+/// math.factorial(0) // => 1
+/// ```
+fn factorial(n: num): num = factorialFrom(n, 1)
+
+fn binomialFrom(n: num, k: num, i: num, acc: num): num = if i > k { acc } else { binomialFrom(n, k, i + 1, acc * (n - k + i) / i) }
+
+/// The binomial coefficient "n choose k": the number of ways to pick `k` of `n` things.
+///
+/// ```solder
+/// math.binomial(5, 2) // => 10
+/// ```
+fn binomial(n: num, k: num): num = binomialFrom(n, min(k, n - k), 1, 1)
+
+fn fibonacciFrom(n: num, a: num, b: num): num = if n <= 0 { a } else { fibonacciFrom(n - 1, b, a + b) }
+
+/// The `n`-th Fibonacci number, starting `0, 1, 1, 2, 3, 5, ...`.
+///
+/// ```solder
+/// math.fibonacci(10) // => 55
+/// ```
+fn fibonacci(n: num): num = fibonacciFrom(n, 0, 1)
+
+fn primeFrom(n: num, d: num): bool = if d * d > n { true } else if n % d == 0 { false } else { primeFrom(n, d + 1) }
+
+/// Whether the whole number `n` is prime.
+///
+/// ```solder
+/// math.isPrime(97) // => true
+/// math.isPrime(91) // => false
+/// ```
+fn isPrime(n: num): bool = if n < 2 { false } else { primeFrom(n, 2) }
+
+/// The sum `1 + 2 + ... + n`.
+///
+/// ```solder
+/// math.triangular(100) // => 5050
+/// ```
+fn triangular(n: num): num = n * (n + 1) / 2
+
+/// The distance between the points `(x1, y1)` and `(x2, y2)`.
+///
+/// ```solder
+/// math.distance(1, 1, 4, 5) // => 5
+/// ```
+fn distance(x1: num, y1: num, x2: num, y2: num): num = hypot(x2 - x1, y2 - y1)
+
+/// The dot product of two 2D vectors.
+///
+/// ```solder
+/// math.dot(1, 2, 3, 4) // => 11
+/// ```
+fn dot(x1: num, y1: num, x2: num, y2: num): num = x1 * x2 + y1 * y2
+
+/// The z component of the cross product of two 2D vectors. Positive if the second
+/// vector is counterclockwise from the first.
+///
+/// ```solder
+/// math.cross(1, 0, 0, 1) // => 1
+/// ```
+fn cross(x1: num, y1: num, x2: num, y2: num): num = x1 * y2 - y1 * x2
+
+/// Scales the vector `(x, y)` to length 1.
+///
+/// ```solder
+/// math.normalize(3, 4)._0 // => 0.6
+/// ```
+fn normalize(x: num, y: num): (num, num) {
+  let length = hypot(x, y)
+  (x / length, y / length)
+}
+
+/// Rotates the vector `(x, y)` counterclockwise by `degrees`.
+///
+/// ```solder
+/// math.rotate(1, 0, 90)._1 // => 1
+/// ```
+fn rotate(x: num, y: num, degrees: num): (num, num) {
+  let c = cosDeg(degrees)
+  let s = sinDeg(degrees)
+  (x * c - y * s, x * s + y * c)
+}
+
+/// Converts polar coordinates (radius, angle in degrees) to `(x, y)`.
+///
+/// ```solder
+/// math.fromPolar(2, 90)._1 // => 2
+/// ```
+fn fromPolar(radius: num, degrees: num): (num, num) = (radius * cosDeg(degrees), radius * sinDeg(degrees))
+
+/// Converts `(x, y)` to polar coordinates `(radius, angle in degrees)`.
+///
+/// ```solder
+/// math.toPolar(0, 3)._1 // => 90
+/// ```
+fn toPolar(x: num, y: num): (num, num) = (hypot(x, y), atan2Deg(y, x))

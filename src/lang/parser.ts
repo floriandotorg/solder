@@ -1,4 +1,4 @@
-import { CompileError, type DeviceBinding, type Expr, type Item, type MatchArm, type Param, type Pattern, type Program, type Span, type Stmt, type TypeExpr } from "./ast";
+import { CompileError, type DeviceBinding, type Expr, type ImportName, type Item, type MatchArm, type Param, type Pattern, type Program, type Span, type Stmt, type TypeExpr } from "./ast";
 import { lex, type Token } from "./lexer";
 
 const BINARY_LEVELS: string[][] = [["or", "||"], ["and", "&&"], ["==", "!=", "<", "<=", ">", ">="], ["|"], ["^"], ["&"], ["<<", ">>", ">>>"], ["+", "-"], ["*", "/", "%"]];
@@ -6,7 +6,7 @@ const NORMALIZED: Record<string, string> = { "||": "or", "&&": "and", "!": "not"
 const CONTINUATION_OPS = new Set(["or", "||", "and", "&&", "==", "!=", "<", "<=", ">", ">=", "|", "^", "&", "*", "/", "%"]);
 const STATEMENT_KEYWORDS = new Set(["let", "yield", "sleep", "wait", "halt"]);
 
-export const parse = (source: string): Program => new Parser(lex(source)).program();
+export const parse = (source: string, file?: string): Program => new Parser(lex(source, file)).program();
 
 class Parser {
   private pos = 0;
@@ -111,9 +111,45 @@ class Parser {
         return this.deviceItem();
       case "fn":
         return this.fnItem();
+      case "import":
+        return this.importItem();
       default:
         throw new CompileError(`unknown declaration '${token.value}'`, token.span);
     }
+  }
+
+  private importItem(): Item {
+    const span = this.next().span;
+    const path = [this.ident().name];
+    while (this.eatOp(".")) {
+      if (this.eatOp("*")) {
+        return { k: "import", path, names: "all", span };
+      }
+      if (this.isOp("{")) {
+        return { k: "import", path, names: this.importNames(), span };
+      }
+      path.push(this.ident().name);
+    }
+    const alias = this.eatId("as") ? this.ident().name : undefined;
+    return { k: "import", path, alias, span };
+  }
+
+  private importNames(): ImportName[] {
+    this.expectOp("{");
+    const names: ImportName[] = [];
+    this.skipNewlines();
+    while (!this.isOp("}")) {
+      const { name, span } = this.ident();
+      const alias = this.eatId("as") ? this.ident().name : undefined;
+      names.push({ name, alias, span });
+      this.skipNewlines();
+      if (!this.eatOp(",")) {
+        break;
+      }
+      this.skipNewlines();
+    }
+    this.expectOp("}");
+    return names;
   }
 
   private enumItem(): Item {
@@ -207,6 +243,20 @@ class Parser {
   }
 
   private typeExpr(): TypeExpr {
+    if (this.isId("fn") && this.isOp("(", 1)) {
+      const span = this.next().span;
+      this.expectOp("(");
+      const params: TypeExpr[] = [];
+      while (!this.isOp(")")) {
+        params.push(this.typeExpr());
+        if (!this.eatOp(",")) {
+          break;
+        }
+      }
+      this.expectOp(")");
+      const ret = this.eatOp("->") ? this.typeExpr() : undefined;
+      return { k: "fn", params, ret, span };
+    }
     if (this.isOp("(")) {
       const span = this.expectOp("(");
       const items: TypeExpr[] = [];

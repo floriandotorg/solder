@@ -15,7 +15,8 @@
     "prove": "bun tools/prove.ts",
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "std": "bun tools/build-std.ts"
   },
   "dependencies": {
     "zod": "^4.6.7"

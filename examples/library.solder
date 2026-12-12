@@ -1,0 +1,21 @@
+// A greenhouse controller built from the standard library.
+import std.plants
+import std.control
+import std.temperature
+import std.color.{level}
+
+device air: GasSensor at d0
+device heater: WallHeater at d1
+device display: ConsoleLED5 at d2
+devices lights: GrowLight
+
+fn main(heating: bool = false, tick: num = 0) {
+  let t = air.Temperature
+  let on = control.heatWithHysteresis(heating, t, plants.IDEAL_MIN, plants.IDEAL_MAX - 5)
+  heater.On <- on
+  lights.On <- plants.lightOn(tick, plants.LIGHT_SECONDS, plants.DARK_SECONDS)
+  display.Setting <- temperature.toCelsius(t)
+  display.Color <- level((t - plants.TEMPERATURE_MIN) / (plants.IDEAL_MAX - plants.TEMPERATURE_MIN))
+  yield
+  main(on, (tick + 1) % 1800)
+}

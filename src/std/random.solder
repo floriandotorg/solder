@@ -1,0 +1,80 @@
+//! Random numbers built on the IC's `rand()`, which returns a uniformly distributed
+//! number in `[0, 1)` on every call.
+//!
+//! ```solder
+//! import std.random
+//!
+//! devices leds: ConsoleLED5
+//!
+//! fn main() {
+//!   leds.Color <- random.color()
+//!   sleep 1
+//!   main()
+//! }
+//! ```
+
+/// A random number in `[lo, hi)`.
+///
+/// ```solder
+/// import std.random
+/// fn main() { self.Setting <- random.between(10, 20) }
+/// ```
+fn between(lo: num, hi: num): num = lo + rand() * (hi - lo)
+
+/// A random whole number from `lo` to `hi`, both included.
+///
+/// ```solder
+/// import std.random
+/// fn main() { self.Setting <- random.integer(1, 6) }
+/// ```
+fn integer(lo: num, hi: num): num = floor(lo + rand() * (hi - lo + 1))
+
+/// True with the given probability from 0 to 1.
+///
+/// ```solder
+/// import std.random
+/// devices lights: WallLight
+/// fn main() { lights.On <- random.chance(0.1) }
+/// ```
+fn chance(probability: num): bool = rand() < probability
+
+/// A coin flip.
+///
+/// ```solder
+/// import std.random
+/// devices lights: WallLight
+/// fn main() { lights.On <- random.coin() }
+/// ```
+fn coin(): bool = rand() < 0.5
+
+/// A random sign, -1 or 1.
+///
+/// ```solder
+/// import std.random
+/// fn main() { self.Setting <- random.sign() }
+/// ```
+fn sign(): num = if rand() < 0.5 { -1 } else { 1 }
+
+/// A random value near `center`, at most `spread` away in either direction.
+///
+/// ```solder
+/// import std.random
+/// fn main() { self.Setting <- random.jitter(100, 5) }
+/// ```
+fn jitter(center: num, spread: num): num = center + (rand() * 2 - 1) * spread
+
+/// A random bright color: red, orange, yellow, green, blue or purple.
+///
+/// ```solder
+/// import std.random
+/// devices leds: ConsoleLED5
+/// fn main() { leds.Color <- random.color() }
+/// ```
+fn color(): Color = match floor(rand() * 6) {
+  0 => Color.Red,
+  1 => Color.Orange,
+  2 => Color.Yellow,
+  3 => Color.Green,
+  4 => Color.Blue,
+  _ => Color.Purple,
+}

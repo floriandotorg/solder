@@ -1,0 +1,145 @@
+//! Control logic: hysteresis, dead bands, edge detection, latches, filters, rate
+//! limiters and a PID controller.
+//!
+//! Controllers that need memory take their previous state as an argument and return
+//! the new one. Keep the state in a parameter of your main loop:
+//!
+//! ```solder
+//! import std.control
+//!
+//! device room: GasSensor at d0
+//! device heater: WallHeater at d1
+//!
+//! fn main(heating: bool = false) {
+//!   let on = control.heatWithHysteresis(heating, room.Temperature, 290, 296)
+//!   heater.On <- on
+//!   yield
+//!   main(on)
+//! }
+//! ```
+
+/// Two-point control for heating (or anything that should switch on when a value
+/// is too low): switches on below `low`, off above `high`, and otherwise keeps its
+/// previous state. The gap between the two avoids rapid switching.
+///
+/// ```solder
+/// control.heatWithHysteresis(false, 289, 290, 296) // => true
+/// control.heatWithHysteresis(true, 293, 290, 296) // => true
+/// control.heatWithHysteresis(false, 293, 290, 296) // => false
+/// control.heatWithHysteresis(true, 297, 290, 296) // => false
+/// ```
+fn heatWithHysteresis(on: bool, value: num, low: num, high: num): bool = value < low or (on and value <= high)
+
+/// Two-point control for cooling (or anything that should switch on when a value is
+/// too high): switches on above `high`, off below `low`, and otherwise keeps its
+/// previous state.
+///
+/// ```solder
+/// control.coolWithHysteresis(false, 297, 290, 296) // => true
+/// control.coolWithHysteresis(true, 293, 290, 296) // => true
+/// control.coolWithHysteresis(true, 289, 290, 296) // => false
+/// ```
+fn coolWithHysteresis(on: bool, value: num, low: num, high: num): bool = value > high or (on and value >= low)
+
+/// Which way to push a value toward `target`: -1 if it is above `target + band`,
+/// 1 if it is below `target - band`, 0 inside the dead band.
+///
+/// ```solder
+/// control.deadband(300, 293, 2) // => -1
+/// control.deadband(292, 293, 2) // => 0
+/// control.deadband(280, 293, 2) // => 1
+/// ```
+fn deadband(value: num, target: num, band: num): num = if value > target + band { -1 } else if value < target - band { 1 } else { 0 }
+
+/// True only on the tick where a signal switches from false to true.
+///
+/// ```solder
+/// control.risingEdge(false, true) // => true
+/// control.risingEdge(true, true) // => false
+/// ```
+fn risingEdge(previous: bool, current: bool): bool = current and not previous
+
+/// True only on the tick where a signal switches from true to false.
+///
+/// ```solder
+/// control.fallingEdge(true, false) // => true
+/// ```
+fn fallingEdge(previous: bool, current: bool): bool = previous and not current
+
+/// True on any change of a signal.
+///
+/// ```solder
+/// control.changed(3, 4) // => true
+/// control.changed(4, 4) // => false
+/// ```
+fn changed(previous: num, current: num): bool = previous != current
+
+/// A set/reset latch: `set` switches it on, `reset` switches it off (reset wins),
+/// otherwise it keeps its state. Good for alarms that must be acknowledged.
+///
+/// ```solder
+/// control.latch(false, true, false) // => true
+/// control.latch(true, false, false) // => true
+/// control.latch(true, true, true) // => false
+/// ```
+fn latch(state: bool, set: bool, reset: bool): bool = (state or set) and not reset
+
+/// Flips a state each time `trigger` rises, like a push button that toggles a light.
+/// Pass the trigger value of the previous tick as `previousTrigger`.
+///
+/// ```solder
+/// control.toggleOnPress(false, false, true) // => true
+/// control.toggleOnPress(true, true, true) // => true
+/// control.toggleOnPress(true, false, true) // => false
+/// ```
+fn toggleOnPress(state: bool, previousTrigger: bool, trigger: bool): bool = if trigger and not previousTrigger { not state } else { state }
+
+/// An exponential moving average: smooths a noisy signal. `alpha` between 0 and 1;
+/// smaller is smoother but slower.
+///
+/// ```solder
+/// control.smooth(100, 200, 0.25) // => 125
+/// ```
+fn smooth(average: num, sample: num, alpha: num): num = average + (sample - average) * alpha
+
+/// Moves `current` toward `target` by at most `maxStep`. Use it to ramp pumps,
+/// doors or settings smoothly instead of jumping.
+///
+/// ```solder
+/// control.approach(10, 50, 15) // => 25
+/// control.approach(45, 50, 15) // => 50
+/// control.approach(50, 10, 15) // => 35
+/// ```
+fn approach(current: num, target: num, maxStep: num): num = current + clamp(target - current, -maxStep, maxStep)
+
+/// A proportional controller: `gain * (target - value)`, clamped to `[lo, hi]`.
+///
+/// ```solder
+/// control.proportional(290, 293, 10, 0, 100) // => 30
+/// control.proportional(280, 293, 10, 0, 100) // => 100
+/// ```
+fn proportional(value: num, target: num, gain: num, lo: num, hi: num): num = clamp(gain * (target - value), lo, hi)
+
+/// One step of a PID controller. `state` is `(integral, previousError)` from the
+/// last tick, start with `(0, 0)`. Returns `(output, newState)`, with the output
+/// clamped to `[lo, hi]` and the integral clamped so it cannot wind up beyond them.
+///
+/// ```solder
+/// control.pid((0, 0), 2, 1, 0.5, 0, -100, 100)._0 // => 3
+/// control.pid((4, 1), 2, 1, 0, 1, -100, 100)._1._0 // => 6
+/// ```
+fn pid(state: (num, num), error: num, kp: num, ki: num, kd: num, lo: num, hi: num): (num, (num, num)) {
+  let (integral, previous) = state
+  let next = if ki == 0 { integral + error } else { clamp(integral + error, lo / ki, hi / ki) }
+  let output = clamp(kp * error + ki * next + kd * (error - previous), lo, hi)
+  (output, (next, error))
+}
+
+/// Splits a demand between a small and a big actuator: the small one covers demand up
+/// to `smallCapacity`, the big one takes the rest. Returns `(small, big)`.
+///
+/// ```solder
+/// control.split(30, 50)._0 // => 30
+/// control.split(80, 50)._1 // => 30
+/// ```
+fn split(demand: num, smallCapacity: num): (num, num) = (min(demand, smallCapacity), max(demand - smallCapacity, 0))
