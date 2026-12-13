@@ -1,5 +1,6 @@
 import { pureOps } from "../ic10/semantics";
-import { instUses, konst, operandKey, termUses, vref, type DeviceRef, type Edge, type Func, type Inst, type Operand } from "../ir/ir";
+import { konst, operandKey, useCounts, vref, type DeviceRef, type Edge, type Func, type Inst, type Operand } from "../ir/ir";
+import { comparisonBound } from "../opt/fold";
 import { game } from "../game";
 import { num, reg, type MFunc, type MInst, type MOperand, type MTerm } from "./mir";
 
@@ -120,7 +121,7 @@ export const sequentializeCopies = (copies: { dst: number; src: MOperand }[], fr
 };
 
 const shareEqualityTests = (instructions: Inst[], uses: Map<number, number>): Inst[] => {
-  if (!instructions.some((i) => i.k === "op" && i.op === "sne") || !instructions.some((i) => i.k === "op" && i.op === "seq")) {
+  if (!instructions.some((i) => i.k === "op" && (i.op === "sne" || i.op === "seqz"))) {
     return instructions;
   }
   const definitions = new Map<number, Extract<Inst, { k: "op" }>>();
@@ -146,7 +147,17 @@ const shareEqualityTests = (instructions: Inst[], uses: Map<number, number>): In
       }
       const def = definitions.get(test.id);
       const flag = definitions.get(other.id);
-      if (!def || (def.op !== "seq" && def.op !== "sne") || !flag || !pureOps[flag.op]?.boolResult) {
+      if (!def || !flag || !pureOps[flag.op]?.boolResult) {
+        continue;
+      }
+      const original = def.args[0];
+      if (def.op === "seqz" && original) {
+        removed.add(def);
+        const args = inst.op === "and" ? [original, konst(0), other] : [original, other, konst(1)];
+        replacements.set(inst, { ...inst, op: "select", args });
+        break;
+      }
+      if (def.op !== "seq" && def.op !== "sne") {
         continue;
       }
       const kept = comparisons.get(key(def.op === "seq" ? "sne" : "seq", def.args));
@@ -168,15 +179,59 @@ const shareEqualityTests = (instructions: Inst[], uses: Map<number, number>): In
   return instructions.filter((i) => !removed.has(i)).map((i) => replacements.get(i) ?? i);
 };
 
-export const selectInstructions = (func: Func, optimize = true): MFunc => {
-  const uses = new Map<number, number>();
-  for (const block of func.blocks.values()) {
-    for (const o of [...block.insts.flatMap(instUses), ...termUses(block.term)]) {
-      if (o.k === "v") {
-        uses.set(o.id, (uses.get(o.id) ?? 0) + 1);
+const comparison = (i: Inst | undefined) => {
+  if (i?.k !== "op") {
+    return undefined;
+  }
+  const bound = comparisonBound(i);
+  if (bound?.value.k !== "v" || !Number.isFinite(bound.limit) || Math.abs(bound.limit) > 1e12
+    || (bound.limit !== 0 && Math.abs(bound.limit) < 1e-12)) {
+    return undefined;
+  }
+  return { inst: i, x: bound.value, limit: bound.limit, below: bound.upper, strict: bound.strict };
+};
+
+const adjacent = (value: number, increase: boolean): number => {
+  const view = new DataView(new ArrayBuffer(8));
+  view.setFloat64(0, value);
+  view.setBigUint64(0, view.getBigUint64(0) + ((value > 0) === increase ? 1n : -1n));
+  return view.getFloat64(0);
+};
+
+const selectThresholds = (instructions: Inst[], uses: Map<number, number>): Inst[] => {
+  if (!instructions.some((i) => i.k === "op" && i.op === "select")) {
+    return instructions;
+  }
+  const defs = new Map<number, Inst>();
+  const removed = new Set<Inst>();
+  const result: Inst[] = [];
+  for (const inst of instructions) {
+    if (inst.k === "op") {
+      defs.set(inst.dst, inst);
+    }
+    if (inst.k === "op" && inst.op === "select") {
+      const [flag, a, b] = inst.args;
+      const left = comparison(a?.k === "v" && uses.get(a.id) === 1 ? defs.get(a.id) : undefined);
+      const right = comparison(b?.k === "v" && uses.get(b.id) === 1 ? defs.get(b.id) : undefined);
+      if (flag && left && right && left.x.id === right.x.id && left.below === right.below
+        && (left.strict === right.strict || left.limit !== 0 || right.limit !== 0)) {
+        const strict = left.limit === 0 ? left.strict : right.strict;
+        const bound = (c: typeof left) => konst(c.strict === strict ? c.limit : adjacent(c.limit, c.below === strict));
+        const op = left.below ? (strict ? "slt" : "sle") : (strict ? "sgt" : "sge");
+        removed.add(left.inst);
+        removed.add(right.inst);
+        result.push({ ...inst, dst: left.inst.dst, args: [flag, bound(left), bound(right)] });
+        result.push({ ...inst, op, args: [left.x, vref(left.inst.dst)] });
+        continue;
       }
     }
+    result.push(inst);
   }
+  return result.filter((i) => !removed.has(i));
+};
+
+export const selectInstructions = (func: Func, optimize = true): MFunc => {
+  const uses = useCounts(func);
   let nextReg = Math.max(0, ...[...func.blocks.values()].flatMap((b) => [...b.params, ...b.insts.flatMap((i) => ("dst" in i ? [i.dst] : []))])) + 1;
   let nextBlock = Math.max(0, ...func.blocks.keys()) + 1;
   const fresh = (): number => {
@@ -193,7 +248,7 @@ export const selectInstructions = (func: Func, optimize = true): MFunc => {
     );
   };
   for (const block of func.blocks.values()) {
-    const insts = (optimize ? shareEqualityTests(block.insts, uses) : block.insts).map(selectInst);
+    const insts = (optimize ? selectThresholds(shareEqualityTests(block.insts, uses), uses) : block.insts).map(selectInst);
     let term: MTerm;
     const t = block.term;
     if (t.k === "halt") {

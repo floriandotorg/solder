@@ -1,11 +1,6 @@
-move r0 5
-s d0 On 1
-sub r0 r0 1
+add sp sp 1
+slt r1 sp 6
+s d0 On r1
+mod sp sp 8
 yield
-bgtz r0 1
-move r0 3
-s d0 On 0
-sub r0 r0 1
-yield
-bgtz r0 6
 j 0

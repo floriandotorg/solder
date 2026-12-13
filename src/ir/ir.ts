@@ -148,6 +148,18 @@ export const termEdges = (term: Term): Edge[] => {
 
 export const termUses = (term: Term): Operand[] => [...(term.k === "branch" ? [term.cond] : []), ...termEdges(term).flatMap((e) => e.args)];
 
+export const useCounts = (func: Func): Map<number, number> => {
+  const counts = new Map<number, number>();
+  for (const block of func.blocks.values()) {
+    for (const o of [...block.insts.flatMap(instUses), ...termUses(block.term)]) {
+      if (o.k === "v") {
+        counts.set(o.id, (counts.get(o.id) ?? 0) + 1);
+      }
+    }
+  }
+  return counts;
+};
+
 export const mapTermUses = (term: Term, f: (o: Operand) => Operand): Term => {
   const edge = (e: Edge): Edge => ({ block: e.block, args: e.args.map(f) });
   switch (term.k) {

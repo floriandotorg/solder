@@ -1,18 +1,6 @@
-import { instUses, mapInstUses, mapTermUses, predecessors, termUses, type Block, type Edge, type Func, type Inst, type Operand } from "../ir/ir";
+import { instUses, mapInstUses, mapTermUses, predecessors, sameOperand, termEdges, konst, vref, termUses, useCounts, type Block, type Edge, type Func, type Inst, type Operand } from "../ir/ir";
 import { dominators } from "./dominators";
 import { valueSets } from "./fold";
-
-const useCounts = (func: Func): Map<number, number> => {
-  const counts = new Map<number, number>();
-  for (const block of func.blocks.values()) {
-    for (const o of [...block.insts.flatMap(instUses), ...termUses(block.term)]) {
-      if (o.k === "v") {
-        counts.set(o.id, (counts.get(o.id) ?? 0) + 1);
-      }
-    }
-  }
-  return counts;
-};
 
 const definitions = (func: Func): Map<number, { block: Block; inst: Extract<Inst, { k: "op" }> }> => {
   const defs = new Map<number, { block: Block; inst: Extract<Inst, { k: "op" }> }>();
@@ -344,6 +332,9 @@ export const threadKnownBranches = (func: Func, bools: Set<number>): boolean => 
         continue;
       }
       const chosen = known ? tt.then : tt.else;
+      if (chosen.args.some((o) => o.k === "v" && defs.get(o.id)?.block === target)) {
+        continue;
+      }
       const mapping = new Map<number, Operand>();
       target.params.forEach((p, n) => {
         const arg = edge.args[n];
@@ -357,4 +348,99 @@ export const threadKnownBranches = (func: Func, bools: Set<number>): boolean => 
     }
   }
   return changed;
+};
+
+const sameDestination = (a: Edge, b: Edge) => a.block === b.block && a.args.length === b.args.length
+  && a.args.every((arg, n) => {
+    const other = b.args[n];
+    return other && sameOperand(arg, other);
+  });
+
+export const mergeThresholds = (func: Func): boolean => {
+  const preds = predecessors(func);
+  for (const block of func.blocks.values()) {
+    const t = block.term;
+    const first = block.insts.at(-1);
+    if (t.k !== "branch" || first?.k !== "op" || t.cond.k !== "v" || first.dst !== t.cond.id
+      || !["slt", "sle", "sgt", "sge"].includes(first.op)) {
+      continue;
+    }
+    const guard = func.block(t.else.block);
+    const gate = guard.term;
+    if (guard.id === func.entry || gate.k !== "branch" || guard.params.length || preds.get(guard.id)?.length !== 1
+      || !guard.insts.every((i) => i.k === "op" && ["seq", "sne", "seqz", "snez"].includes(i.op))) {
+      continue;
+    }
+    const next = func.block(gate.then.block);
+    const second = next.insts[0];
+    if (next.id === func.entry || next.id === block.id || next.params.length || preds.get(next.id)?.length !== 1 || next.insts.length !== 1
+      || second?.k !== "op" || second.op !== first.op || next.term.k !== "branch"
+      || next.term.cond.k !== "v" || next.term.cond.id !== second.dst
+      || !sameDestination(t.then, next.term.then) || !sameDestination(gate.else, next.term.else)) {
+      continue;
+    }
+    const [x, a] = first.args;
+    const [y, b] = second.args;
+    if (!x || !y || !sameOperand(x, y) || a?.k !== "c" || b?.k !== "c") {
+      continue;
+    }
+    const limit = first.op === "slt" || first.op === "sle" ? Math.max(a.v, b.v) : Math.min(a.v, b.v);
+    if (Number.isNaN(limit)) {
+      continue;
+    }
+    const threshold = func.newVar();
+    const test = func.newVar();
+    block.insts.push(...guard.insts, second,
+      { k: "op", op: "select", dst: threshold, args: [gate.cond, { k: "c", v: limit }, a] },
+      { k: "op", op: first.op, dst: test, args: [x, vref(threshold)] });
+    block.term = { k: "branch", cond: vref(test), then: t.then, else: gate.else };
+    func.blocks.delete(guard.id);
+    func.blocks.delete(next.id);
+    return true;
+  }
+  return false;
+};
+
+export const carryComparison = (func: Func): boolean => {
+  const counts = useCounts(func);
+  for (const header of func.blocks.values()) {
+    for (const [n, param] of header.params.entries()) {
+      if (counts.get(param) !== 1) {
+        continue;
+      }
+      const test = header.insts.find((i) => i.k === "op" && i.op === "seq" && i.args[0]?.k === "v" && i.args[0].id === param);
+      if (test?.k !== "op" || test.args[1]?.k !== "c") {
+        continue;
+      }
+      const expected = test.args[1];
+      const incoming: [Edge, Operand | undefined][] = [];
+      for (const block of func.blocks.values()) {
+        for (const edge of termEdges(block.term)) {
+          if (edge.block !== header.id) {
+            continue;
+          }
+          const arg = edge.args[n];
+          if (arg?.k === "c") {
+            incoming.push([edge, konst(Number(arg.v === expected.v))]);
+          } else {
+            const match = block.insts.find((i) => i.k === "op" && i.op === "seq" && i.args[0] && i.args[1]
+              && arg && sameOperand(i.args[0], arg) && sameOperand(i.args[1], expected));
+            incoming.push([edge, match?.k === "op" ? vref(match.dst) : undefined]);
+          }
+        }
+      }
+      if (!incoming.length || incoming.some(([, value]) => !value)) {
+        continue;
+      }
+      for (const [edge, value] of incoming) {
+        if (value) {
+          edge.args[n] = value;
+        }
+      }
+      test.op = "move";
+      test.args = [vref(param)];
+      return true;
+    }
+  }
+  return false;
 };

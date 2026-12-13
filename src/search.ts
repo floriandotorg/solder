@@ -1,7 +1,8 @@
 import { better, generate, type Generated } from "./backend/generate";
 import { cloneFunc } from "./ir/clone";
 import { formatFunc, type Func } from "./ir/ir";
-import { splitConditions, threadKnownBranches } from "./opt/conditions";
+import { CompileError } from "./lang/ast";
+import { carryComparison, mergeThresholds, splitConditions, threadKnownBranches } from "./opt/conditions";
 import { commonSubexpressions } from "./opt/cse";
 import { eliminateDeadCode } from "./opt/dce";
 import { booleanVars, foldConstants } from "./opt/fold";
@@ -18,20 +19,23 @@ import {
   yieldDistributionCandidates,
   type SpeculationPolicy,
 } from "./opt/ifconvert";
+import { fuseMemoryPasses } from "./opt/memory";
+import { mergePeriodicOutputs } from "./opt/periodic";
 import { simplifyCfg } from "./opt/simplify";
 import { superoptimizeFinite } from "./opt/superopt";
 
-export const optimizeIr = (func: Func): void => {
+export const optimizeIr = (func: Func, preserveIdentities = false): void => {
   for (let round = 0; round < 50; ++round) {
     const changed = [
       simplifyCfg(func),
-      foldConstants(func),
+      foldConstants(func, preserveIdentities),
       commonSubexpressions(func),
       eliminateDeadCode(func),
       splitConditions(func, booleanVars(func)),
       threadKnownBranches(func, booleanVars(func)),
       sinkYields(func),
       rebaseCompares(func),
+      carryComparison(func),
       superoptimizeFinite(func),
     ].some(Boolean);
     if (!changed) {
@@ -54,12 +58,15 @@ export const transformations = (func: Func, policy: SpeculationPolicy, rolled = 
     return apply;
   });
   const result = [
+    ...(func.blocks.size >= 4 ? [mergeThresholds] : []),
+    ...(func.blocks.size === 3 ? [mergePeriodicOutputs] : []),
     ...conversions,
     ...hoists,
     ...yieldDistributionCandidates(func).map((id): Transformation => (f) => distributeYield(f, id)),
     ...storeSinkCandidates(func).map((id): Transformation => (f) => sinkStore(f, id)),
   ];
   if (rolled) {
+    result.push(fuseMemoryPasses);
     for (const group of [conversions, terminal]) {
       if (group.length > 1) {
         result.push((f) => group.every((apply) => apply(f)));
@@ -96,7 +103,13 @@ export const beamSearch = (start: Func, policy: SpeculationPolicy, options: Sear
         }
         seen.add(key);
         ++explored;
-        next.push({ func: candidate, result: generate(candidate) });
+        try {
+          next.push({ func: candidate, result: generate(candidate) });
+        } catch (error) {
+          if (!(error instanceof CompileError)) {
+            throw error;
+          }
+        }
       }
     }
     if (next.length === 0) {

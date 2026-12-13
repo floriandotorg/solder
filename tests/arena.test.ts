@@ -1,10 +1,15 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import type { LInst } from "../src/backend/emit";
+import { render, type LInst } from "../src/backend/emit";
 import { rollLoops } from "../src/backend/loops";
 import { num, reg } from "../src/backend/mir";
 import { compile } from "../src/compiler";
+import { game } from "../src/game";
+import { Ic10Machine, makeDevice, World } from "../src/ic10/machine";
 import { differentialTest } from "../src/interp/harness";
+import { Func, konst, vref } from "../src/ir/ir";
+import { eliminateDeadCode } from "../src/opt/dce";
+import { foldConstants } from "../src/opt/fold";
 
 test("validation detects an incorrect stack write even without a device output", () => {
   const source = "fn main() { self.mem(4) <- 3 }";
@@ -104,7 +109,9 @@ test("loop formation requires matching branch destinations and a single entry", 
   ];
   const alloc = new Map([[0, 0]]);
   const matching = [...body(0, 1), ...body(1, 3)];
-  expect(rollLoops(matching, alloc)).toHaveLength(6);
+  expect(render(rollLoops(matching, alloc) ?? [], new Map())).toEqual([
+    "get r0 db sp", "beqz r0 3", "move r0 1", "push r0", "blt sp 2 0",
+  ]);
   expect(rollLoops(matching, new Map([[0, 16]]))).toHaveLength(7);
   expect(rollLoops([branch(1), ...matching], alloc)).toBeUndefined();
   expect(rollLoops([branch(3), ...matching], alloc)).toBeUndefined();
@@ -292,4 +299,222 @@ test("adjacent memory loops reuse the stack pointer on fallthrough", () => {
   const { code } = compile(source);
   expect(differentialTest(source, code, 180, 815, true)).toBeUndefined();
   expect(code.match(/^move sp /gm)).toHaveLength(1);
+});
+
+test("a yield between samples stays before the next repeated calculation", () => {
+  for (const [name, limit] of [["attenuation", 10], ["distance", 11]] as const) {
+    const source = sequence(name);
+    const { code, lines } = compile(source);
+    expect(differentialTest(source, code, 120, 815, true)).toBeUndefined();
+    expect(lines).toBeLessThanOrEqual(limit);
+  }
+});
+
+test("descending stack reads reuse the pointer after a recording loop", () => {
+  const source = sequence("review");
+  const { code, lines } = compile(source);
+  expect(differentialTest(source, code, 400, 35, true)).toBeUndefined();
+  expect(code).toContain("pop ");
+  expect(lines).toBeLessThanOrEqual(10);
+});
+
+test("descending reads preserve addresses before and after the pop", () => {
+  const source = `fn main() {
+    range(20, 0, -1).forEach(fn(n) => {
+      self.mem(n + 50) <- n
+      self.mem(n + 30) <- self.mem(n) + n
+    })
+    yield
+    main()
+  }`;
+  expect(differentialTest(source, compile(source).code, 10, 35, true)).toBeUndefined();
+});
+
+test("derived thresholds and squares avoid an independent recurrence", () => {
+  for (const [source, limit] of [
+    [readFileSync("bench/controllers/levels.solder", "utf8"), 10],
+    [sequence("softstart"), 9],
+    [sequence("resistance"), 14],
+  ] as const) {
+    const { code, lines } = compile(source);
+    expect(differentialTest(source, code, 200, 125, true)).toBeUndefined();
+    expect(lines).toBeLessThanOrEqual(limit);
+  }
+});
+
+test("identity operations can keep the first sample in a counted loop", () => {
+  for (const [source, limit] of [[sequence("resistance"), 10], [benchmark("pages"), 21]] as const) {
+    const { code, lines } = compile(source);
+    expect(differentialTest(source, code, 300, 203, true)).toBeUndefined();
+    expect(lines).toBeLessThanOrEqual(limit);
+  }
+});
+
+test("mirrored ramps share one body and preserve both peak samples", () => {
+  const source = sequence("dimmer");
+  const { code, lines } = compile(source);
+  expect(differentialTest(source, code, 120, 71, true)).toBeUndefined();
+  expect(lines).toBeLessThanOrEqual(10);
+});
+
+test("mirrored ramps distinguish odd lengths, valleys and interruptions", () => {
+  for (const values of ["5,4,3,2,1,2,3,4,5", "1,2,3,4,4,3,2,0", "0,1,2,3,4,3,2,1,0"]) {
+    const source = `fn main() { [${values}].forEach(fn(x) => { self.mem(10) <- x yield }) main() }`;
+    expect(differentialTest(source, compile(source).code, 60, 90, true)).toBeUndefined();
+  }
+});
+
+test("periodic outputs share one modulo counter across states", () => {
+  const source = readFileSync("bench/programs/blinker.solder", "utf8");
+  for (const program of [source, source.replaceAll("lit(5)", "lit(8)").replace("dark(3)", "dark(7)")]) {
+    const { code, lines } = compile(program);
+    expect(differentialTest(program, code, 120, 26, true)).toBeUndefined();
+    expect(lines).toBeLessThanOrEqual(6);
+  }
+  const startup = source.replace("main() = lit(5)", "main() = lit(2)");
+  expect(differentialTest(startup, compile(startup).code, 120, 26, true)).toBeUndefined();
+});
+
+test("continuous circular recordings wrap the stack pointer without a reset branch", () => {
+  for (const [source, limit] of [[sequence("charge"), 9], [sequence("climate"), 7], [benchmark("beacon"), 6]] as const) {
+    const { code, lines } = compile(source);
+    expect(differentialTest(source, code, 600, 41, true)).toBeUndefined();
+    expect(lines).toBeLessThanOrEqual(limit);
+  }
+});
+
+test("adjacent memory passes share reads only when later writes cannot alias", () => {
+  const source = readFileSync("bench/controllers/smoothing.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(differentialTest(source, code, 120, 713, true)).toBeUndefined();
+  expect(lines).toBeLessThanOrEqual(21);
+  for (const other of [source.replace("mem(14 + i)", "mem(8 + i)"), source.replace("abs(self.mem(i)", "abs(self.mem(i + 8)")]) {
+    expect(differentialTest(other, compile(other).code, 60, 744, true)).toBeUndefined();
+  }
+});
+
+test("returning the stack pointer to zero removes only balanced resets", () => {
+  const source = sequence("review");
+  const { code, lines } = compile(source);
+  expect(differentialTest(source, code, 600, 753, true)).toBeUndefined();
+  expect(lines).toBeLessThanOrEqual(9);
+  const partial = source.replace("19, -1", "19, 3");
+  expect(differentialTest(partial, compile(partial).code, 600, 753, true)).toBeUndefined();
+});
+
+test("the stack pointer indexes interleaved records with exact division", () => {
+  const source = readFileSync("bench/controllers/telemetry.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(differentialTest(source, code, 120, 713, true)).toBeUndefined();
+  expect(lines).toBeLessThanOrEqual(13);
+});
+
+test("guarded comparisons against nested thresholds share one branch", () => {
+  const source = `device dial: LogicDial at d0
+    device light: WallLight at d1
+    fn main(on: bool = false) {
+      let x = dial.Setting
+      let active = if x < 20 { true } else if on and x < 30 { true } else { false }
+      light.On <- active
+      yield
+      main(active)
+    }`;
+  const { code, lines } = compile(source);
+  expect(differentialTest(source, code, 600, 310, true)).toBeUndefined();
+  expect(lines).toBeLessThanOrEqual(6);
+  const reversed = source.replace("x < 30", "x < 10");
+  expect(differentialTest(reversed, compile(reversed).code, 600, 310, true)).toBeUndefined();
+});
+
+test("the next tick reuses the computed predicate of a three-state controller", () => {
+  const source = `device dial: LogicDial at d0
+    device heater: WallHeater at d1
+    device display: ConsoleLED5 at d2
+    fn main(previous: num = 1) {
+      let x = dial.Setting
+      let level = if x < 20 { 2 } else if previous == 2 and x < 30 { 2 } else if x > 40 { 0 } else { 1 }
+      heater.On <- level == 2
+      display.Setting <- level
+      yield
+      main(level)
+    }`;
+  const { code } = compile(source);
+  expect(differentialTest(source, code, 600, 215, true)).toBeUndefined();
+  expect(code).not.toMatch(/^seq .* 2$/m);
+});
+
+test("mixed strict and inclusive bounds select a threshold before comparison", () => {
+  const source = readFileSync("bench/programs/generator.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(differentialTest(source, code, 1200, 351, true)).toBeUndefined();
+  const battery = makeDevice("StructureBattery");
+  const generator = makeDevice("StructureSolidFuelGenerator");
+  const world = new World([battery, generator], [], makeDevice("StructureCircuitHousing"));
+  const machine = new Ic10Machine(code, world);
+  for (const [ratio, on] of [[0.2, 0], [0.19999999999999998, 1], [0.9, 1], [0.9000000000000001, 0]] as const) {
+    battery.values.set(game.logicTypes.Ratio ?? -1, ratio);
+    machine.tick();
+    expect(machine.error).toBeUndefined();
+    expect(generator.values.get(game.logicTypes.On ?? -1)).toBe(on);
+  }
+  expect(lines).toBeLessThanOrEqual(6);
+});
+
+test("a select can discard a masked value in its fallback expression", () => {
+  const source = `device dial: LogicDial at d0
+    device display: ConsoleLED5 at d1
+    device button: LogicSwitch at d2
+    fn main() {
+      let enabled = button.Open
+      let level = if enabled { 2 } else if dial.Setting > 30 { 1 } else { 0 }
+      display.Setting <- if enabled { 5 } else if level == 0 { 2 } else { 0 }
+      yield
+      main()
+    }`;
+  const { code, lines } = compile(source);
+  expect(differentialTest(source, code, 120, 71, true)).toBeUndefined();
+  expect(lines).toBeLessThanOrEqual(8);
+});
+
+test("a known outer condition simplifies the condition of a nested select", () => {
+  const func = new Func();
+  const flag = func.newVar();
+  const other = func.newVar();
+  const state = func.newVar();
+  const fallback = func.newVar();
+  const color = func.newVar();
+  const block = func.newBlock([flag, other]);
+  block.insts = [
+    { k: "op", op: "select", dst: state, args: [vref(flag), konst(2), vref(other)] },
+    { k: "op", op: "select", dst: fallback, args: [vref(state), konst(0), konst(2)] },
+    { k: "op", op: "select", dst: color, args: [vref(flag), konst(5), vref(fallback)] },
+    { k: "put", dev: { k: "self" }, addr: konst(0), value: vref(color) },
+  ];
+  foldConstants(func);
+  eliminateDeadCode(func);
+  expect(block.insts).toHaveLength(3);
+  expect(block.insts[0]).toMatchObject({ args: [vref(other), konst(0), konst(2)] });
+});
+
+test("an inverted shared test can gate a boolean without another comparison", () => {
+  const source = `device sensor: GasSensor at d0
+    device heater: WallHeater at d1
+    device light: WallLight at d2
+    fn main() {
+      let alarm = sensor.Pressure < 50
+      heater.On <- if alarm { false } else { sensor.Temperature < 290 }
+      light.On <- alarm
+      yield
+      main()
+    }`;
+  const { code, lines } = compile(source);
+  expect(differentialTest(source, code, 120, 471, true)).toBeUndefined();
+  expect(lines).toBeLessThanOrEqual(9);
+});
+
+test("signed controller states can clamp the active state between the two possible outputs", () => {
+  const source = readFileSync("bench/programs/thermostat.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(differentialTest(source, code, 1200, 315, true)).toBeUndefined();
+  expect(lines).toBeLessThanOrEqual(16);
 });

@@ -1,13 +1,11 @@
 move r0 0
-l r3 d0 Temperature
-sle r2 r3 294
-slt r3 r3 288
-select sp sp r2 r3
+l r2 d0 Temperature
+select sp sp 294.00000000000006 288
+slt sp r2 sp
 s d2 On sp
-l r3 d1 Temperature
-sle r2 r3 294
-slt r3 r3 288
-select r0 r0 r2 r3
+l r2 d1 Temperature
+select r0 r0 294.00000000000006 288
+slt r0 r2 r0
 s d3 On r0
 or r2 sp r0
 sb HASH("StructureFlashingLight") On r2

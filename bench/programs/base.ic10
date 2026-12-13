@@ -1,38 +1,34 @@
-move r0 1
-l r2 d0 Pressure
+move r2 0
+l r3 d0 Pressure
 l r1 d0 RatioCarbonDioxide
 sgt r1 r1 0.02
-slt r2 r2 90
-select r4 r1 3 r2
-l r5 d1 Ratio
-lb r2 HASH("StructureSolarPanel") Charge Sum
-bge r5 0.25 34
-move r0 2
-seq r2 r4 1
-sb HASH("StructureActiveVent") On r2
+slt r3 r3 90
+select r5 r1 3 r3
+l r4 d1 Ratio
+lb r3 HASH("StructureSolarPanel") Charge Sum
+clamp sp sp 0.25 0.95
+slt sp r4 sp
+sle r6 r3 50
+seq r3 r5 1
+sb HASH("StructureActiveVent") On r3
 sbn HASH("StructureDigitalValve") HASH("Scrubber") On r1
-l r6 d0 Temperature
-slt r7 r6 291
-seq r6 r0 2
-select r7 r6 0 r7
+l r7 d0 Temperature
+slt r7 r7 291
+select r7 sp 0 r7
 sb HASH("StructureWallHeater") On r7
-s d2 On r6
-add sp sp 1
-sub r7 r4 sp
+s d2 On sp
+add r2 r2 1
+sub r7 r5 r2
 sb HASH("StructureFlashingLight") On r7
-s d3 Lock r4
-mul r4 r5 100
+s d3 Lock r5
+mul r4 r4 100
 s d4 Setting r4
-select r4 r0 0 2
-select r4 r6 5 r4
-select r2 r2 3 r4
-select r1 r1 4 r2
-s d4 Color r1
+select r4 r6 0 2
+select r4 sp 5 r4
+select r3 r3 3 r4
+select r5 r1 4 r3
+s d4 Color r5
 l r1 d5 Setting
 s d4 Mode r1
-mod sp sp 4
+mod r2 r2 4
 j -1
-bne r0 2 36
-blt r5 0.95 9
-sle r0 r2 50
-j 10

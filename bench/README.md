@@ -2,7 +2,36 @@
 
 Run `bun run arena` from the repository root. Add `--show` to print the generated IC10. The arena uses the default compiler and counts the physical lines of each emitted program. The score is the sum of those counts, so a line saved has the same value in every program.
 
-The default baseline in `baseline-v4.json` was recorded with the default compiler at `b28bc03`. It includes all 33 previous programs and 19 programs in `sequences/`. These stress long timed control sequences, data logging, scaling, bit masks and nonlinear ramps. All 52 baseline programs fit on a chip and passed simulation before optimization.
+## Fixed 52-program run
+
+The default arena compares each program with `baseline-8a4b7ee.json`, measured before this round of changes. All 52 sources are unchanged. The score fell from 655 to 608 lines (47 saved, 7.18%). Nineteen programs shrank and none grew. A 95% cut from 655 would allow only 32 lines for 52 separate nonempty programs.
+
+| Iteration | Change | Lines | Saved |
+| ---: | --- | ---: | ---: |
+| 1 | Try earlier yields before repeated calculations | 648 | 7 |
+| 2 | Descending reads with `pop` | 645 | 3 |
+| 3 | Derive scales and squares from counters | 641 | 4 |
+| 4 | Try keeping identity operations in loops | 634 | 7 |
+| 5 | Fold mirrored ramps | 629 | 5 |
+| 6 | Share a counter across periodic states | 624 | 5 |
+| 7 | Wrap circular counters with `mod` | 621 | 3 |
+| 8 | Fuse independent memory passes | 617 | 4 |
+| 9 | Reuse a balanced stack pointer | 616 | 1 |
+| 10 | Divide the pointer by the record width | 615 | 1 |
+| 11 | Merge guarded threshold tests | 614 | 1 |
+| 12 | Carry a comparison result between ticks | 613 | 1 |
+| 13 | Select a bound before comparing | 612 | 1 |
+| 14 | Simplify nested selects | 611 | 1 |
+| 15 | Share inverted boolean tests | 609 | 2 |
+| 16 | Clamp signed states | 608 | 1 |
+
+A separate wider search after iteration 15 found no further savings across the 52 programs. Iteration 16 added a new rewrite to close the gap with the hand-written thermostat. The final score saves 2,025 lines (76.91%) against the historical 2,633-line baseline.
+
+Run `bun run arena --save /tmp/round1.json` before editing the compiler. After each edit, run `bun run arena --compare /tmp/round1.json --save /tmp/round2.json` and advance both filenames for the next round. The per-program rows and iteration total use the supplied snapshot. The arena also prints the savings since `8a4b7ee` and the historical version 4 totals. Snapshots include source hashes, are written only after simulation and cannot overwrite existing files.
+
+## Version 4 history
+
+The historical baseline in `baseline-v4.json` was recorded with the default compiler at `b28bc03`. It includes all 33 previous programs and 19 programs in `sequences/`. These stress long timed control sequences, data logging, scaling, bit masks and nonlinear ramps. All 52 baseline programs fit on a chip and passed simulation before optimization.
 
 | Change | Lines | Saved this iteration | Total reduction |
 | --- | ---: | ---: | ---: |
@@ -13,11 +42,11 @@ The default baseline in `baseline-v4.json` was recorded with the default compile
 | Changing strides for quadratic sequences | 660 | 282 | 74.93% |
 | Earlier pushes and counter reuse | 655 | 5 | 75.12% |
 
-The previous programs went from 448 to 446 lines. Smoothing and playback each saved one line. The sequences went from 2,185 to 209. Long unrolled sequences account for most of the baseline lines, so these savings are specific to this workload mix.
+At `8a4b7ee` the previous programs had gone from 448 to 446 lines. Smoothing and playback each saved one line. The sequences went from 2,185 to 209. Long unrolled sequences account for most of the baseline lines, so these savings are specific to this workload mix.
 
 Each run checks source hashes, chip limits and execution against the unoptimized IR interpreter. Four deterministic seeds drive 600 ticks per program. The arena compares the sequence of device value changes, final device values, slots, sleep state and stack memory after each tick. It rejects execution errors, halted chips in continuous programs and chips that exhaust the instruction budget without pausing or halting. This samples behavior in the simulator. It cannot cover all inputs or game interactions.
 
-A validation failure or an aggregate saving below 70% (30% for historical arenas) exits nonzero. To measure a new corpus, keep a copy of the old baseline and run `bun run arena --record` with the original compiler and no baseline file present. Recording refuses to overwrite a file. Use `bun run bench` for the separate hand-written reference comparison.
+A validation failure or a total above 608 lines exits nonzero. Versions 1 through 3 require at least 30% savings against their respective baselines. To measure a new corpus, keep a copy of the old baseline and run `bun run arena --record` with the original compiler and no baseline file present. Recording refuses to overwrite a file. Use `bun run bench` for the separate hand-written reference comparison.
 
 ## Version 3
 

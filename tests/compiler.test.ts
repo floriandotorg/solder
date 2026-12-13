@@ -212,12 +212,12 @@ fn main(running: bool = false) {
 
 test("hysteresis written with or/and becomes a select", () => {
   const lines = (on: string): number => verified(hysteresis(on)).split("\n").length;
-  expect(lines("if running { t <= 295 } else { t < 280 }")).toBe(7);
-  expect(lines("t < 280 or (running and t <= 295)")).toBe(7);
-  expect(lines("(running and t <= 295) or t < 280")).toBe(7);
-  expect(lines("t > 300 or running and t > 290")).toBe(7);
-  expect(lines("280 > t or (t <= 295 and running)")).toBe(7);
-  expect(lines("t <= 295 and (running or t < 280)")).toBe(7);
+  expect(lines("if running { t <= 295 } else { t < 280 }")).toBe(6);
+  expect(lines("t < 280 or (running and t <= 295)")).toBe(6);
+  expect(lines("(running and t <= 295) or t < 280")).toBe(6);
+  expect(lines("t > 300 or running and t > 290")).toBe(6);
+  expect(lines("280 > t or (t <= 295 and running)")).toBe(6);
+  expect(lines("t <= 295 and (running or t < 280)")).toBe(6);
 });
 
 test("hysteresis rule leaves non-implied comparisons alone", () => {
@@ -238,6 +238,6 @@ fn main(running: bool = false) {
   yield
   main(on)
 }`);
-  expect(code.split("\n").length).toBe(7);
+  expect(code.split("\n").length).toBe(6);
   expect(code).toContain("select");
 });

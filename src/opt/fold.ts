@@ -1,5 +1,5 @@
 import { pureOps } from "../ic10/semantics";
-import { konst, termEdges, type Func, type Inst, type Operand } from "../ir/ir";
+import { konst, termEdges, useCounts, vref, type Func, type Inst, type Operand } from "../ir/ir";
 import { substitute } from "./util";
 
 export const BOOL_OPS = new Set(Object.entries(pureOps).filter(([, op]) => op.boolResult).map(([name]) => name));
@@ -233,7 +233,7 @@ const INVERTED: Record<string, string> = { slt: "sge", sge: "slt", sgt: "sle", s
 
 type Rewrite = { replace: Operand } | { inst: Inst } | { insts: Inst[] } | undefined;
 
-type FoldContext = { bools: Set<number>; sets: Map<number, Set<number> | null>; defs: Map<number, Extract<Inst, { k: "op" }>>; fresh: () => number };
+type FoldContext = { uses: Map<number, number>; bools: Set<number>; sets: Map<number, Set<number> | null>; defs: Map<number, Extract<Inst, { k: "op" }>>; fresh: () => number };
 
 const distributeOverSelect = (inst: Extract<Inst, { k: "op" }>, ctx: FoldContext): Rewrite => {
   const pure = pureOps[inst.op];
@@ -299,8 +299,7 @@ const BOUND_SHAPES: Record<string, { upper: boolean; strict: boolean; zero?: boo
   sgez: { upper: false, strict: false, zero: true },
 };
 
-const boundOf = (o: Operand | undefined, ctx: FoldContext): Bound | undefined => {
-  const def = o?.k === "v" ? ctx.defs.get(o.id) : undefined;
+export const comparisonBound = (def: Extract<Inst, { k: "op" }> | undefined): Bound | undefined => {
   const shape = def ? BOUND_SHAPES[def.op] : undefined;
   if (!def || !shape) {
     return undefined;
@@ -319,8 +318,8 @@ const boundOf = (o: Operand | undefined, ctx: FoldContext): Bound | undefined =>
 };
 
 const implies = (p: Operand | undefined, q: Operand | undefined, ctx: FoldContext): boolean => {
-  const a = boundOf(p, ctx);
-  const b = boundOf(q, ctx);
+  const a = comparisonBound(p?.k === "v" ? ctx.defs.get(p.id) : undefined);
+  const b = comparisonBound(q?.k === "v" ? ctx.defs.get(q.id) : undefined);
   if (!a || !b || a.upper !== b.upper || !sameOperand(a.value, b.value)) {
     return false;
   }
@@ -348,6 +347,43 @@ const hysteresisSelect = (inst: Extract<Inst, { k: "op" }>, ctx: FoldContext, is
     }
   }
   return undefined;
+};
+
+const clampActiveState = (state: Operand, active: Operand, ctx: FoldContext): Extract<Inst, { k: "op" }> | undefined => {
+  const arms = active.k === "v" ? ctx.defs.get(active.id) : undefined;
+  if (state.k !== "v" || arms?.op !== "select" || ctx.uses.get(arms.dst) !== 1) {
+    return undefined;
+  }
+  const [flag, yes, no] = arms.args;
+  const test = flag?.k === "v" ? ctx.defs.get(flag.id) : undefined;
+  if (!yes || !no || test?.op !== "seq" || !sameOperand(test.args[0], state) || test.args[1]?.k !== "c") {
+    return undefined;
+  }
+  const key = test.args[1].v;
+  const low = key < 0 ? yes : no;
+  const high = key < 0 ? no : yes;
+  const values = (o: Operand) => o.k === "c" ? [o.v] : ctx.sets.get(o.id);
+  const domain = values(state);
+  const lows = values(low);
+  const highs = values(high);
+  if (!domain || !lows || !highs) {
+    return undefined;
+  }
+  for (const x of domain) {
+    if (x === 0) {
+      continue;
+    }
+    for (const a of lows) {
+      for (const b of highs) {
+        const expected = (x === key) === (low === yes) ? a : b;
+        if (!Object.is(Math.min(Math.max(x, a), b), expected)) {
+          return undefined;
+        }
+      }
+    }
+  }
+  const dst = ctx.fresh();
+  return { k: "op", op: "clamp", dst, args: [state, low, high] };
 };
 
 const simplifyOp = (inst: Extract<Inst, { k: "op" }>, ctx: FoldContext): Rewrite => {
@@ -378,7 +414,7 @@ const simplifyOp = (inst: Extract<Inst, { k: "op" }>, ctx: FoldContext): Rewrite
   if (inst.op === "select" && a?.k === "v" && isConst(b, 0) && c && isBool(c)) {
     const def = ctx.defs.get(a.id);
     const inverse = def ? INVERTED[def.op] : undefined;
-    if (def && inverse) {
+    if (def && inverse && (ctx.uses.get(a.id) === 1 || def.op === "seq" || def.op === "sne")) {
       const negated = ctx.fresh();
       return { insts: [{ k: "op", op: inverse, dst: negated, args: def.args }, { k: "op", op: "and", dst: inst.dst, args: [{ k: "v", id: negated }, c] }] };
     }
@@ -424,6 +460,28 @@ const simplifyOp = (inst: Extract<Inst, { k: "op" }>, ctx: FoldContext): Rewrite
       }
       if (a && isBool(a) && isConst(b, 1) && c && isBool(c)) {
         return op("or", [a, c]);
+      }
+      if (a && b && c) {
+        const clamped = clampActiveState(a, b, ctx);
+        if (clamped) {
+          return { insts: [clamped, { ...inst, args: [a, vref(clamped.dst), c] }] };
+        }
+        for (const [n, arm] of [b, c].entries()) {
+          if (arm.k !== "v" || ctx.uses.get(arm.id) !== 1) {
+            continue;
+          }
+          const inner = ctx.defs.get(arm.id);
+          const cond = inner?.args[0];
+          const choice = cond?.k === "v" ? ctx.defs.get(cond.id) : undefined;
+          const known = choice?.args[n + 1];
+          if (inner?.op === "select" && choice?.op === "select" && sameOperand(choice.args[0], a) && known) {
+            const dst = ctx.fresh();
+            return { insts: [
+              { ...inner, dst, args: [known, ...inner.args.slice(1)] },
+              { ...inst, args: n === 0 ? [a, vref(dst), c] : [a, b, vref(dst)] },
+            ] };
+          }
+        }
       }
       if (a?.k === "v" && b?.k === "v" && c) {
         const inner = ctx.defs.get(b.id);
@@ -483,14 +541,15 @@ const simplifyOp = (inst: Extract<Inst, { k: "op" }>, ctx: FoldContext): Rewrite
   }
 };
 
-export const foldConstants = (func: Func): boolean => {
+export const foldConstants = (func: Func, preserveIdentities = false): boolean => {
   let changed = false;
   for (let round = 0; round < 50; ++round) {
     const bools = booleanVars(func);
     const replacements = new Map<number, Operand>();
     const defs = new Map<number, Extract<Inst, { k: "op" }>>();
     const sets = valueSets(func);
-    const ctx: FoldContext = { bools, sets, defs, fresh: () => func.newVar() };
+    const uses = useCounts(func);
+    const ctx: FoldContext = { uses, bools, sets, defs, fresh: () => func.newVar() };
     for (const block of func.blocks.values()) {
       for (const inst of block.insts) {
         if (inst.k === "op") {
@@ -508,6 +567,9 @@ export const foldConstants = (func: Func): boolean => {
         if (doubleNot?.op === "seqz" && doubleNot.args[0] && bools.has(doubleNot.args[0].k === "v" ? doubleNot.args[0].id : -1)) {
           replacements.set(inst.dst, doubleNot.args[0]);
           return [];
+        }
+        if (preserveIdentities && ["add", "sub", "mul", "div"].includes(inst.op) && inst.args.some((o) => o.k === "v")) {
+          return [inst];
         }
         const rewrite = simplifyOp(inst, ctx);
         if (!rewrite) {

@@ -1,7 +1,7 @@
 import { generate, type Generated } from "./backend/generate";
 import { formatFunc, instUses, termUses, type Func } from "./ir/ir";
 import { game, hashSource } from "./game";
-import type { Expr, Pattern, Program } from "./lang/ast";
+import { CompileError, type Expr, type Pattern, type Program } from "./lang/ast";
 import { parse } from "./lang/parser";
 import { lowerProgram, type EnumEncoding } from "./lower/lower";
 import { simplifyCfg } from "./opt/simplify";
@@ -40,7 +40,27 @@ const build = (program: Program, encoding: EnumEncoding | undefined, search: Sea
 const buildUncached = (program: Program, encoding: EnumEncoding | undefined, search: SearchOptions): { func: Func; result: Generated; explored: number } => {
   const lowered = lowerProgram(program, encoding);
   optimizeIr(lowered.func);
-  return beamSearch(lowered.func, { unsafeDevices: lowered.presenceChecked }, search);
+  const best = beamSearch(lowered.func, { unsafeDevices: lowered.presenceChecked }, search);
+  if (!best.result.rolled || best.explored >= (search.maxExplored ?? Infinity)) {
+    return best;
+  }
+  const repeated = [...lowered.func.blocks.values()].some((block) =>
+    block.insts.filter((i) => i.k === "op" && ["add", "sub", "mul", "div"].includes(i.op)).length >= 3);
+  if (!repeated) {
+    return best;
+  }
+  const { func } = lowerProgram(program, encoding);
+  optimizeIr(func, true);
+  try {
+    const result = generate(func);
+    const explored = best.explored + 1;
+    return betterResult(result, best.result) ? { func, result, explored } : { ...best, explored };
+  } catch (error) {
+    if (!(error instanceof CompileError)) {
+      throw error;
+    }
+    return best;
+  }
 };
 
 const integerConstants = (func: Func): number[] => {
@@ -245,7 +265,23 @@ const encodingSearch = (program: Program, search: SearchOptions, maxBuilds: numb
     best = improvedResult;
   }
   const full = build(program, encoding, search);
-  const chosen = betterResult(full.result, best.result) || full.result.lines.length === best.result.lines.length ? full : best;
+  let chosen = betterResult(full.result, best.result) || full.result.lines.length === best.result.lines.length ? full : best;
+  for (const { name, variants } of free) {
+    const [neutral, negative, positive] = variants;
+    if (variants.length !== 3 || !neutral || !negative || !positive || exhausted()) {
+      continue;
+    }
+    const trial = cloneEncoding(encoding);
+    const signed = new Map([[neutral, 0], [negative, -1], [positive, 1]]);
+    trial.set(name, signed);
+    ++builds;
+    const candidate = build(program, trial, search);
+    explored += candidate.explored;
+    if (betterResult(candidate.result, chosen.result)) {
+      encoding.set(name, signed);
+      chosen = candidate;
+    }
+  }
   return { encoding, ...chosen, explored: explored + full.explored };
 };
 

@@ -35,24 +35,23 @@ fn main(mode: Mode = Idle) {
 }
 ```
 
-compiles to 17 lines of IC10. The compiler chose the enum encoding itself (`Idle=0, Heating=2, Cooling=1`) so that "too hot" directly serves as the next state, and it uses `sp` as a register that is guaranteed to start at zero for the state:
+compiles to 16 lines of IC10. The compiler chooses `Idle=0`, `Heating=-1` and `Cooling=1`. It keeps the mode in `sp`, which starts at zero. A single `clamp` keeps an active mode or returns it to idle when the room reaches the target.
 
 ```
-l r2 d0 Temperature
-slt r1 r2 290.15
-sgt r3 r2 296.15
-select r1 r1 2 r3
-beqz sp 9
-sgt r1 r2 293.15
-bne sp 2 9
-sge sp r2 293.15
-select r1 sp 0 2
-seq sp r1 2
-s d1 On sp
-seq sp r1 1
+l r4 d0 Temperature
+sge r1 r4 293.15
+select r1 r1 0 -1
+sgt r2 r4 293.15
+slt r3 r4 290.15
+sgt r4 r4 296.15
+select r3 r3 -1 r4
+clamp r1 sp r1 r2
+select sp sp r1 r3
+seq r1 sp -1
+s d1 On r1
 s d2 On sp
+snez r1 sp
 sb HASH("StructureWallLight") On r1
-move sp r1
 yield
 j 0
 ```

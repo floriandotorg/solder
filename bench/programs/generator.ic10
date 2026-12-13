@@ -1,7 +1,6 @@
-l r2 d0 Ratio
-slt r1 r2 0.2
-sle r2 r2 0.9
-select sp sp r2 r1
+l r0 d0 Ratio
+select sp sp 0.9000000000000001 0.2
+slt sp r0 sp
 s d1 On sp
 yield
 j 0

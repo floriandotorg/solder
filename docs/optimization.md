@@ -48,6 +48,12 @@ All rules below come from the decompiled game code (`Assets.Scripts.Objects.Elec
    * `sp` trick: a register initialized with 0 is swapped with `sp` globally and the initialization disappears.
    * Short forms for comparisons with zero (`sgt r0 r1 0` → `sgtz r0 r1`).
 
+A second layout can move yields ahead of arithmetic to expose repetitions. Loop formation can use `push` and `pop` as counter updates, fold symmetric ramps with `abs`, and derive scales and squares after matching every sample. When simplifying identities such as multiplication by one breaks a repetition, the compiler also measures a candidate that keeps them.
+
+For two comparisons of the same input, the compiler can select the threshold first. A strict comparison can express an inclusive bound by moving the literal one representable double toward the open side. For example, `x <= 0.9` becomes `x < 0.9000000000000001`. The arena tests both boundary values in the simulator.
+
+See the [assembly size arena](../bench/README.md) for all 52 programs, iteration results and validation details.
+
 ## Test environment
 
 * **Emulator** (`src/ic10`): parsing and execution as in the game, including the preprocessor (`HASH`, `STR`, `$hex`, `%bin`), error states, sleep semantics and type-directed operand resolution. Devices check read and write permissions against the game data.
@@ -60,11 +66,11 @@ All rules below come from the decompiled game code (`Assets.Scripts.Objects.Elec
 
 `bun bench/run.ts` compiles every program, fuzzes it against the source semantics and compares it with a hand-optimized reference in `bench/reference`, which is also verified against the source semantics.
 
-| Program | first version | now | hand optimum | lower bound |
+| Program | first version | now | hand reference | lower bound |
 |---|---:|---:|---:|---|
 | airlock | 20 | 20 | 20 | 20, argument below |
-| blinker | 14 | 11 | 11 | |
-| generator | 9 | 7 | 7 | |
+| blinker | 14 | 6 | 11 | |
+| generator | 9 | 6 | 7 | |
 | greenhouse | 30 | 18 | 18 | |
 | growlight | 7 | 6 | 6 | 6, proven |
 | overheat | 5 | 5 | 5 | 5, proven |
@@ -72,9 +78,9 @@ All rules below come from the decompiled game code (`Assets.Scripts.Objects.Elec
 | solar | 7 | 7 | 7 | 7, proven |
 | sorter | 11 | 7 | 7 | |
 | tankdisplay | 12 | 9 | 9 | |
-| thermostat | 23 | 17 | 16 | |
+| thermostat | 23 | 16 | 16 | |
 | vents | 5 | 5 | 5 | 5, proven |
-| base | | 39 | | |
+| base | | 34 | | |
 
 ### Lower bounds
 
@@ -85,9 +91,9 @@ An IC10 instruction makes at most one device access. Every distinct read and wri
 * **growlight**: write (1), loop (2); the counter `(t + 1) % 1200` needs at least 2 instructions according to `tools/prove.ts`, and the condition `t < 600` needs 1. Total 6.
 * **airlock**: 11 writes, 4 reads, 4 wait jumps (each a single conditional negative jump) and the jump back to the start. Total 20.
 
-### Known gap
+### Signed states
 
-For the thermostat, a hand-written solution needs 16 lines instead of 17: encoding `Idle=0, Heating=-1, Cooling=1`, a shared signal `s = sgn(t - 293.15)` and "keep the state" as `(s == m) * m`. The superoptimizer only works on expressions with finite inputs, and the temperature is real-valued. A superoptimizer for several outputs over real-valued inputs would find this solution, but it is exponentially expensive.
+For three-state enums the compiler also tries encoding the first variant as zero and the others as -1 and 1. When a nested select handles the nonzero states, the compiler checks whether clamping the state to the two candidate values produces the same result for every combination in their finite value sets. This brings the thermostat to 16 lines, matching the hand-written reference.
 
 ## History
 
