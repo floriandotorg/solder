@@ -1,6 +1,7 @@
 import { arrayFunctionDocs, arrayMethodDocs, builtinDocs } from "../../src/service/builtins";
 import { guides } from "../../src/service/guides";
 import { builtinId, docEntry, guideId, memberId, methodId, moduleId, searchDocs, type DocEntry } from "../../src/service/docindex";
+import { deviceDocs, deviceId, deviceIndexId, enumDocs, enumId } from "../../src/service/gamedocs";
 import { stdCatalog } from "../../src/std/docs";
 import { highlightSolder, renderMarkdown } from "./markdown";
 
@@ -18,11 +19,17 @@ const homeHtml = (): string => {
   const builtins = [...builtinDocs, ...arrayFunctionDocs].map((b) => link(builtinId(b.name), b.name, docEntry(builtinId(b.name))?.summary ?? "", b.signature)).join("");
   const methods = arrayMethodDocs.map((b) => link(methodId(b.name), docEntry(methodId(b.name))?.title ?? b.name, docEntry(methodId(b.name))?.summary ?? "", b.signature)).join("");
   const guideLinks = guides.map((g) => link(guideId(g.id), g.title, g.summary)).join("");
-  return `<p class="doc-intro">The language reference explains Solder chapter by chapter. Below it are the standard library, the built-in functions and the array methods. Hover over a name in the editor or press F1 to open its article here.</p>
+  const enums = enumDocs.filter((e) => !e.id).map((e) => link(enumId(e.name), e.name, e.summary)).join("");
+  const gameIdEnums = enumDocs.filter((e) => e.id).map((e) => link(enumId(e.name), e.name, e.summary)).join("");
+  const deviceIndex = link(deviceIndexId, "Device types", docEntry(deviceIndexId)?.summary ?? "");
+  return `<p class="doc-intro">The language reference explains Solder chapter by chapter. Below it are the standard library, the built-in functions, the array methods, the game's enums and every device type. Hover over a name in the editor or press F1 to open its article here.</p>
 <h3>Language reference</h3><ul class="doc-list">${guideLinks}</ul>
 <h3>Standard library</h3><ul class="doc-list">${modules}</ul>
 <h3>Built-in functions</h3><ul class="doc-list">${builtins}</ul>
-<h3>Array methods</h3><ul class="doc-list">${methods}</ul>`;
+<h3>Array methods</h3><ul class="doc-list">${methods}</ul>
+<h3>Enums</h3><ul class="doc-list">${enums}</ul>
+<h3>Game id enums</h3><ul class="doc-list">${gameIdEnums}</ul>
+<h3>Device types</h3><ul class="doc-list">${deviceIndex}</ul>`;
 };
 
 const searchHtml = (query: string): string => {
@@ -34,11 +41,33 @@ const searchHtml = (query: string): string => {
 };
 
 const entryHtml = (entry: DocEntry): string => {
-  const crumbs = entry.section === "member" && entry.module ? `<button type="button" class="doc-crumb" data-doc="${moduleId(entry.module)}">std.${escapeHtml(entry.module)}</button>` : entry.section === "builtin" ? `<span class="doc-crumb-text">Built-in function</span>` : entry.section === "method" ? `<span class="doc-crumb-text">Array method</span>` : entry.section === "guide" ? `<span class="doc-crumb-text">Language reference</span>` : `<span class="doc-crumb-text">Module</span>`;
+  if (entry.id === deviceIndexId) {
+    const byLetter = new Map<string, typeof deviceDocs>();
+    for (const doc of deviceDocs) {
+      const letter = doc.label.charAt(0).toUpperCase();
+      byLetter.set(letter, [...(byLetter.get(letter) ?? []), doc]);
+    }
+    const groups = [...byLetter.entries()].map(([letter, docs]) => `<h3>${escapeHtml(letter)}</h3><ul class="doc-list">${docs.map((d) => link(deviceId(d.label), d.label, d.info.name)).join("")}</ul>`).join("");
+    return `<div class="doc-crumbs"><span class="doc-crumb-text">Game data</span></div><h2 class="doc-title">Device types</h2><div class="doc-body">${renderMarkdown(entry.markdown)}</div>${groups}`;
+  }
+  const crumbs =
+    entry.section === "member" && entry.module
+      ? `<button type="button" class="doc-crumb" data-doc="${moduleId(entry.module)}">std.${escapeHtml(entry.module)}</button>`
+      : entry.section === "builtin"
+        ? `<span class="doc-crumb-text">Built-in function</span>`
+        : entry.section === "method"
+          ? `<span class="doc-crumb-text">Array method</span>`
+          : entry.section === "guide"
+            ? `<span class="doc-crumb-text">Language reference</span>`
+            : entry.section === "enum"
+              ? `<span class="doc-crumb-text">${enumDocs.find((e) => e.name === entry.title)?.id ? "Game id enum" : "Game enum"}</span>`
+              : entry.section === "device"
+                ? `<button type="button" class="doc-crumb" data-doc="${deviceIndexId}">Device types</button>`
+                : `<span class="doc-crumb-text">Module</span>`;
   const usage =
     entry.section === "module" && entry.module
       ? `<pre class="doc-code"><code>${highlightSolder(`import std.${entry.module}`)}</code></pre>`
-      : entry.signature
+      : entry.signature && entry.section !== "enum" && entry.section !== "device"
         ? `<pre class="doc-code doc-signature"><code>${highlightSolder(entry.signature)}</code></pre>`
         : "";
   const members =
@@ -58,14 +87,15 @@ const entryHtml = (entry: DocEntry): string => {
   const chapter = guides.findIndex((g) => guideId(g.id) === entry.id);
   const next = chapter >= 0 ? guides[chapter + 1] : undefined;
   const nextLink = next ? `<button type="button" class="doc-next" data-doc="${guideId(next.id)}">Next: ${escapeHtml(next.title)}</button>` : "";
-  return `<div class="doc-crumbs">${crumbs}</div><h2 class="doc-title">${escapeHtml(entry.title)}</h2>${usage}<div class="doc-body">${renderMarkdown(entry.markdown)}</div>${importHint}${members}${nextLink}`;
+  const wiki = entry.externalUrl ? `<div class="doc-links"><a class="doc-open" href="${escapeHtml(entry.externalUrl)}" target="_blank" rel="noopener noreferrer">Stationeers Wiki ↗</a></div>` : "";
+  return `<div class="doc-crumbs">${crumbs}</div><h2 class="doc-title">${escapeHtml(entry.title)}</h2>${usage}<div class="doc-body">${renderMarkdown(entry.markdown)}</div>${importHint}${members}${wiki}${nextLink}`;
 };
 
 export const createDocsPanel = (panel: HTMLElement, toggle: HTMLButtonElement, onOpen: () => void): { open: (id?: string) => void; close: () => void } => {
   panel.innerHTML = `<div class="docs-head">
   <button type="button" class="docs-home" aria-label="Go to documentation home">Home</button>
   <button type="button" class="docs-back" aria-label="Back" hidden>Back</button>
-  <input type="search" class="docs-search" placeholder="Search the language, library and built-ins" aria-label="Search documentation" />
+  <input type="search" class="docs-search" placeholder="Search the language, library, enums and devices" aria-label="Search documentation" />
   <button type="button" class="docs-close" aria-label="Close documentation">Close</button>
 </div>
 <div class="docs-content" tabindex="-1"></div>`;

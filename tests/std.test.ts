@@ -4,6 +4,7 @@ import { lookupPrefabHash } from "../src/game";
 import { stdModules } from "../src/std";
 import { codeBlocks, stdCatalog } from "../src/std/docs";
 import { arrayFunctionDocs, arrayMethodDocs, builtinDocs } from "../src/service/builtins";
+import { deviceDocs, enumDocs } from "../src/service/gamedocs";
 import { guides } from "../src/service/guides";
 import { renderStdSources } from "../tools/build-std";
 import { readFileSync } from "node:fs";
@@ -93,6 +94,32 @@ describe("built-in function and array method docs", () => {
       expect(checks).toBeGreaterThan(0);
     });
   }
+});
+
+describe("game enum and device type docs", () => {
+  test("every documented enum example program compiles", () => {
+    for (const e of enumDocs) {
+      const blocks = codeBlocks(e.markdown);
+      if (e.id) {
+        expect(blocks).toEqual([]);
+        continue;
+      }
+      expect(blocks.length).toBeGreaterThan(0);
+      for (const block of blocks) {
+        expect(() => compile(block, { encodings: false })).not.toThrow();
+      }
+    }
+  });
+
+  test("every documented device example program compiles", () => {
+    for (const d of deviceDocs) {
+      const blocks = codeBlocks(d.markdown);
+      expect(blocks.length).toBe(1);
+      for (const block of blocks) {
+        expect(() => compile(block, { encodings: false })).not.toThrow();
+      }
+    }
+  });
 });
 
 describe("guides", () => {

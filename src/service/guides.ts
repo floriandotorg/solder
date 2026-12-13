@@ -50,7 +50,7 @@ fn main() {
 }
 \`\`\`
 
-\`On\`, \`Open\`, \`Lock\`, \`Activate\`, \`Power\`, \`Error\` and similar properties are \`bool\`, \`Color\` is the game enum \`Color\`, and everything else is \`num\`.
+\`On\`, \`Open\`, \`Lock\`, \`Activate\`, \`Power\`, \`Error\` and similar properties are \`bool\`, \`Color\` is the game enum \`Color\`, and everything else is \`num\`. Every device type of the game has an article under Device types in these docs (search its name, or press F1 on it in the editor) listing its prefab, hash, slots and exactly the properties it can read and write, with the game's descriptions.
 
 \`\`\`solder
 device sensor: GasSensor at d0
@@ -105,7 +105,7 @@ num(Level.High) // => 20
 Mode.Idle != Mode.Cooling // => true
 \`\`\`
 
-The game's own enums are built in: \`Color.Red\`, \`GasType.Oxygen\`, \`SortingClass.Ores\`, \`SlotClass.Ore\`, \`Vent.Outward\`, \`AirCon.Cold\`, \`Sound.Alarm2\` and more, 26 in total, extracted from the game files. Autocompletion lists their values.
+The game's own enums are built in: \`Color.Red\`, \`GasType.Oxygen\`, \`SortingClass.Ores\`, \`SlotClass.Ore\`, \`Vent.Outward\`, \`AirCon.Cold\`, \`Sound.Alarm2\` and more, 26 in total, extracted from the game files. Autocompletion lists their values, and every enum has an article under Game enums in these docs (search its name, or press F1 on it in the editor). The ids the game uses behind device and slot properties and its batch and reagent reads — \`LogicType\`, \`LogicSlotType\`, \`BatchMode\` and \`ReagentMode\` — are documented there too as reference articles.
 
 ## Tuples
 

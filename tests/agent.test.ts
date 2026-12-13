@@ -74,6 +74,9 @@ describe("agent tools", () => {
   test("docs and device lookups", async () => {
     const ctx = editor();
     expect((await runTool("search_docs", JSON.stringify({ query: "celsius" }), ctx)).content).toContain("std.temperature.toCelsius");
+    expect((await runTool("search_docs", JSON.stringify({ query: "GasSensor" }), ctx)).content).toContain("device.GasSensor");
+    expect((await runTool("read_doc", JSON.stringify({ id: "enum.Color" }), ctx)).content).toContain("`Red = 4`");
+    expect((await runTool("read_doc", JSON.stringify({ id: "device.GasSensor" }), ctx)).content).toContain("`Temperature`");
     expect((await runTool("read_doc", JSON.stringify({ id: "std.atmos" }), ctx)).content).toContain("fn isBreathable(sensor): bool");
     expect((await runTool("read_doc", JSON.stringify({ id: "array.filter" }), ctx)).content).toContain("Keeps the elements");
     expect((await runTool("find_devices", JSON.stringify({ query: "solar panel" }), ctx)).content).toContain("SolarPanel");

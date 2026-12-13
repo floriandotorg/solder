@@ -48,6 +48,17 @@ const gameEnums = (): Map<string, Extract<Item, { k: "enum" }>> => {
 
 const enums = gameEnums();
 
+export type GameEnumVariantInfo = { name: string; value: number; doc?: string };
+export type GameEnumInfo = { name: string; doc?: string; id: boolean; variants: GameEnumVariantInfo[] };
+
+/** Every game enum with its variants and doc comments, including the id enums (LogicType and friends) that programs do not name directly. */
+export const gameEnumInfos: GameEnumInfo[] = [...enums.values()].map((item) => ({
+  name: item.name,
+  doc: item.doc,
+  id: ID_ENUMS.has(item.name),
+  variants: item.variants.map((v, n) => ({ name: v.name, value: v.value ?? n, doc: v.doc })),
+}));
+
 const enumValues = (name: string): Record<string, number> => {
   const item = enums.get(name);
   if (!item) {

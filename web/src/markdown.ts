@@ -8,7 +8,8 @@ const inline = (text: string): string =>
   escapeHtml(text)
     .replace(/`([^`]+)`/g, (_, code: string) => `<code>${code}</code>`)
     .replace(/\*\*([^*]+)\*\*/g, (_, bold: string) => `<strong>${bold}</strong>`)
-    .replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, (_, lead: string, em: string) => `${lead}<em>${em}</em>`);
+    .replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, (_, lead: string, em: string) => `${lead}<em>${em}</em>`)
+    .replace(/\[\[(read|write)\]\]/g, (_, kind: string) => `<span class="doc-badge doc-badge-${kind}">${kind}</span>`);
 
 const highlightWith = (language: Language, code: string, highlighter: Highlighter = solderHighlighter): string => {
   let html = "";

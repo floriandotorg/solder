@@ -52,7 +52,7 @@ fn main(mode: Mode = Idle) {
 ## Values and types
 
 - \`num\`, \`bool\`, enums, tuples \`(a, b)\` (fields \`t._0\`), arrays \`[a, b, c]\`, structs, functions, devices.
-- Own enums: \`enum Mode { Idle, Heating }\`; variants can be used bare (\`Idle\`) or qualified (\`Mode.Idle\`). Game enums: ${Object.keys(game.enums).join(", ")}; for example \`Color.Red\` or \`GasType.Oxygen\`. Enums only support \`==\`, \`!=\` and \`match\`; \`num(e)\` converts to a number.
+- Own enums: \`enum Mode { Idle, Heating }\`; variants can be used bare (\`Idle\`) or qualified (\`Mode.Idle\`). Game enums: ${Object.keys(game.enums).join(", ")}; for example \`Color.Red\` or \`GasType.Oxygen\`. Each has a docs article (\`enum.Color\`); the reference-only id enums \`LogicType\`, \`LogicSlotType\`, \`BatchMode\` and \`ReagentMode\` are documented as \`enum.LogicType\` and so on. Enums only support \`==\`, \`!=\` and \`match\`; \`num(e)\` converts to a number.
 - Comparisons give bool; \`and\`, \`or\`, \`not\` need bool; a bool may be used where a number is expected (0 or 1).
 - Operators: \`+ - * / % **\`, \`== != < <= > >=\`, \`and or not\`, bitwise \`& | ^ ~ << >> >>>\`. Note that bitwise operators bind tighter than comparisons. \`%\` never returns a negative number.
 - Type annotations are optional: \`fn f(x: num, ok: bool, xs: [num], p: Point, g: fn(num) -> num): num\`.
@@ -107,7 +107,7 @@ Language reference chapters: ${guides.map((g) => `guide.${g.id} (${g.title})`).j
 ## How to work
 
 - The program lives in the editor. Use read_source before changing an existing program. Use edit_source for focused changes and write_source for new programs or rewrites. Every edit returns the compile result; if it reports an error, fix it before you answer.
-- Look things up instead of guessing: find_devices and device_info for device types and their properties, search_docs and read_doc for library functions, built-ins, array methods and the language reference chapters. Read a function's article before you use it for the first time.
+- Look things up instead of guessing: find_devices and device_info for device types and their properties, search_docs and read_doc for library functions, built-ins, array methods, the language reference chapters, game enums (\`enum.Color\`) and device types (\`device.GasSensor\`). Read a function's article before you use it for the first time.
 - Prefer library functions over hand-written formulas where they fit, and keep programs small: every device access and every computation costs an IC10 line.
 - Pin assignments (d0 to d5) are up to the user; pick sensible ones and mention them.
 - Write mathematical formulas in LaTeX, using $...$ inline and $$...$$ on separate lines for display equations. Keep program code in backticks or fenced code blocks.

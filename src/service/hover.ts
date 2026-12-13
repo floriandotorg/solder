@@ -2,6 +2,7 @@ import { game } from "../game";
 import { arrayFunctionDocs, arrayMethodDocs, builtinDocs } from "./builtins";
 import { declarations, deviceType, prefabWikiUrl } from "./completions";
 import { builtinId, docEntry, memberId, methodId, moduleId } from "./docindex";
+import { deviceDocId, enumId, enumInfo, enumVariant } from "./gamedocs";
 
 export type Hover = { from: number; to: number; title: string; signature?: string; markdown: string; docId?: string; externalUrl?: string };
 
@@ -49,6 +50,10 @@ export const hoverAt = (source: string, offset: number): Hover | undefined => {
     if (method) {
       return method.docId ? fromEntry(method.docId, from, to) : { from, to, title: `${struct}.${word}`, signature: `fn ${method.signature}`, markdown: method.instance ? "A method of this struct." : "A function of this struct." };
     }
+    const variant = enumVariant(qualifier, word);
+    if (variant && enumInfo(qualifier) && !decls.enums.has(qualifier) && !decls.devices.has(qualifier) && !decls.structVars.has(qualifier)) {
+      return { from, to, title: `${qualifier}.${word}`, markdown: variant.doc ? variant.doc.replace(/\s+/g, " ").trim() : `A value of the game enum \`${qualifier}\` (= ${variant.value}).`, docId: enumId(qualifier) };
+    }
     const device = decls.devices.get(qualifier);
     const description = game.logicDescriptions[word];
     if (!device && ARRAY_METHOD_NAMES.has(word)) {
@@ -56,7 +61,7 @@ export const hoverAt = (source: string, offset: number): Hover | undefined => {
     }
     if (device && description !== undefined) {
       const access = [device.info.read.includes(word) ? "read" : "", device.info.write.includes(word) ? "write" : ""].filter(Boolean).join(" and ");
-      return { from, to, title: `${qualifier}.${word}`, signature: access ? `${device.type}: ${access}` : undefined, markdown: description };
+      return { from, to, title: `${qualifier}.${word}`, signature: access ? `${device.type}: ${access}` : undefined, markdown: description, docId: enumId("LogicType") };
     }
     return undefined;
   }
@@ -74,9 +79,13 @@ export const hoverAt = (source: string, offset: number): Hover | undefined => {
   if (BUILTIN_NAMES.has(word) && /^\s*\(/.test(after)) {
     return fromEntry(builtinId(word), from, to);
   }
+  if (enumInfo(word) && !decls.enums.has(word)) {
+    const entry = docEntry(enumId(word));
+    if (entry) return { from, to, title: word, signature: `enum ${word}`, markdown: entry.summary, docId: entry.id };
+  }
   const device = deviceType(decls, word);
   if (device) {
-    return { from, to, title: word, signature: device.name, markdown: device.description || `Prefab \`${device.prefab}\`, hash ${device.hash}.`, externalUrl: prefabWikiUrl(device) };
+    return { from, to, title: word, signature: device.name, markdown: device.description || `Prefab \`${device.prefab}\`, hash ${device.hash}.`, docId: decls.prefabs.has(word) ? undefined : deviceDocId(word), externalUrl: prefabWikiUrl(device) };
   }
   return undefined;
 };

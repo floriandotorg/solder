@@ -1,8 +1,11 @@
 import { stdCatalog, type DocMember, type DocModule } from "../std/docs";
 import { arrayFunctionDocs, arrayMethodDocs, builtinDocs } from "./builtins";
+import { deviceDocs, deviceId, deviceIndexId, enumDocs, enumId, type GameDeviceDoc, type GameEnumDoc } from "./gamedocs";
 import { guides } from "./guides";
 
-export type DocEntry = { id: string; section: "module" | "member" | "builtin" | "method" | "guide"; title: string; signature?: string; summary: string; markdown: string; module?: string };
+export { deviceId, deviceIndexId, enumId };
+
+export type DocEntry = { id: string; section: "module" | "member" | "builtin" | "method" | "guide" | "enum" | "device"; title: string; signature?: string; summary: string; markdown: string; module?: string; keywords?: string; externalUrl?: string };
 
 const firstSentence = (text: string): string => /^(.*?[.!?])(\s|$)/.exec(text.replace(/\s+/g, " ").trim())?.[1] ?? text;
 
@@ -16,6 +19,19 @@ const moduleEntry = (m: DocModule): DocEntry => ({ id: moduleId(m.name), section
 
 const memberEntry = (m: DocMember): DocEntry => ({ id: memberId(m.module, m.name), section: "member", title: `${m.module}.${m.name}`, signature: m.signature, summary: m.summary, markdown: m.doc, module: m.module });
 
+const enumEntry = (e: GameEnumDoc): DocEntry => ({ id: enumId(e.name), section: "enum", title: e.name, summary: e.summary, markdown: e.markdown, keywords: e.keywords });
+
+const deviceEntry = (d: GameDeviceDoc): DocEntry => ({ id: deviceId(d.label), section: "device", title: d.label, signature: d.info.prefab, summary: d.summary, markdown: d.markdown, keywords: d.keywords, externalUrl: d.externalUrl });
+
+const deviceIndexEntry: DocEntry = {
+  id: deviceIndexId,
+  section: "device",
+  title: "Device types",
+  summary: `All ${deviceDocs.length} device types of the game, with the properties each one can read and write.`,
+  markdown: `Every device type of the game (${deviceDocs.length} in total). Each type has its own article — search for its name, for example \`GasSensor\`, or open one from the Device types index in the docs panel. An article lists the prefab and hash, the slots, and the properties the type can read and write with the game's descriptions.`,
+  keywords: `device types prefab ${deviceDocs.map((d) => d.label).join(" ")}`,
+};
+
 let cached: Map<string, DocEntry> | undefined;
 
 export const docIndex = (): Map<string, DocEntry> => {
@@ -25,6 +41,9 @@ export const docIndex = (): Map<string, DocEntry> => {
       ...[...builtinDocs, ...arrayFunctionDocs].map((b): DocEntry => ({ id: builtinId(b.name), section: "builtin", title: b.name, signature: b.signature, summary: firstSentence(b.doc.split("\n")[0] ?? ""), markdown: b.doc })),
       ...arrayMethodDocs.map((b): DocEntry => ({ id: methodId(b.name), section: "method", title: b.name === "index" ? "xs[i]" : `.${b.name}`, signature: b.signature, summary: firstSentence(b.doc.split("\n")[0] ?? ""), markdown: b.doc })),
       ...stdCatalog().flatMap((m) => [moduleEntry(m), ...m.members.map(memberEntry)]),
+      ...enumDocs.map(enumEntry),
+      deviceIndexEntry,
+      ...deviceDocs.map(deviceEntry),
     ];
     cached = new Map(entries.map((e) => [e.id, e]));
   }
@@ -40,7 +59,8 @@ export const moduleMembers = (module: string): DocMember[] => stdCatalog().find(
 export const searchDocs = (query: string, limit = 80): DocEntry[] => {
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
   const first = terms[0] ?? "";
-  const matches = [...docIndex().values()].filter((e) => terms.every((t) => `${e.id} ${e.title} ${e.summary}`.toLowerCase().includes(t)));
+  // The device index is only a list of links; searches point to the per-device articles, and the index stays reachable from the home page and the breadcrumbs.
+  const matches = [...docIndex().values()].filter((e) => e.id !== deviceIndexId && terms.every((t) => `${e.id} ${e.title} ${e.summary} ${e.keywords ?? ""}`.toLowerCase().includes(t)));
   const rank = (e: DocEntry): number => (e.title.toLowerCase() === first || e.id.toLowerCase().endsWith(`.${first}`) ? 0 : e.title.toLowerCase().includes(first) ? 1 : 2);
   return matches.sort((a, b) => rank(a) - rank(b) || a.title.localeCompare(b.title)).slice(0, limit);
 };

@@ -1,6 +1,9 @@
 import { deviceTypes, game, housingType, prefabHash, shortName, type DeviceInfo } from "../game";
 import { arrayFunctionDocs, arrayMethodDocs, builtinDocs } from "./builtins";
-import { builtinId, docEntry, memberId, methodId, moduleId, moduleMembers, stdModuleNames } from "./docindex";
+import { builtinId, docEntry, enumId, memberId, methodId, moduleId, moduleMembers, stdModuleNames } from "./docindex";
+import { deviceDocId, enumVariant, prefabWikiUrl } from "./gamedocs";
+
+export { prefabWikiUrl };
 
 export type CompletionKind = "keyword" | "type" | "property" | "function" | "enum" | "variant" | "variable" | "constant" | "device" | "module";
 
@@ -69,12 +72,6 @@ const declaredPrefabs = (source: string, text: string): Map<string, DeviceInfo> 
 };
 
 export const deviceType = (decls: Declarations, name: string): DeviceInfo | undefined => decls.prefabs.get(name) ?? deviceTypes.get(name);
-
-const builtInDevices = new Set(deviceTypes.values());
-
-/** Wiki article for a built-in device, by display name; user-declared prefabs have none. */
-export const prefabWikiUrl = (device: DeviceInfo): string | undefined =>
-  builtInDevices.has(device) ? `https://stationeers-wiki.com/index.php?title=${encodeURIComponent(device.name)}` : undefined;
 
 export const declarations = (source: string): Declarations => {
   const text = withoutComments(source);
@@ -255,6 +252,7 @@ const deviceTypeOptions = (decls: Declarations): Completion[] =>
     kind: "type",
     detail: info.name,
     info: info.description || `Prefab \`${info.prefab}\`, hash ${info.hash}.`,
+    docId: decls.prefabs.has(label) ? undefined : deviceDocId(label),
     externalUrl: prefabWikiUrl(info),
   }));
 
@@ -263,7 +261,7 @@ const typeOptions = (decls: Declarations): Completion[] => [
   ...[...decls.structs.keys()].map((label): Completion => ({ label, kind: "type", detail: "struct" })),
   { label: "bool", kind: "type", detail: "true or false" },
   ...[...decls.enums.keys()].map((label): Completion => ({ label, kind: "enum", detail: "enum" })),
-  ...Object.keys(game.enums).map((label): Completion => ({ label, kind: "enum", detail: "game enum" })),
+  ...Object.keys(game.enums).map((label): Completion => ({ label, kind: "enum", detail: "game enum", info: docEntry(enumId(label))?.summary, docId: enumId(label) })),
   ...deviceTypeOptions(decls),
 ];
 
@@ -272,7 +270,7 @@ const deviceMembers = (device: DeviceDecl, writing: boolean): Completion[] => {
   const writable = new Set(device.info.write);
   const props = [...new Set([...device.info.read, ...device.info.write])]
     .filter((name) => !writing || writable.has(name))
-    .map((label): Completion => ({ label, kind: "property", detail: [readable.has(label) ? "read" : "", writable.has(label) ? "write" : ""].filter(Boolean).join(", "), info: logicInfo(label) }));
+    .map((label): Completion => ({ label, kind: "property", detail: [readable.has(label) ? "read" : "", writable.has(label) ? "write" : ""].filter(Boolean).join(", "), info: logicInfo(label), docId: enumId("LogicType") }));
   if (writing) {
     return props;
   }
@@ -291,11 +289,13 @@ const deviceMembers = (device: DeviceDecl, writing: boolean): Completion[] => {
   return [...props, ...extras];
 };
 
-const reagentMembers = (): Completion[] => Object.keys(game.reagentModes).map((label) => ({ label, kind: "property", detail: "reagent" }));
+const reagentMembers = (): Completion[] => Object.keys(game.reagentModes).map((label) => ({ label, kind: "property", detail: "reagent", info: enumVariant("ReagentMode", label)?.doc?.replace(/\s+/g, " ").trim() ?? docEntry(enumId("ReagentMode"))?.summary, docId: enumId("ReagentMode") }));
 
-const slotMembers = (): Completion[] => Object.keys(game.logicSlotTypes).map((label) => ({ label, kind: "property", detail: "slot" }));
+const slotMembers = (): Completion[] => Object.keys(game.logicSlotTypes).map((label) => ({ label, kind: "property", detail: "slot", info: enumVariant("LogicSlotType", label)?.doc?.replace(/\s+/g, " ").trim() ?? docEntry(enumId("LogicSlotType"))?.summary, docId: enumId("LogicSlotType") }));
 
-const batchModes = (): Completion[] => BATCH_MODES.map((label) => ({ label, kind: "function", detail: "batch mode" }));
+const BATCH_VARIANTS: Record<string, string> = { avg: "Average", sum: "Sum", min: "Minimum", max: "Maximum" };
+
+const batchModes = (): Completion[] => BATCH_MODES.map((label) => ({ label, kind: "function", detail: "batch mode", info: enumVariant("BatchMode", BATCH_VARIANTS[label] ?? "")?.doc?.replace(/\s+/g, " ").trim() ?? docEntry(enumId("BatchMode"))?.summary, docId: enumId("BatchMode") }));
 
 const memberCompletion = (module: string, name: string, label = name): Completion => {
   const entry = docEntry(memberId(module, name));
@@ -402,7 +402,7 @@ const members = (before: string, after: string, decls: Declarations): Completion
   }
   const gameEnum = game.enums[root];
   if (gameEnum && steps.length === 0) {
-    return Object.entries(gameEnum).map(([label, value]) => ({ label, kind: "variant", detail: `${root} = ${value}` }));
+    return Object.entries(gameEnum).map(([label, value]) => ({ label, kind: "variant", detail: `${root} = ${value}`, info: docEntry(enumId(root))?.summary, docId: enumId(root) }));
   }
   const device = decls.devices.get(root);
   if (!device) {
@@ -449,7 +449,7 @@ const general = (decls: Declarations): Completion[] => {
   });
   KEYWORDS.forEach((label) => add({ label, kind: "keyword" }));
   builtinCompletions().forEach(add);
-  Object.keys(game.enums).forEach((label) => add({ label, kind: "enum", detail: "game enum" }));
+  Object.keys(game.enums).forEach((label) => add({ label, kind: "enum", detail: "game enum", info: docEntry(enumId(label))?.summary, docId: enumId(label) }));
   return options;
 };
 

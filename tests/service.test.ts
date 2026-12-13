@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { completeAt } from "../src/service/completions";
 import { diagnose } from "../src/service/diagnostics";
+import { deviceId, docEntry, enumId, searchDocs } from "../src/service/docindex";
+import { deviceDocId, deviceDocs, enumDocs } from "../src/service/gamedocs";
 import { hoverAt } from "../src/service/hover";
 
 const at = (source: string) => {
@@ -296,5 +298,86 @@ prefab StructureBigTank "Big Tank" = 1234 {
     expect(hover(`${prefab}device t: Big|Tank at d0`)?.markdown).toBe("A tank I built myself.");
     expect(hover(`${prefab}device t: BigTank at d0\nfn main() { self.Setting <- t.Vol|ume }`)?.signature).toBe("BigTank: read");
     expect(hover(`${prefab}device t: Big|Tank at d0`)?.externalUrl).toBeUndefined();
+    expect(hover(`${prefab}device t: Big|Tank at d0`)?.docId).toBeUndefined();
+  });
+});
+
+describe("game enums and device types in the docs", () => {
+  test("every game enum and device type has an article", () => {
+    expect(enumDocs).toHaveLength(30);
+    expect(deviceDocs).toHaveLength(1177);
+    expect(new Set(deviceDocs.map((d) => d.label)).size).toBe(1177);
+    expect(docEntry(enumId("Color"))?.markdown).toContain("`Red = 4`");
+    expect(docEntry(enumId("LogicType"))?.markdown).toContain("`Temperature = 6` — The current temperature reading of the device");
+    expect(docEntry(deviceId("GasSensor"))?.markdown).toContain("`Temperature`");
+    expect(docEntry(deviceId("GasSensor"))?.markdown).toContain("Prefab: `StructureGasSensor`");
+    expect(docEntry(deviceId("GasSensor"))?.externalUrl).toContain("Gas%20Sensor");
+    expect(docEntry("devices")?.title).toBe("Device types");
+  });
+
+  test("search finds enums and devices by name, variant and property", () => {
+    expect(searchDocs("Color")[0]?.id).toBe("enum.Color");
+    expect(searchDocs("GasSensor")[0]?.id).toBe("device.GasSensor");
+    expect(searchDocs("logic temperature").map((e) => e.id)).toContain("enum.LogicType");
+    expect(searchDocs("GasType")[0]?.id).toBe("enum.GasType");
+    expect(searchDocs("GasSensor").map((e) => e.id)).not.toContain("devices");
+    expect(searchDocs("device").map((e) => e.id)).not.toContain("devices");
+  });
+
+  test("device labels resolve to one canonical article", () => {
+    expect(deviceDocId("StructureWallLight")).toBe("device.WallLight");
+    expect(deviceDocId("WallLight")).toBe("device.WallLight");
+    expect(deviceDocId("StructureGasSensor")).toBe("device.GasSensor");
+    expect(deviceDocId("ApplianceMicrowave")).toBe("device.Microwave");
+    expect(deviceDocId("NotADevice")).toBeUndefined();
+  });
+
+  test("every device has PrefabHash and ReferenceId", () => {
+    expect(deviceDocs.every((d) => d.info.read.includes("PrefabHash") && d.info.read.includes("ReferenceId"))).toBe(true);
+  });
+
+  test("device articles list properties once, alphabetically, with read and write badges", () => {
+    for (const d of deviceDocs) {
+      const section = d.markdown.split("## Properties")[1] ?? "";
+      const lines = section.split("\n").filter((line) => line.startsWith("- "));
+      const names = lines.map((line) => /`([A-Za-z]+)`/.exec(line)?.[1] ?? "");
+      const head = names.filter((name) => name !== "PrefabHash" && name !== "ReferenceId");
+      expect(lines.every((line) => /^- `[A-Za-z]+` \((\[\[read\]\]|\[\[write\]\])( (\[\[read\]\]|\[\[write\]\]))?\)( —|$)/.test(line))).toBe(true);
+      expect(head).toEqual([...head].sort((a, b) => a.localeCompare(b)));
+      expect(names.slice(-2)).toEqual(["PrefabHash", "ReferenceId"]);
+    }
+  });
+
+  test("a property that is readable and writable appears once with both badges", () => {
+    const card = docEntry(deviceId("AccessCardBlack"))?.markdown ?? "";
+    expect(card).toContain("- `Color` ([[read]] [[write]]) —");
+    expect((card.match(/universal law/g) ?? []).length).toBe(1);
+  });
+
+  test("hover links enums, variants, device types and properties to their articles", () => {
+    const hover = (source: string) => {
+      const offset = source.indexOf("|");
+      return hoverAt(source.slice(0, offset) + source.slice(offset + 1), offset);
+    };
+    expect(hover("fn main() { self.Setting <- num(Color.R|ed) }")?.docId).toBe("enum.Color");
+    expect(hover("fn main() { self.Setting <- num(Color.R|ed) }")?.markdown).toContain("= 4");
+    expect(hover("fn main() { self.Setting <- num(Col|or.Red) }")?.docId).toBe("enum.Color");
+    expect(hover("device s: GasSen|sor at d0\nfn main() { }")?.docId).toBe("device.GasSensor");
+    expect(hover("device s: StructureWall|Light at d0\nfn main() { }")?.docId).toBe("device.WallLight");
+    expect(hover("device s: GasSensor at d0\nfn main() { self.Setting <- s.Temp|erature }")?.docId).toBe("enum.LogicType");
+  });
+
+  test("completions link enums, variants, device types and properties to their articles", () => {
+    const find = (source: string, label: string) => {
+      const offset = source.indexOf("|");
+      return completeAt(source.slice(0, offset) + source.slice(offset + 1), offset)?.options.find((o) => o.label === label);
+    };
+    expect(find("fn main() { Color.| }", "Red")?.docId).toBe("enum.Color");
+    expect(find("device x: WallL|", "WallLight")?.docId).toBe("device.WallLight");
+    expect(find(`${program}fn main() { room.| }`, "Temperature")?.docId).toBe("enum.LogicType");
+    expect(find(`${program}fn main() { sorter.slot(0).| }`, "OccupantHash")?.docId).toBe("enum.LogicSlotType");
+    expect(find(`${program}fn main() { lights.On.| }`, "sum")?.docId).toBe("enum.BatchMode");
+    expect(find(`${program}device furnace: Furnace at d2\nfn main() { furnace.reagent("Iron").| }`, "Contents")?.docId).toBe("enum.ReagentMode");
+    expect(find("fn main() { | }", "Color")?.docId).toBe("enum.Color");
   });
 });

@@ -23,8 +23,8 @@ const schemas = {
     new_text: z.string().describe("Replacement text"),
   }),
   compile_source: z.object({}),
-  search_docs: z.object({ query: z.string().describe("Words to search for, e.g. 'pressure kpa' or 'celsius'") }),
-  read_doc: z.object({ id: z.string().describe("A documentation id from search_docs, e.g. 'std.atmos', 'std.atmos.isBreathable', 'builtin.clamp', 'array.filter' or 'guide.arrays'") }),
+  search_docs: z.object({ query: z.string().describe("Words to search for, e.g. 'pressure kpa', 'celsius', 'Color' or 'GasSensor'") }),
+  read_doc: z.object({ id: z.string().describe("A documentation id from search_docs, e.g. 'std.atmos', 'std.atmos.isBreathable', 'builtin.clamp', 'array.filter', 'guide.arrays', 'enum.Color', 'enum.LogicType' or 'device.GasSensor'") }),
   find_devices: z.object({ query: z.string().describe("Words describing the device, e.g. 'solar panel', 'gas sensor', 'pump'") }),
   device_info: z.object({ type: z.string().describe("A device type name as used in Solder, e.g. 'GasSensor' or 'SolarPanel'") }),
 } as const;
@@ -36,8 +36,8 @@ const descriptions: Record<ToolName, string> = {
   write_source: "Replace the whole program in the editor. Use for new programs or large rewrites. Returns the compile result.",
   edit_source: "Replace one exact piece of the program in the editor. Prefer this for small changes. Returns the compile result.",
   compile_source: "Compile the program in the editor and return the IC10 output, its line count, or the first error.",
-  search_docs: "Search the documentation of the standard library, built-in functions, array methods and the language reference. Returns ids, signatures and one-line summaries.",
-  read_doc: "Read one documentation article in full: a module overview with all its members, a function with examples, or a chapter of the language reference.",
+  search_docs: "Search the documentation of the standard library, built-in functions, array methods, the language reference, the game's enums (enum.Color, enum.LogicType) and device types (device.GasSensor). Returns ids, signatures and one-line summaries.",
+  read_doc: "Read one documentation article in full: a module overview with all its members, a function with examples, a chapter of the language reference, a game enum with all values, or a device type with the properties it can read and write.",
   find_devices: "Find game device types by name or description. Returns type names to use in device declarations.",
   device_info: "Show which logic properties a device type can read and write, and its description. Check this before using a property.",
 };

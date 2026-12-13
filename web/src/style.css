@@ -590,6 +590,28 @@ a.ghost {
   border-radius: 2px;
 }
 
+.doc-badge {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 2px;
+  font-family: var(--code);
+  font-stretch: 87.5%;
+  font-size: 10.5px;
+  line-height: 1.6;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.doc-badge-read {
+  color: var(--ok);
+  background: rgba(118, 208, 188, 0.12);
+}
+
+.doc-badge-write {
+  color: var(--fault);
+  background: rgba(255, 122, 107, 0.12);
+}
+
 .doc-code {
   margin: 0 0 12px;
   padding: 10px 12px;
