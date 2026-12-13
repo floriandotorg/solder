@@ -1,6 +1,6 @@
-import { deviceTypes, game } from "../game";
+import { game } from "../game";
 import { arrayFunctionDocs, arrayMethodDocs, builtinDocs } from "./builtins";
-import { declarations } from "./completions";
+import { declarations, deviceType } from "./completions";
 import { builtinId, docEntry, memberId, methodId, moduleId } from "./docindex";
 
 export type Hover = { from: number; to: number; title: string; signature?: string; markdown: string; docId?: string };
@@ -74,7 +74,7 @@ export const hoverAt = (source: string, offset: number): Hover | undefined => {
   if (BUILTIN_NAMES.has(word) && /^\s*\(/.test(after)) {
     return fromEntry(builtinId(word), from, to);
   }
-  const device = deviceTypes.get(word);
+  const device = deviceType(decls, word);
   if (device) {
     return { from, to, title: word, signature: device.name, markdown: device.description || `Prefab \`${device.prefab}\`, hash ${device.hash}.` };
   }

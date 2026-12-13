@@ -238,3 +238,46 @@ test("names ending in digits still get member completions", () => {
   expect(labels("device sensor2: GasSensor at d0\nfn main() { sensor2.| }")).toContain("Temperature");
   expect(at("fn main() { self.Setting <- 3.| }")).toBeUndefined();
 });
+
+describe("prefabs declared in the program", () => {
+  const prefab = `/// A tank I built myself.
+prefab StructureBigTank "Big Tank" = 1234 {
+  read Pressure, Temperature,
+    Volume
+  write On
+  slots 2
+}
+`;
+
+  test("are offered as device types", () => {
+    const result = at(`${prefab}device t: BigT|`);
+    const options = result?.options ?? [];
+    expect(options.map((o) => o.label)).toContain("BigTank");
+    expect(options.map((o) => o.label)).toContain("StructureBigTank");
+    expect(options.find((o) => o.label === "BigTank")?.detail).toBe("Big Tank");
+    expect(options.find((o) => o.label === "BigTank")?.info).toBe("A tank I built myself.");
+  });
+
+  test("give their devices the declared properties", () => {
+    const source = `${prefab}device t: BigTank at d0\nfn main() { t.| }`;
+    const options = at(source)?.options ?? [];
+    expect(options.map((o) => o.label)).toEqual(expect.arrayContaining(["Pressure", "Temperature", "Volume", "On", "present"]));
+    expect(options.find((o) => o.label === "On")?.detail).toBe("write");
+    expect(labels(`${prefab}device t: BigTank at d0\nfn main() { t.| <- 1 }`).filter((l) => l !== "slot")).toEqual(["On"]);
+  });
+
+  test("are offered as types and have a hash", () => {
+    expect(labels(`${prefab}fn f(x: BigT|`)).toContain("BigTank");
+    expect(labels(`${prefab}fn main() { self.Setting <- BigTank.| }`)).toEqual(["hash"]);
+  });
+
+  test("show their documentation on hover", () => {
+    const hover = (source: string) => {
+      const offset = source.indexOf("|");
+      return hoverAt(source.slice(0, offset) + source.slice(offset + 1), offset);
+    };
+    expect(hover(`${prefab}device t: Big|Tank at d0`)?.signature).toBe("Big Tank");
+    expect(hover(`${prefab}device t: Big|Tank at d0`)?.markdown).toBe("A tank I built myself.");
+    expect(hover(`${prefab}device t: BigTank at d0\nfn main() { self.Setting <- t.Vol|ume }`)?.signature).toBe("BigTank: read");
+  });
+});

@@ -1,4 +1,4 @@
-import { deviceTypes, game, housingType, type DeviceInfo } from "../game";
+import { deviceTypes, game, housingType, prefabHash, shortName, type DeviceInfo } from "../game";
 import { arrayFunctionDocs, arrayMethodDocs, builtinDocs } from "./builtins";
 import { builtinId, docEntry, memberId, methodId, moduleId, moduleMembers, stdModuleNames } from "./docindex";
 
@@ -16,6 +16,7 @@ const PINS = ["d0", "d1", "d2", "d3", "d4", "d5", "db"];
 export type DeviceDecl = { name: string; type: string; info: DeviceInfo; batch: boolean; pin: boolean };
 
 export type Declarations = {
+  prefabs: Map<string, DeviceInfo>;
   devices: Map<string, DeviceDecl>;
   modules: Map<string, string>;
   imported: Map<string, { module: string; member: string }>;
@@ -31,12 +32,51 @@ export type Declarations = {
 
 const withoutComments = (source: string): string => source.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " ")).replace(/\/\/[^\n]*/g, (m) => " ".repeat(m.length));
 
+const docBefore = (source: string, offset: number): string | undefined => {
+  const lines = source.slice(0, offset).split("\n").slice(0, -1);
+  const doc: string[] = [];
+  for (let line = lines.pop(); line !== undefined && /^\s*\/\/\//.test(line); line = lines.pop()) {
+    doc.unshift(line.replace(/^\s*\/\/\/\s?/, ""));
+  }
+  return doc.length > 0 ? doc.join("\n") : undefined;
+};
+
+const propertyList = (body: string, field: string): string[] =>
+  [...body.matchAll(new RegExp(`\\b${field}\\s+([A-Za-z_]\\w*(?:\\s*,\\s*[A-Za-z_]\\w*)*)`, "g"))].flatMap((m) => (m[1] ?? "").split(",").map((name) => name.trim()));
+
+const declaredPrefabs = (source: string, text: string): Map<string, DeviceInfo> => {
+  const prefabs = new Map<string, DeviceInfo>();
+  for (const m of text.matchAll(/\bprefab\s+([A-Za-z_]\w*)\s+"([^"]*)"(?:\s*=\s*(-?\d+))?\s*\{([^}]*)\}?/g)) {
+    const [, prefab, name, hash, body] = m;
+    if (prefab && name !== undefined && body !== undefined) {
+      const info: DeviceInfo = {
+        prefab,
+        hash: hash === undefined ? prefabHash(prefab) : Number(hash),
+        name,
+        read: propertyList(body, "read"),
+        write: propertyList(body, "write"),
+        slots: Number(/\bslots\s+(\d+)/.exec(body)?.[1] ?? 0),
+        description: docBefore(source, m.index) ?? "",
+      };
+      prefabs.set(prefab, info);
+      const short = shortName(prefab);
+      if (!prefabs.has(short) && !deviceTypes.has(short)) {
+        prefabs.set(short, info);
+      }
+    }
+  }
+  return prefabs;
+};
+
+export const deviceType = (decls: Declarations, name: string): DeviceInfo | undefined => decls.prefabs.get(name) ?? deviceTypes.get(name);
+
 export const declarations = (source: string): Declarations => {
   const text = withoutComments(source);
+  const prefabs = declaredPrefabs(source, text);
   const devices = new Map<string, DeviceDecl>([["self", { name: "self", type: "CircuitHousing", info: housingType(), batch: false, pin: false }]]);
   for (const m of text.matchAll(/\b(devices?)\s+([A-Za-z_]\w*)\s*:\s*([A-Za-z_]\w*)(\s+at\s+\w+)?/g)) {
     const [, keyword, name, type, at] = m;
-    const info = type === undefined ? undefined : deviceTypes.get(type);
+    const info = type === undefined ? undefined : (prefabs.get(type) ?? deviceTypes.get(type));
     if (name && type && info) {
       devices.set(name, { name, type, info, batch: keyword === "devices", pin: Boolean(at) && !/\b(db|self)$/.test(at ?? "") });
     }
@@ -198,13 +238,13 @@ export const declarations = (source: string): Declarations => {
       structVars.set(name, type);
     }
   }
-  return { devices, modules, imported, structs, methods, arrays, structVars, enums, functions, constants, locals: [...locals] };
+  return { prefabs, devices, modules, imported, structs, methods, arrays, structVars, enums, functions, constants, locals: [...locals] };
 };
 
 const logicInfo = (name: string): string | undefined => game.logicDescriptions[name];
 
-const deviceTypeOptions = (): Completion[] =>
-  [...deviceTypes].map(([label, info]) => ({ label, kind: "type", detail: info.name, info: info.description || undefined }));
+const deviceTypeOptions = (decls: Declarations): Completion[] =>
+  [...decls.prefabs, ...[...deviceTypes].filter(([label]) => !decls.prefabs.has(label))].map(([label, info]) => ({ label, kind: "type", detail: info.name, info: info.description || undefined }));
 
 const typeOptions = (decls: Declarations): Completion[] => [
   { label: "num", kind: "type", detail: "number" },
@@ -212,7 +252,7 @@ const typeOptions = (decls: Declarations): Completion[] => [
   { label: "bool", kind: "type", detail: "true or false" },
   ...[...decls.enums.keys()].map((label): Completion => ({ label, kind: "enum", detail: "enum" })),
   ...Object.keys(game.enums).map((label): Completion => ({ label, kind: "enum", detail: "game enum" })),
-  ...deviceTypeOptions(),
+  ...deviceTypeOptions(decls),
 ];
 
 const deviceMembers = (device: DeviceDecl, writing: boolean): Completion[] => {
@@ -349,7 +389,7 @@ const members = (before: string, after: string, decls: Declarations): Completion
   }
   const device = decls.devices.get(root);
   if (!device) {
-    return deviceTypes.has(root) && steps.length === 0 ? [{ label: "hash", kind: "constant", detail: "prefab hash" }] : undefined;
+    return deviceType(decls, root) && steps.length === 0 ? [{ label: "hash", kind: "constant", detail: "prefab hash" }] : undefined;
   }
   const writing = /^\s*\w*\s*<-/.test(after);
   if (steps.length === 0) {
@@ -431,7 +471,7 @@ export const completeAt = (source: string, offset: number): CompletionResult | u
     return { from, options: moduleCompletions(importMember[1]) };
   }
   if (/\bdevices?\s+[A-Za-z_]\w*\s*:\s*$/.test(before)) {
-    return { from, options: deviceTypeOptions() };
+    return { from, options: deviceTypeOptions(decls) };
   }
   if (/\bdevices?\s+[A-Za-z_]\w*\s*:\s*\w+\s+at\s+$/.test(before)) {
     return { from, options: PINS.map((label) => ({ label, kind: "constant", detail: label === "db" ? "IC housing" : "pin" })) };
