@@ -1085,6 +1085,7 @@ body.resizing .resizer.active {
 }
 
 .tabs {
+  position: relative;
   display: flex;
   align-items: stretch;
   min-width: 0;
@@ -1109,9 +1110,58 @@ body.resizing .resizer.active {
 }
 
 .tab.dragging {
+  position: relative;
+  z-index: 2;
   background: var(--panel-raised);
   color: var(--solder);
-  opacity: 0.85;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
+.tab-drop {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  margin-left: -1px;
+  border-radius: 2px;
+  background: var(--hazard);
+  box-shadow: 0 0 8px rgba(242, 182, 48, 0.6);
+  opacity: 0;
+  transform: scaleY(0.4);
+  transition: left 120ms ease-out, opacity 120ms, transform 120ms;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.tab-drop.shown {
+  opacity: 1;
+  transform: none;
+}
+
+.tab.dropped {
+  position: relative;
+  z-index: 1;
+  animation: tab-dropped 650ms ease-out;
+}
+
+@keyframes tab-dropped {
+  0% {
+    background: var(--panel-raised);
+    box-shadow: inset 0 0 0 1px var(--hazard), 0 6px 18px rgba(0, 0, 0, 0.45);
+  }
+  100% {
+    box-shadow: inset 0 0 0 1px transparent, 0 0 0 rgba(0, 0, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tab-drop {
+    transition: none;
+  }
+
+  .tab.dropped {
+    animation: none;
+  }
 }
 
 .tab.active {

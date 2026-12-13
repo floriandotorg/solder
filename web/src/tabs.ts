@@ -159,10 +159,37 @@ export const createTabs = ({ bar, view, makeState, emptySource, fallback, confir
 
   let dragged = false;
 
+  const reducedMotion = (): boolean => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
   const reorder = (): void => {
     const order = [...bar.querySelectorAll<HTMLElement>(".tab")].map((element) => element.dataset.tab);
     tabs.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
     save();
+  };
+
+  const settle = (element: HTMLElement, anchor: Element | null): void => {
+    const items = [...bar.querySelectorAll<HTMLElement>(".tab")];
+    const before = new Map(items.map((item) => [item, item.getBoundingClientRect().left]));
+    element.style.transform = "";
+    if (anchor) {
+      bar.insertBefore(element, anchor);
+      reorder();
+    }
+    if (reducedMotion()) {
+      return;
+    }
+    for (const item of items) {
+      const dx = (before.get(item) ?? 0) - item.getBoundingClientRect().left;
+      if (dx !== 0) {
+        item.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: 240, easing: "cubic-bezier(0.2, 0.9, 0.3, 1.15)" });
+      }
+    }
+    if (anchor) {
+      element.classList.remove("dropped");
+      void element.offsetWidth;
+      element.classList.add("dropped");
+      element.addEventListener("animationend", () => element.classList.remove("dropped"), { once: true });
+    }
   };
 
   bar.addEventListener("pointerdown", (event) => {
@@ -173,38 +200,64 @@ export const createTabs = ({ bar, view, makeState, emptySource, fallback, confir
       return;
     }
     const startX = event.clientX;
+    const startBox = element.getBoundingClientRect();
+    const stripe = document.createElement("div");
+    stripe.className = "tab-drop";
+    let anchor: Element | null = null;
+    let limits = { min: 0, max: 0 };
+
     const move = (moved: PointerEvent): void => {
       if (!dragged) {
         if (Math.abs(moved.clientX - startX) < 5) {
           return;
         }
         dragged = true;
+        const barBox = bar.getBoundingClientRect();
+        const end = bar.querySelector(".tab-new")?.getBoundingClientRect().left ?? barBox.right;
+        limits = { min: barBox.left - startBox.left, max: Math.min(barBox.right, end) - startBox.right };
         element.classList.add("dragging");
         bar.classList.add("reordering");
+        bar.append(stripe);
       }
+      element.style.transform = `translateX(${Math.min(limits.max, Math.max(limits.min, moved.clientX - startX))}px)`;
       const others = [...bar.querySelectorAll<HTMLElement>(".tab")].filter((other) => other !== element);
       const before = others.find((other) => {
         const box = other.getBoundingClientRect();
         return moved.clientX < box.left + box.width / 2;
       });
-      const anchor = before ?? bar.querySelector(".tab-new");
-      if (anchor && element.nextElementSibling !== anchor) {
-        bar.insertBefore(element, anchor);
+      const next = before ?? bar.querySelector<HTMLElement>(".tab-new");
+      anchor = next && next !== element.nextElementSibling ? next : null;
+      stripe.classList.toggle("shown", anchor !== null);
+      if (next instanceof HTMLElement && anchor) {
+        stripe.style.left = `${Math.max(0, next.offsetLeft - 1)}px`;
       }
     };
-    const end = (): void => {
+
+    const finish = (commit: boolean): void => {
       window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", end);
-      window.removeEventListener("pointercancel", end);
+      window.removeEventListener("pointerup", drop);
+      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("keydown", escape, true);
       if (dragged) {
+        stripe.remove();
         element.classList.remove("dragging");
         bar.classList.remove("reordering");
-        reorder();
+        settle(element, commit ? anchor : null);
+      }
+    };
+    const drop = (): void => finish(true);
+    const cancel = (): void => finish(false);
+    const escape = (pressed: KeyboardEvent): void => {
+      if (pressed.key === "Escape" && dragged) {
+        pressed.preventDefault();
+        pressed.stopPropagation();
+        finish(false);
       }
     };
     window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", end);
-    window.addEventListener("pointercancel", end);
+    window.addEventListener("pointerup", drop);
+    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("keydown", escape, true);
   });
 
   bar.addEventListener("click", (event) => {
