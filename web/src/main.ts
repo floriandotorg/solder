@@ -267,6 +267,7 @@ const makeState = (doc: string): EditorState =>
       solder,
       highlighting,
       theme,
+      EditorView.lineWrapping,
       EditorView.contentAttributes.of({ "aria-label": "Solder source" }),
       EditorView.updateListener.of((update) => {
         if (update.selectionSet || update.docChanged) {
