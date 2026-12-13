@@ -63,6 +63,7 @@ const entryHtml = (entry: DocEntry): string => {
 
 export const createDocsPanel = (panel: HTMLElement, toggle: HTMLButtonElement, onOpen: () => void): { open: (id?: string) => void; close: () => void } => {
   panel.innerHTML = `<div class="docs-head">
+  <button type="button" class="docs-home" aria-label="Go to documentation home">Home</button>
   <button type="button" class="docs-back" aria-label="Back" hidden>Back</button>
   <input type="search" class="docs-search" placeholder="Search the language, library and built-ins" aria-label="Search documentation" />
   <button type="button" class="docs-close" aria-label="Close documentation">Close</button>
@@ -70,9 +71,10 @@ export const createDocsPanel = (panel: HTMLElement, toggle: HTMLButtonElement, o
 <div class="docs-content" tabindex="-1"></div>`;
   const search = panel.querySelector<HTMLInputElement>(".docs-search");
   const content = panel.querySelector<HTMLElement>(".docs-content");
+  const home = panel.querySelector<HTMLButtonElement>(".docs-home");
   const back = panel.querySelector<HTMLButtonElement>(".docs-back");
   const closeButton = panel.querySelector<HTMLButtonElement>(".docs-close");
-  if (!search || !content || !back || !closeButton) {
+  if (!search || !content || !home || !back || !closeButton) {
     throw new Error("docs panel markup missing");
   }
   const history: View[] = [];
@@ -123,6 +125,12 @@ export const createDocsPanel = (panel: HTMLElement, toggle: HTMLButtonElement, o
       search.value = "";
       show({ k: "entry", id });
     }
+  });
+  home.addEventListener("click", () => {
+    search.value = "";
+    history.length = 0;
+    current = { k: "home" };
+    render();
   });
   back.addEventListener("click", () => {
     current = history.pop() ?? { k: "home" };

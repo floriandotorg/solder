@@ -445,6 +445,7 @@ a.ghost {
   color: var(--dim);
 }
 
+.docs-home,
 .docs-back,
 .docs-close {
   height: 34px;
@@ -455,6 +456,7 @@ a.ghost {
   cursor: pointer;
 }
 
+.docs-home:hover,
 .docs-back:hover,
 .docs-close:hover {
   border-color: var(--dim);
