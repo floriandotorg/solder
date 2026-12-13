@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import type { LInst } from "../src/backend/emit";
+import { rollLoops } from "../src/backend/loops";
+import { num, reg } from "../src/backend/mir";
 import { compile } from "../src/compiler";
 import { differentialTest } from "../src/interp/harness";
 
@@ -71,4 +74,38 @@ test("arena rejects incorrect slot writes and premature termination", () => {
 
 test("plain compilation preserves the unrolled machine code", () => {
   expect(compile(workload("irrigation"), { optimize: false }).code).not.toContain("blt");
+});
+
+test("repeated forward branches stay local to each loop iteration", () => {
+  const source = workload("atmosphere");
+  const { code, lines } = compile(source, { search: { maxDepth: 0 } });
+  expect(lines).toBeLessThanOrEqual(16);
+  expect(differentialTest(source, code, 600, 1234, true)).toBeUndefined();
+});
+
+test("if-conversion across repeated branches keeps loop bodies compact", () => {
+  for (const [name, limit] of [["atmosphere", 14], ["conveyors", 13], ["dashboard", 14]] as const) {
+    const source = workload(name);
+    const { code, lines } = compile(source);
+    expect(lines).toBeLessThanOrEqual(limit);
+    expect(differentialTest(source, code, 100, 177, true)).toBeUndefined();
+  }
+});
+
+test("loop formation requires matching branch destinations and a single entry", () => {
+  const branch = (label: number): LInst => ({
+    op: "beqz", ops: [reg(0)], labels: [], target: { label, yieldFirst: false },
+  });
+  const body = (n: number, target: number): LInst[] => [
+    { op: "get", ops: [reg(0), { k: "d", text: "db" }, num(n)], labels: [] },
+    branch(target),
+    { op: "move", ops: [reg(0), num(1)], labels: [2 * n] },
+    { op: "put", ops: [{ k: "d", text: "db" }, num(n), reg(0)], labels: [2 * n + 1] },
+  ];
+  const alloc = new Map([[0, 0]]);
+  const matching = [...body(0, 1), ...body(1, 3)];
+  expect(rollLoops(matching, alloc)).toHaveLength(7);
+  expect(rollLoops([branch(1), ...matching], alloc)).toBeUndefined();
+  expect(rollLoops([branch(3), ...matching], alloc)).toBeUndefined();
+  expect(rollLoops([...body(0, 1), ...body(1, 2)], alloc)).toBeUndefined();
 });

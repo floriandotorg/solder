@@ -42,12 +42,32 @@ export const optimizeIr = (func: Func): void => {
 
 type Transformation = (func: Func) => boolean;
 
-export const transformations = (func: Func, policy: SpeculationPolicy): Transformation[] => [
-  ...ifConversionCandidates(func, policy).map((id): Transformation => (f) => ifConvert(f, id, policy)),
-  ...hoistArmCandidates(func, policy).map(({ block, side }): Transformation => (f) => hoistArm(f, block, side)),
-  ...yieldDistributionCandidates(func).map((id): Transformation => (f) => distributeYield(f, id)),
-  ...storeSinkCandidates(func).map((id): Transformation => (f) => sinkStore(f, id)),
-];
+export const transformations = (func: Func, policy: SpeculationPolicy, rolled = false): Transformation[] => {
+  const conversions = ifConversionCandidates(func, policy).map((id): Transformation => (f) => ifConvert(f, id, policy));
+  const terminal: Transformation[] = [];
+  const hoists = hoistArmCandidates(func, policy).map(({ block, side }): Transformation => {
+    const apply = (f: Func) => hoistArm(f, block, side);
+    const { term } = func.block(block);
+    if (term.k === "branch" && func.block(term[side].block).term.k === "jump") {
+      terminal.push(apply);
+    }
+    return apply;
+  });
+  const result = [
+    ...conversions,
+    ...hoists,
+    ...yieldDistributionCandidates(func).map((id): Transformation => (f) => distributeYield(f, id)),
+    ...storeSinkCandidates(func).map((id): Transformation => (f) => sinkStore(f, id)),
+  ];
+  if (rolled) {
+    for (const group of [conversions, terminal]) {
+      if (group.length > 1) {
+        result.push((f) => group.every((apply) => apply(f)));
+      }
+    }
+  }
+  return result;
+};
 
 export type SearchOptions = { width: number; patience: number; maxDepth: number; maxExplored?: number };
 
@@ -61,7 +81,7 @@ export const beamSearch = (start: Func, policy: SpeculationPolicy, options: Sear
   for (let depth = 0; depth < options.maxDepth && !expired(); ++depth) {
     const next: { func: Func; result: Generated }[] = [];
     for (const state of beam) {
-      for (const transform of transformations(state.func, policy)) {
+      for (const transform of transformations(state.func, policy, state.result.rolled)) {
         if (expired()) {
           break;
         }

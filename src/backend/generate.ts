@@ -6,7 +6,7 @@ import { mSuccessors, type MFunc, type MInst } from "./mir";
 import { rollLoops } from "./loops";
 import { allocateRegisters } from "./regalloc";
 
-export type Generated = { lines: string[]; chars: number };
+export type Generated = { lines: string[]; chars: number; rolled: boolean };
 
 const removeSelfMoves = (mfunc: MFunc, alloc: Map<number, number>): void => {
   for (const block of mfunc.blocks.values()) {
@@ -83,7 +83,7 @@ export const generate = (func: Func, optimize = true): Generated => {
       const code = peephole(linearize(variant, order), registers);
       const rolled = optimize ? rollLoops(code, registers) : undefined;
       const lines = rolled ? render(rolled, new Map()) : render(code, registers);
-      const candidate = { lines, chars: lines.reduce((acc, l) => acc + l.length + 1, 0) };
+      const candidate = { lines, rolled: !!rolled, chars: lines.reduce((acc, l) => acc + l.length + 1, 0) };
       if (!best || better(candidate, best)) {
         best = candidate;
       }

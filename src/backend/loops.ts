@@ -40,9 +40,9 @@ const emitLoop = (code: LInst[], loop: Loop): LInst[] => {
   const replacement: LInst[] = [
     { op: "move", ops: [r, num(initial)], labels: body[0]?.labels ?? [] },
     ...offsets.map(([base, dest]) => ({ op: "add", ops: [reg(dest), r, num(base - initial)], labels: [] })),
-    ...body.map((inst) => ({
-      op: inst.op,
-      labels: [],
+    ...body.map((inst, n) => ({
+      ...inst,
+      labels: n === 0 ? [] : inst.labels,
       ops: inst.ops.map((o): MOperand => {
         const index = indexed.get(o);
         if (index === undefined) {
@@ -64,13 +64,26 @@ export const rollLoops = (input: LInst[], alloc: Map<number, number>): LInst[] |
   if (input.length < 5 || input.length + 5 > limit || !input.some((i) => i.ops.some((o, n) => indexOf(i.op, n, o) !== undefined))) {
     return undefined;
   }
-  const refs = new Set(input.flatMap((i) => i.target ? [i.target.label] : []));
-  const targeted = (i: LInst) => i.labels.some((l) => refs.has(l));
   const positions = new Map<number, number>();
   input.forEach((i, n) => i.labels.forEach((l) => positions.set(l, n)));
+  const incoming = input.map((): number[] => []);
+  input.forEach((inst, n) => {
+    if (inst.target) {
+      incoming[positions.get(inst.target.label) ?? input.length]?.push(n);
+    }
+  });
+  const externalEntry = (line: number, start: number, width: number) =>
+    incoming[line]?.some((from) => from < start || from >= start + width);
+  const localBranch = (inst: LInst, start: number, width: number): number | undefined => {
+    if (!inst.target || inst.target.yieldFirst) {
+      return undefined;
+    }
+    const offset = (positions.get(inst.target.label) ?? -1) - start;
+    return offset > 0 && offset < width ? offset : undefined;
+  };
   for (const [n, inst] of input.entries()) {
     if (inst.target && !inst.target.yieldFirst && (positions.get(inst.target.label) ?? input.length) <= n) {
-      if (input[n - 1]?.op !== "yield" || targeted(inst)) {
+      if (input[n - 1]?.op !== "yield" || incoming[n]?.length) {
         return undefined;
       }
     }
@@ -94,13 +107,20 @@ export const rollLoops = (input: LInst[], alloc: Map<number, number>): LInst[] |
       const counters = new Map<number, number>();
       const indexed = new Map<MOperand, number>();
       for (let copy = 1; start + (copy + 1) * width <= code.length; ++copy) {
+        const nextStart = start + copy * width;
         const matches = body.every((inst, n) => {
-          const other = code[start + copy * width + n];
-          if (!other || other.op !== inst.op || other.ops.length !== inst.ops.length || inst.target || other.target || ["sleep", "yield", "__end"].includes(inst.op)) {
+          const other = code[nextStart + n];
+          if (!other || other.op !== inst.op || other.ops.length !== inst.ops.length || ["sleep", "yield", "__end"].includes(inst.op)) {
             return false;
           }
-          if (targeted(other) || (n > 0 && targeted(inst))) {
+          if (externalEntry(nextStart + n, nextStart, width) || (n > 0 && externalEntry(start + n, start, width))) {
             return false;
+          }
+          if (inst.target || other.target) {
+            const offset = localBranch(inst, start, width);
+            if (offset === undefined || offset <= n || offset !== localBranch(other, nextStart, width)) {
+              return false;
+            }
           }
           return inst.ops.every((o, position) => {
             const next = other.ops[position];
