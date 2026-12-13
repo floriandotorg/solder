@@ -1,0 +1,14 @@
+device sensor: GasSensor at d0
+device dial: LogicDial at d1
+device display: ConsoleLED5 at d2
+
+fn main(n: num = 0) {
+  self.mem(n) <- sensor.Pressure
+  let base = clamp(round(dial.Setting), 0, 7) * 12
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].forEach(fn(i) => {
+    self.mem(96 + i) <- round(self.mem(base + i))
+  })
+  display.Setting <- self.mem(96 + n % 12)
+  yield
+  main((n + 1) % 96)
+}

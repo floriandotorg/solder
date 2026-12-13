@@ -1,4 +1,5 @@
 import { game } from "../game";
+import { pureOps } from "../ic10/semantics";
 import type { LInst } from "./emit";
 import { num, reg, type MOperand } from "./mir";
 
@@ -9,7 +10,10 @@ const counterValue = (op: string, position: number, operand: MOperand): number |
   if (operand.k !== "n" || operand.text !== undefined || !Number.isInteger(operand.v) || Object.is(operand.v, -0) || Math.abs(operand.v) > 2 ** 31) {
     return undefined;
   }
-  if (position === 2 && ["get", "ls", "s", "put", "slt", "sle", "sgt", "sge", "seq", "sne"].includes(op)) {
+  if (position > 0 && pureOps[op]) {
+    return operand.v;
+  }
+  if (position === 2 && ["get", "ls", "s", "put"].includes(op)) {
     return operand.v;
   }
   if (position === 1 && (op === "put" || op === "ss")) {
@@ -39,6 +43,7 @@ type Loop = {
   saved: number;
   overhead: number;
   counters: Counter[];
+  pushes?: Set<LInst>;
   indexed: Map<MOperand, Counter>;
 };
 
@@ -68,18 +73,54 @@ const matchCounter = (
   return counter !== undefined && nextValue === value + copy * counter.step;
 };
 
-const useStackPointer = (last: LInst | undefined, indexed: Map<MOperand, Counter>, counters: Counter[]): void => {
-  const [device, address] = last?.ops ?? [];
-  if (last?.op !== "put" || device?.k !== "d" || device.text !== "db" || !address) {
-    return;
+const stackOutput = (inst: LInst, indexed: Map<MOperand, Counter>): Counter | undefined => {
+  const [device, address] = inst.ops;
+  if (inst.op === "put" && device?.k === "d" && device.text === "db" && address) {
+    return indexed.get(address);
   }
-  const output = indexed.get(address);
-  if (output?.step !== 1 || output.initial < 0 || output.initial + 2 > game.limits.stack) {
-    return;
+  return undefined;
+};
+
+const useStackPointer = (body: LInst[], indexed: Map<MOperand, Counter>, counters: Counter[]): Set<LInst> | undefined => {
+  const last = body.at(-1);
+  const output = last && stackOutput(last, indexed);
+  if (!output || output.step < 1 || output.step > body.length) {
+    return undefined;
   }
-  output.register = STACK_POINTER;
-  counters.splice(counters.indexOf(output), 1);
-  counters.unshift(output);
+  const writes = output.step === 1 ? [last] : body.filter((i) => stackOutput(i, indexed));
+  if (writes.length !== output.step || (writes.length > 1 && body.some((i) => i.target))) {
+    return undefined;
+  }
+  const base = output.initial + 1 - writes.length;
+  if (base < 0 || base + 2 * writes.length > game.limits.stack) {
+    return undefined;
+  }
+  const stream = new Set<Counter>();
+  for (const [n, inst] of writes.entries()) {
+    const counter = stackOutput(inst, indexed);
+    if (!counter || counter.initial !== base + n || counter.step !== writes.length) {
+      return undefined;
+    }
+    stream.add(counter);
+  }
+  let address = base;
+  for (const inst of body) {
+    for (const operand of inst.ops) {
+      const counter = indexed.get(operand);
+      if (counter && stream.has(counter) && counter.initial !== address) {
+        return undefined;
+      }
+    }
+    if (writes.includes(inst)) {
+      ++address;
+    }
+  }
+  for (const counter of stream) {
+    counter.register = STACK_POINTER;
+    counters.splice(counters.indexOf(counter), 1);
+  }
+  counters.unshift({ initial: base, step: writes.length, register: STACK_POINTER });
+  return new Set(writes);
 };
 
 const emitLoop = (code: LInst[], loop: Loop): void => {
@@ -111,7 +152,7 @@ const emitLoop = (code: LInst[], loop: Loop): void => {
     ...setup,
     ...offsets,
     ...body.map((inst, n) => {
-      const push = register === STACK_POINTER && n === width - 1;
+      const push = loop.pushes?.has(inst);
       const operands = push ? inst.ops.slice(2) : inst.ops;
       const ops = operands.map((o): MOperand => {
         const index = indexed.get(o)?.register;
@@ -161,9 +202,30 @@ const selectLoops = (candidates: Loop[][], budget: number): Loop[] => {
   return best(0, budget).loops;
 };
 
+const longestTick = (input: LInst[], positions: Map<number, number>): number => {
+  const lengths = new Map<number, number>();
+  const visit = (n: number): number => {
+    const inst = input[n];
+    if (!inst || inst.op === "__end") {
+      return 0;
+    }
+    const cached = lengths.get(n);
+    if (cached !== undefined) {
+      return cached;
+    }
+    lengths.set(n, Infinity);
+    const fallthrough = inst.op === "yield" || inst.op === "j" ? 0 : visit(n + 1);
+    const taken = inst.target && !inst.target.yieldFirst ? visit(positions.get(inst.target.label) ?? input.length) : 0;
+    const length = 1 + Math.max(fallthrough, taken);
+    lengths.set(n, length);
+    return length;
+  };
+  return Math.max(...input.map((_, n) => visit(n)));
+};
+
 export const rollLoops = (input: LInst[], alloc: Map<number, number>): LInst[] | undefined => {
   const limit = game.limits.instructionsPerTick;
-  if (input.length < 4 || input.length + 3 > limit || !input.some((i) => i.ops.some((o, n) => counterValue(i.op, n, o) !== undefined))) {
+  if (input.length < 4 || input.length > game.limits.lines) {
     return undefined;
   }
   const positions = new Map<number, number>();
@@ -183,12 +245,9 @@ export const rollLoops = (input: LInst[], alloc: Map<number, number>): LInst[] |
     const offset = (positions.get(inst.target.label) ?? -1) - start;
     return offset > 0 && offset < width ? offset : undefined;
   };
-  for (const [n, inst] of input.entries()) {
-    if (inst.target && !inst.target.yieldFirst && (positions.get(inst.target.label) ?? input.length) <= n) {
-      if (input[n - 1]?.op !== "yield" || incoming[n]?.length) {
-        return undefined;
-      }
-    }
+  const budget = limit - longestTick(input, positions);
+  if (budget < 3) {
+    return undefined;
   }
   const used = new Set(alloc.values());
   const available = Array.from({ length: 16 }, (_, n) => n).filter((r) => !used.has(r));
@@ -208,11 +267,12 @@ export const rollLoops = (input: LInst[], alloc: Map<number, number>): LInst[] |
       const body = code.slice(start, start + width);
       const counters: Counter[] = [];
       const indexed = new Map<MOperand, Counter>();
+      let pushes: Set<LInst> | undefined;
       for (let copy = 1; start + (copy + 1) * width <= code.length; ++copy) {
         const nextStart = start + copy * width;
         const matches = body.every((inst, n) => {
           const other = code[nextStart + n];
-          if (!other || other.op !== inst.op || other.ops.length !== inst.ops.length || ["sleep", "yield", "__end"].includes(inst.op)) {
+          if (!other || other.op !== inst.op || other.ops.length !== inst.ops.length || ["sleep", "__end"].includes(inst.op)) {
             return false;
           }
           if (externalEntry(nextStart + n, nextStart, width) || (n > 0 && externalEntry(start + n, start, width))) {
@@ -235,27 +295,35 @@ export const rollLoops = (input: LInst[], alloc: Map<number, number>): LInst[] |
             return matchCounter(inst.op, position, o, next, copy, counters, indexed, available);
           });
         });
-        if (!matches || counters.length === 0) {
+        if (!matches) {
           break;
+        }
+        if (counters.length === 0) {
+          const register = available[0];
+          if (register === undefined) {
+            break;
+          }
+          counters.push({ register, initial: 0, step: 1 });
         }
         const count = copy + 1;
         if (copy === 1 && !used.has(STACK_POINTER)) {
-          useStackPointer(body.at(-1), indexed, counters);
+          pushes = useStackPointer(body, indexed, counters);
         }
         const primary = counters[0];
         const push = primary?.register === STACK_POINTER;
-        if (push && primary.initial + count > game.limits.stack) {
+        if (push && primary.initial + count * primary.step > game.limits.stack) {
           break;
         }
         const setup = new Set(counters.map((c) => c.step)).size;
         const perIteration = counters.length + 1 - Number(push);
         const saved = copy * width - setup - perIteration;
-        const overhead = setup + count * perIteration;
-        if (input.length + overhead > limit) {
+        const pauses = body.some((i) => i.op === "yield") && !body.some((i) => i.target);
+        const overhead = setup + (pauses ? 1 : count) * perIteration;
+        if (overhead > budget) {
           break;
         }
         if (saved > 0) {
-          candidates[start]?.push({ start, width, count, saved, overhead, counters, indexed });
+          candidates[start]?.push({ start, width, count, saved, overhead, counters, indexed, pushes });
         }
       }
     }
@@ -263,7 +331,7 @@ export const rollLoops = (input: LInst[], alloc: Map<number, number>): LInst[] |
   if (!candidates.some((options) => options.length)) {
     return undefined;
   }
-  for (const loop of selectLoops(candidates, limit - input.length)) {
+  for (const loop of selectLoops(candidates, budget)) {
     emitLoop(code, loop);
   }
   return code;

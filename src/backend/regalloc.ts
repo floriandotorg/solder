@@ -171,12 +171,12 @@ export const allocateRegisters = (func: MFunc, preferZero: Set<number> = new Set
     for (const block of func.blocks.values()) {
       const previous = new Map<string, number>();
       for (const inst of block.insts) {
-        const input = inst.ops[1];
-        if (inst.def === undefined || input?.k !== "r" || inst.ops[2]?.k !== "n") {
+        if (inst.def === undefined || !inst.ops.slice(1).some((o) => o.k === "r")) {
           continue;
         }
         const root = find(inst.def);
-        const key = `${inst.op}/${input.id}`;
+        const inputs = inst.ops.slice(1).map((o) => o.k === "r" ? color.get(find(o.id)) : o.k);
+        const key = `${inst.op}/${inputs.join("/")}`;
         const earlier = previous.get(key);
         previous.set(key, root);
         const preferred = earlier === undefined ? undefined : color.get(earlier);

@@ -1,0 +1,15 @@
+device a: WallLight at d0
+device b: WallLight at d1
+device c: WallLight at d2
+device d: WallLight at d3
+device e: WallLight at d4
+device f: WallLight at d5
+
+fn main() {
+  [a, b, c, d, e, f].forEach(fn(light) => {
+    light.On <- true
+    yield
+    light.On <- false
+  })
+  main()
+}

@@ -2,7 +2,27 @@
 
 Run `bun run arena` from the repository root. Add `--show` to print the generated IC10. The arena uses the default compiler and counts the physical lines of each emitted program. The score is the sum of those counts, so a line saved has the same value in every program.
 
-The default baseline in `baseline-v2.json` was recorded with the default compiler at `b6908dc` before making any of the changes below. It includes all 19 previous programs (238 lines) and six controllers in `controllers/` (249 lines). The new programs exercise descending history buffers, interleaved telemetry, downsampling, smoothing, a pressure display and multi-zone heating.
+The default baseline in `baseline-v3.json` was recorded with the default compiler at `ca2fc80` before the first optimization. It includes the previous 25 programs and eight programs in `workloads/` for pressure forecasting, temperature regulation, flag decoding, paged memory, timed sampling and playback, pump calibration, a beacon and an alarm.
+
+| Change | Lines | Saved this iteration | Total reduction |
+| --- | ---: | ---: | ---: |
+| Baseline | 770 | 0 | 0% |
+| Integer sequences in pure operations | 608 | 162 | 21.04% |
+| Match registers across repeated calculations | 593 | 15 | 22.99% |
+| Counted loops across yields and identical repetitions | 451 | 142 | 41.43% |
+| Consecutive pushes in a single loop iteration | 448 | 3 | 41.82% |
+
+The previous 25 programs went from 337 to 334 lines. The eight additions went from 433 to 114. They exercise long, regular sequences that benefit most from loop formation. Short controllers often stay the same size.
+
+Each run checks source hashes, chip limits and execution against the unoptimized IR interpreter. Four deterministic seeds drive 600 ticks per program. The arena compares the sequence of device value changes, final device values, slots and stack memory after each tick. It rejects execution errors, halted chips in continuous programs and chips that exhaust the instruction budget without pausing or halting. This samples behavior in the simulator. It cannot cover all inputs or game interactions.
+
+A validation failure or an aggregate saving below 30% exits nonzero. To measure a new corpus, keep a copy of the old baseline and run `bun run arena --record` with the original compiler and no baseline file present. Recording refuses to overwrite a file. Use `bun run bench` for the separate hand-written reference comparison.
+
+## Previous arena
+
+Run `bun run arena --v2` to compare the previous 25 programs against their historical baseline.
+
+The baseline in `baseline-v2.json` was recorded with the default compiler at `b6908dc` before making any of the changes below. It includes all 19 previous programs (238 lines) and six controllers in `controllers/` (249 lines). The new programs exercise descending history buffers, interleaved telemetry, downsampling, smoothing, a pressure display and multi-zone heating.
 
 | Change | Lines | Saved this iteration | Total reduction |
 | --- | ---: | ---: | ---: |
@@ -14,10 +34,6 @@ The default baseline in `baseline-v2.json` was recorded with the default compile
 | Consistent register allocation for repeated operations | 337 | 3 | 30.80% |
 
 The original programs went from 238 to 235 lines. The six new controllers went from 249 to 102. Most savings are specific to repeated work over devices and memory.
-
-Each run checks the source hashes, chip limits and execution against the unoptimized IR interpreter. Four deterministic seeds drive 600 ticks per program. The arena compares the sequence of device value changes, final device values, slots and stack memory after each tick, checks for execution errors and detects halted chips in continuous programs. This samples behavior in the simulator. It cannot cover all inputs or game interactions.
-
-A validation failure or an aggregate saving below 30% exits nonzero. To measure a new corpus, keep a copy of the old baseline and run `bun run arena --record` with the original compiler and no baseline file present. Recording refuses to overwrite a file. Use `bun run bench` for the separate hand-written reference comparison.
 
 ## Original arena
 
@@ -37,7 +53,7 @@ The baseline in `baseline.json` comes from the default compiler before loop form
 
 ## Backend
 
-The loop pass compares repeated instruction sequences after register allocation. It preserves physical register operands and replaces regularly spaced pin numbers, memory or slot indices and integer operands with fresh counters. Each distinct stride gets one increment. Sequences with the same stride use offsets from a shared counter. A final sequential write to local stack memory can use `push` when the stack pointer is free. Forward branches must land at matching offsets inside each copy. The pass rejects external jumps into the body, except at the first instruction of the first copy, and rejects unbounded paths within a tick. Dynamic programming chooses the combination of non-overlapping loops with the greatest savings within the chip's instruction budget, including counter setup, updates and branches.
+The loop pass compares repeated instruction sequences after register allocation. It preserves physical register operands and replaces regularly spaced pin numbers, memory or slot indices and integer operands with fresh counters. Each distinct stride gets one increment. Sequences with the same stride use offsets from a shared counter. When the stack pointer is free, the final write or a series of consecutive writes can use `push`. The pass checks that each use of a shared address sees the correct pointer value. Multiple pushes require a straight-line body. Forward branches must land at matching offsets inside each copy. The pass rejects external jumps into the body, except at the first instruction of the first copy, and rejects unbounded paths within a tick. The compiler measures the longest instruction path between pauses. In a straight-line body with a yield, the loop overhead runs at most once per tick. Identical repetitions can use a dedicated counter even when no operand varies. Dynamic programming chooses the combination of non-overlapping loops with the greatest savings within the chip's instruction budget, including counter setup, updates and branches.
 
 When a layout uses a counted loop, the search also tries converting multiple branches to selects together and hoisting computations from several branch arms together. Changing just one copy can break the repetition and hide a smaller solution.
 

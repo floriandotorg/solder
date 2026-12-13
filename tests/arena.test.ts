@@ -138,3 +138,78 @@ test("a final sequential stack write advances the loop counter", () => {
   expect(code).toContain("push ");
   expect(differentialTest(source, code, 100, 742, true)).toBeUndefined();
 });
+
+test("arena detects a spinning chip with the same visible outputs", () => {
+  const source = "fn main() { yield main() }";
+  expect(differentialTest(source, "j 0", 2, 1, true)?.tick).toBe(1);
+});
+
+const benchmark = (name: string) => readFileSync(`bench/workloads/${name}.solder`, "utf8");
+
+for (const [name, limit] of [
+  ["forecast", 21],
+  ["unpack", 15],
+  ["profile", 18],
+  ["pages", 29],
+  ["playback", 17],
+  ["beacon", 8],
+  ["ramp", 14],
+  ["alarm", 15],
+] as const) {
+  test(`compact workload preserves tick boundaries for ${name}`, () => {
+    const source = benchmark(name);
+    const { code, lines } = compile(source);
+    expect(differentialTest(source, code, 120, 31337, true)).toBeUndefined();
+    expect(lines).toBeLessThanOrEqual(limit);
+  });
+}
+
+test("the tick budget counts paths between pauses and rejects cycles that can skip them", () => {
+  const jump: LInst = { op: "j", ops: [], target: { label: 1, yieldFirst: false }, labels: [] };
+  const writes: LInst[] = Array.from({ length: 18 }, (_, n) => ({
+    op: "put", ops: [{ k: "d", text: "db" }, num(n), num(n)], labels: [],
+  }));
+  const block: LInst[] = [{ op: "yield", ops: [], labels: [] }, ...writes];
+  const start: LInst = { op: "move", ops: [reg(0), num(1)], labels: [1] };
+  const padding: LInst[] = Array.from({ length: 40 }, () => ({ op: "yield", ops: [], labels: [] }));
+  const code = [start, ...padding, ...block, ...block, ...block, ...block, jump];
+  const alloc = new Map([[0, 0]]);
+  expect(rollLoops(code, alloc)?.length).toBeLessThan(70);
+  expect(rollLoops([start, { ...jump, op: "beqz", ops: [reg(0)] }, ...block], alloc)).toBeUndefined();
+});
+
+test("interleaved sensor records use consecutive pushes", () => {
+  const source = readFileSync("bench/controllers/telemetry.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(differentialTest(source, code, 120, 71, true)).toBeUndefined();
+  expect(code.match(/^push /gm)).toHaveLength(3);
+  expect(lines).toBeLessThanOrEqual(14);
+});
+
+test("stack addresses reused after a write retain their pre-increment values", () => {
+  const source = `
+    device sensor: GasSensor at d0
+    fn main() {
+      [0, 2, 4, 6, 8, 10].forEach(fn(n) => {
+        self.mem(n) <- sensor.Pressure
+        self.mem(n + 1) <- self.mem(n) + n
+      })
+      yield
+      main()
+    }`;
+  expect(differentialTest(source, compile(source).code, 100, 91, true)).toBeUndefined();
+});
+
+test("two writes to the same address only advance the stack once", () => {
+  const source = `
+    device sensor: GasSensor at d0
+    fn main() {
+      [0, 1, 2, 3, 4, 5].forEach(fn(n) => {
+        self.mem(n) <- sensor.Pressure
+        self.mem(n) <- self.mem(n) * 2
+      })
+      yield
+      main()
+    }`;
+  expect(differentialTest(source, compile(source).code, 100, 103, true)).toBeUndefined();
+});

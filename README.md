@@ -165,7 +165,7 @@ A constant used as a `match` pattern is compared by value instead of binding a n
 
 ### Arrays
 
-Arrays have a length known at compile time; their elements can be anything, including sensor readings, devices, tuples, structs and functions. Every operation is unrolled, so an array costs exactly the instructions for its elements.
+Arrays have a length known at compile time; their elements can be anything, including sensor readings, devices, tuples, structs and functions. The compiler unrolls array operations and can turn repeated instructions back into counted loops when that saves lines and fits the tick budget.
 
 ```solder
 device a: GasSensor at d0

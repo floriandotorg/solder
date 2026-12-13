@@ -1,0 +1,14 @@
+device tank: GasSensor at d0
+device display: ConsoleLED5 at d1
+device dial: LogicDial at d2
+
+fn main(previous: num = 0) {
+  let current = tank.Pressure
+  let change = current - previous
+  [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60].forEach(fn(t, n) => {
+    self.mem(n) <- max(0, current + change * t)
+  })
+  display.Setting <- self.mem(clamp(round(dial.Setting), 0, 11))
+  yield
+  main(current)
+}

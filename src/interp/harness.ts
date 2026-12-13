@@ -184,6 +184,9 @@ export const differentialTest = (source: string, code: string, ticks: number, se
     if (arena && (interpreter.error || machine.error)) {
       return { tick, expected: "successful execution", actual: interpreter.error ?? machine.error?.kind ?? "" };
     }
+    if (arena && machine.exhaustedBudget) {
+      return { tick, expected: "explicit pause or halt", actual: "instruction budget exhausted" };
+    }
     if (arena && continuous && machine.halted) {
       return { tick, expected: "running", actual: "halted" };
     }

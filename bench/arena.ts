@@ -10,12 +10,16 @@ const args = process.argv.slice(2);
 const record = args.includes("--record");
 const load = (path: string) => scores.parse(JSON.parse(readFileSync(path, "utf8")));
 const legacy = args.includes("--legacy");
-const baselinePath = legacy ? "bench/baseline.json" : "bench/baseline-v2.json";
+const previous = args.includes("--v2");
+const baselinePath = legacy ? "bench/baseline.json" : previous ? "bench/baseline-v2.json" : "bench/baseline-v3.json";
 const baseline = record ? undefined : load(baselinePath);
 const current: z.infer<typeof scores> = {};
 const directories = ["bench/arena", "bench/programs"];
 if (!legacy) {
   directories.push("bench/controllers");
+}
+if (!legacy && !previous) {
+  directories.push("bench/workloads");
 }
 const programs = directories.flatMap((dir) =>
   readdirSync(dir).filter((file) => file.endsWith(".solder")).sort().map((file) => `${dir}/${file}`),

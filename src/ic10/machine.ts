@@ -83,6 +83,7 @@ export class Ic10Machine {
   pc = 0;
   tickCount = 0;
   instructionsExecuted = 0;
+  exhaustedBudget = false;
   error: { line: number; kind: string } | undefined;
   sleepRemaining = NaN;
   sleepLast = 0;
@@ -114,6 +115,7 @@ export class Ic10Machine {
   }
 
   tick(runCount = 128): void {
+    this.exhaustedBudget = false;
     this.gameTime += this.tickSeconds;
     ++this.tickCount;
     this.world.tick = this.tickCount;
@@ -135,9 +137,10 @@ export class Ic10Machine {
       }
       if (this.pc < 0) {
         this.pc = -this.pc;
-        break;
+        return;
       }
     }
+    this.exhaustedBudget = !this.halted;
   }
 
   private literal(text: string): number | undefined {
