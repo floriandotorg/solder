@@ -339,7 +339,7 @@ prefab ApplianceMicrowave "Microwave" {
 }
 ```
 
-Hashes are not stored: a prefab's hash is the CRC32 of its name, as in the game. Programs can declare their own device types the same way, for example for modded devices.
+A device type declaration has the syntax `prefab <name> "<display>" [ = <hash> ] [ { read ... write ... slots N } ]`. The first identifier is the prefab name, the string is the display name (the label shown in the editor and used for `named` matching), and `= <hash>` is optional. The optional braces hold only `read A, B, ...` (the logic types the type can read), `write C, D, ...` (the ones it can write) and `slots N` (its slot count); each listed logic type must be a logic type of the game. Programs can declare their own device types the same way, for example for modded devices. Hashes are not stored: a prefab's hash is the CRC32 of its name, as in the game.
 
 ## Project structure
 

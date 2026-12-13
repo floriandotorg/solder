@@ -32,7 +32,7 @@ devices lobby: WallLight named "Lobby"   // every device of this type with this 
 
 ## Device types
 
-Every device type of the game is declared in Solder, in the game data the compiler ships with. A program can declare its own the same way, for example for a modded device. \`read\` and \`write\` list the logic types, \`slots\` the number of slots:
+Every device type of the game is declared in Solder, in the game data the compiler ships with. A program can declare its own the same way, for example for a modded device. A \`prefab\` declaration has the syntax \`prefab <name> "<display>" [ = <hash> ] [ { read ... write ... slots N } ]\`. The string is the display name (the label shown in the editor and used for \`named\` matching). \`read\` and \`write\` list the logic types, \`slots\` the number of slots:
 
 \`\`\`solder
 prefab ModdedLamp "Modded Lamp" {
