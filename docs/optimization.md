@@ -52,7 +52,9 @@ A second layout can move yields ahead of arithmetic to expose repetitions. Loop 
 
 For two comparisons of the same input, the compiler can select the threshold first. A strict comparison can express an inclusive bound by moving the literal one representable double toward the open side. For example, `x <= 0.9` becomes `x < 0.9000000000000001`. The arena tests both boundary values in the simulator.
 
-See the [assembly size arena](../bench/README.md) for all 57 programs, iteration results and validation details.
+When the best output exceeds 128 lines, the compiler also tries forming loops before folding constant expressions. This preserves operations such as square roots and trigonometric functions on consecutive indices. It measures both the source yield order and the scheduled order.
+
+See the [assembly size arena](../bench/README.md) for all 62 programs, iteration results and validation details.
 
 ## Test environment
 

@@ -4,6 +4,8 @@ import { game, hashSource } from "./game";
 import { CompileError, type Expr, type Pattern, type Program } from "./lang/ast";
 import { parse } from "./lang/parser";
 import { lowerProgram, type EnumEncoding } from "./lower/lower";
+import { commonSubexpressions } from "./opt/cse";
+import { eliminateDeadCode } from "./opt/dce";
 import { simplifyCfg } from "./opt/simplify";
 import { beamSearch, optimizeIr, type SearchOptions } from "./search";
 
@@ -40,27 +42,43 @@ const build = (program: Program, encoding: EnumEncoding | undefined, search: Sea
 const buildUncached = (program: Program, encoding: EnumEncoding | undefined, search: SearchOptions): { func: Func; result: Generated; explored: number } => {
   const lowered = lowerProgram(program, encoding);
   optimizeIr(lowered.func);
-  const best = beamSearch(lowered.func, { unsafeDevices: lowered.presenceChecked }, search);
-  if (!best.result.rolled || best.explored >= (search.maxExplored ?? Infinity)) {
-    return best;
-  }
-  const repeated = [...lowered.func.blocks.values()].some((block) =>
-    block.insts.filter((i) => i.k === "op" && ["add", "sub", "mul", "div"].includes(i.op)).length >= 3);
-  if (!repeated) {
-    return best;
-  }
-  const { func } = lowerProgram(program, encoding);
-  optimizeIr(func, true);
-  try {
-    const result = generate(func);
-    const explored = best.explored + 1;
-    return betterResult(result, best.result) ? { func, result, explored } : { ...best, explored };
-  } catch (error) {
-    if (!(error instanceof CompileError)) {
-      throw error;
+  let best = beamSearch(lowered.func, { unsafeDevices: lowered.presenceChecked }, search);
+  const remaining = () => best.explored < (search.maxExplored ?? Infinity);
+  const measure = (func: Func, mode: "source" | "scheduled" | "identities") => {
+    if (!remaining()) {
+      return;
     }
-    return best;
+    ++best.explored;
+    try {
+      const result = generate(func, true, mode === "source");
+      if ((mode === "identities" || result.rolled) && betterResult(result, best.result)) {
+        best = { func, result, explored: best.explored };
+      }
+    } catch (error) {
+      if (!(error instanceof CompileError)) {
+        throw error;
+      }
+    }
+  };
+  if (remaining() && best.result.lines.length > game.limits.lines) {
+    const { func } = lowerProgram(program, encoding);
+    simplifyCfg(func);
+    const hasConstantOps = [...func.blocks.values()].some((block) =>
+      block.insts.some((i) => i.k === "op" && i.args.every((o) => o.k === "c")));
+    if (hasConstantOps) {
+      commonSubexpressions(func);
+      eliminateDeadCode(func);
+      measure(func, "source");
+      measure(func, "scheduled");
+    }
   }
+  if (remaining() && best.result.rolled && [...lowered.func.blocks.values()].some((block) =>
+    block.insts.filter((i) => i.k === "op" && ["add", "sub", "mul", "div"].includes(i.op)).length >= 3)) {
+    const { func } = lowerProgram(program, encoding);
+    optimizeIr(func, true);
+    measure(func, "identities");
+  }
+  return best;
 };
 
 const integerConstants = (func: Func): number[] => {

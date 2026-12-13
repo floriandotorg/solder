@@ -142,7 +142,7 @@ const slotState = (world: World): string =>
 
 export type Divergence = { tick: number; expected: string; actual: string };
 
-export const differentialTest = (source: string, code: string, ticks: number, seed: number, arena = false): Divergence | undefined => {
+export const differentialTest = (source: string, code: string, ticks: number, seed: number, arena: boolean | "cold" = false): Divergence | undefined => {
   const lowered = lowerProgram(parse(source));
   simplifyCfg(lowered.func);
   const rng = seededRng(seed);
@@ -154,14 +154,14 @@ export const differentialTest = (source: string, code: string, ticks: number, se
   const hashes = blocks.flatMap((block) =>
     [...block.insts.flatMap(instUses), ...termUses(block.term)].flatMap((o) => o.k === "c" && Math.abs(o.v) >= 1e7 ? [o.v] : []),
   );
-  if (arena) {
+  if (arena === true) {
     for (let n = 0; n < reference.stack.length; ++n) {
       reference.stack[n] = target.stack[n] = rng();
     }
   }
   const interpreter = new IrInterpreter(lowered.func, reference);
   const machine = new Ic10Machine(code, target);
-  if (arena) {
+  if (arena === true) {
     for (let n = 0; n < machine.registers.length; ++n) {
       if (n !== 16) {
         machine.registers[n] = randomValue(rng, constants);

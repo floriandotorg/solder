@@ -129,10 +129,24 @@ const stackOutput = (inst: LInst, indexed: Map<MOperand, Counter>): Counter | un
 };
 
 const useStackPointer = (body: LInst[], indexed: Map<MOperand, Counter>, counters: Counter[]): Set<LInst> | undefined => {
+  const zero = body.find((inst) => {
+    const address = stackOutput(inst, indexed);
+    return address?.initial === 0 && address.step === 1 && linear(address);
+  });
   const last = body.findLast((inst) => stackOutput(inst, indexed));
+  if (zero && zero !== last && !body.some((i) => i.target)) {
+    const pushes = tryPush(body, indexed, counters, zero);
+    if (pushes) {
+      return pushes;
+    }
+  }
   if (!last || (last !== body.at(-1) && body.some((i) => i.target))) {
     return undefined;
   }
+  return tryPush(body, indexed, counters, last);
+};
+
+const tryPush = (body: LInst[], indexed: Map<MOperand, Counter>, counters: Counter[], last: LInst): Set<LInst> | undefined => {
   const output = stackOutput(last, indexed);
   if (!output || !linear(output) || !Number.isInteger(output.initial) || !Number.isInteger(output.step) || output.step < 1 || output.step > body.length) {
     return undefined;
@@ -318,7 +332,7 @@ const emitLoop = (code: LInst[], loop: Loop, previous: Loop | undefined, freePoi
       && matchesValues(counter, count, (n) => valueAt(primary, n) / divisor)) {
       offsets.push({ op: "div", ops: [dest, reg(primary.register), num(divisor)], labels: [] });
     } else {
-      if (body[0]?.labels.length || !continuesCounter(previous, start, counter)) {
+      if (!continuesCounter(previous, start, counter)) {
         setup.push({ op: "move", ops: [dest, num(counter.initial)], labels: [] });
       }
       if (counter.stride) {
@@ -587,7 +601,7 @@ const planLoops = (input: LInst[], alloc: Map<number, number>): LInst[] | undefi
     return undefined;
   }
   for (const [n, loop] of loops.entries()) {
-    emitLoop(code, loop, loops[n + 1], !used.has(STACK_POINTER));
+    emitLoop(code, loop, incoming[loop.start]?.length ? undefined : loops[n + 1], !used.has(STACK_POINTER));
   }
   const first = code[0];
   const [pointer, value] = first?.ops ?? [];

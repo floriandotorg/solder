@@ -2,9 +2,36 @@
 
 Run `bun run arena` from the repository root. Add `--show` to print the generated IC10. The arena uses the default compiler and counts the physical lines of each emitted program. The score is the sum of those counts, so a line saved has the same value in every program.
 
+## Version 6
+
+The default arena measures 62 programs against `baseline-v6.json`. The snapshot uses the default compiler at `98c16bc` with the five new sources in `profiles/`. SHA-256 hashes pin all inputs. Each new program exceeded the 128-line chip limit before optimization. The baseline runs those outputs in the simulator only.
+
+| Program | Behavior | Before | Now |
+| --- | --- | ---: | ---: |
+| blender | Sweep gas mixtures and measure temperature drift after each change | 4,827 | 33 |
+| flowmeter | Sweep square-root pump rates with a pressure limit and two history buffers | 5,890 | 32 |
+| greenhouse | Follow a daylight curve with pressure interlocks and a paired log | 2,809 | 36 |
+| loadtest | Compare battery reserves with a declining target and replay margins backwards | 5,530 | 36 |
+| tracker | Vary panel angles on a cosine curve and smooth charge gains across cycles | 6,145 | 31 |
+| Previous 57 | All programs through version 5 | 739 | 737 |
+| **Total** | | **25,940** | **905** |
+
+| Change | Lines | Saved this iteration |
+| --- | ---: | ---: |
+| Reuse the zero-based buffer pointer across recording and playback | 25,938 | 2 |
+| Try recovering formulas during lowering | 25,938 | 0 |
+| Keep arithmetic intact before forming loops | 1,050 | 24,888 |
+| Also try leaving yields in source order | 905 | 145 |
+
+The total fell by 96.51%. The five new programs account for 25,201 baseline lines and now use 168. The previous 57 shrank by 0.27%. The default run requires a reduction of at least 95% overall and caps the previous 57 at 739 lines. It also checks the line count, line length and file size of each program.
+
+Every program runs once with zeroed memory and registers and four times with randomized initial state. The simulator checks 600 ticks per run for the first 52 programs and 1,100 for each stress and profile controller. It compares each tick with the reference interpreter as described below. A mismatch reports the source, seed, tick, expected and actual behavior and assembly.
+
+Run `bun run arena --save /tmp/round1.json` before editing the compiler. After each edit, run `bun run arena --compare /tmp/round1.json --save /tmp/round2.json` and advance both filenames for the next round. The per-program rows and iteration total use the supplied snapshot. Group and total savings use the pinned baseline. Snapshots are written only after simulation and cannot overwrite existing files.
+
 ## Version 5
 
-The default arena measures all 57 programs against `baseline-v5.json`. This snapshot used the default compiler at `9718e83` after adding the five workloads in `stress/` and before changing the compiler. Every source is pinned by SHA-256. The new controllers each process 256 samples. They dominate the baseline because that compiler skipped loop formation on inputs over 128 lines.
+Run `bun run arena --v5` to measure the previous 57 programs against `baseline-v5.json`. This snapshot used the default compiler at `9718e83` after adding the five workloads in `stress/` and before changing the compiler. Every source is pinned by SHA-256. The new controllers each process 256 samples. They dominate the baseline because that compiler skipped loop formation on inputs over 128 lines.
 
 | Workload | Behavior | Before | Now |
 | --- | --- | ---: | ---: |
@@ -21,11 +48,9 @@ The default arena measures all 57 programs against `baseline-v5.json`. This snap
 | 1 | Form loops on oversized inputs | 740 | 25,989 |
 | 2 | Wrap stack counters with derived values in resistance | 739 | 1 |
 
-The total fell by 97.24%. The new workloads shrank by 99.49% and the original 52 by 0.16%. The default run fails if the total exceeds 5% of the baseline, the original 52 exceed 608 lines, or any output violates the chip limits. Only `--record` permits oversized stress outputs for baseline simulation. These are marked as overflow and still have to pass execution checks.
+At `98c16bc` the total fell by 97.24%. The new workloads shrank by 99.49% and the original 52 by 0.16%. The version 5 run fails if the total exceeds 5% of the baseline, the original 52 exceed 608 lines, or any output violates the chip limits. Only `--record` permits oversized stress outputs for baseline simulation. These are marked as overflow and still have to pass execution checks.
 
-Each run compares the generated IC10 against the unoptimized IR interpreter with four deterministic seeds, 600 ticks per original program and 1,100 per stress program. This covers at least two cycles for each new controller. The arena checks device changes in order, device and slot values, stack memory, sleep state, execution errors and the instruction budget. It rejects a continuous program that halts and a chip that continues after the interpreter finishes. These checks sample behavior in the simulator.
-
-Run `bun run arena --save /tmp/round1.json` before editing the compiler. After each edit, run `bun run arena --compare /tmp/round1.json --save /tmp/round2.json` and advance both filenames for the next round. The per-program rows and iteration total use the supplied snapshot. Group and total savings use the pinned baseline. Snapshots are written only after simulation and cannot overwrite existing files.
+The original version 5 run compared the generated IC10 against the unoptimized IR interpreter with four deterministic seeds, 600 ticks per original program and 1,100 per stress program. This covers at least two cycles for each new controller. The arena checks device changes in order, device and slot values, stack memory, sleep state, execution errors and the instruction budget. It rejects a continuous program that halts and a chip that continues after the interpreter finishes. These checks sample behavior in the simulator.
 
 ## Fixed 52-program run
 
@@ -120,7 +145,9 @@ The baseline in `baseline.json` comes from the default compiler before loop form
 
 ## Backend
 
-The loop pass compares repeated instruction sequences after register allocation. It preserves physical register operands and replaces regularly spaced pin numbers, memory or slot indices and numeric operands with fresh counters. Fractional steps must be multiples of 2^-20 with input magnitudes up to 2^31. Geometric counters use exact power-of-two multipliers on positive values. Quadratic counters have a second register for the stride, which changes by a constant in the same direction as the initial step. Every operand must match the predicted value in every copy. Each distinct stride gets one increment. Sequences with the same stride use offsets from a shared counter. When the stack pointer is free, a write or a series of consecutive writes can use `push` even before independent operations in a straight-line loop. An adjacent loop can reuse the previous counter on fallthrough if its entry has no labels and the register and value match. The pass checks that each use of a shared address sees the correct pointer value. Multiple pushes require a straight-line body. Forward branches must land at matching offsets inside each copy. The pass rejects external jumps into the body, except at the first instruction of the first copy, and rejects unbounded paths within a tick. The compiler measures the longest instruction path between pauses. In a straight-line body with a yield or sleep, the loop overhead runs at most once per tick. The budget includes the instruction to resume a sleep. Identical repetitions can use a dedicated counter even when no operand varies. For inputs up to 128 lines, dynamic programming chooses the combination of non-overlapping loops with the greatest savings within the chip's instruction budget, including counter setup, updates and branches.
+The loop pass compares repeated instruction sequences after register allocation. It preserves physical register operands and replaces regularly spaced pin numbers, memory or slot indices and numeric operands with fresh counters. Fractional steps must be multiples of 2^-20 with input magnitudes up to 2^31. Geometric counters use exact power-of-two multipliers on positive values. Quadratic counters have a second register for the stride, which changes by a constant in the same direction as the initial step. Every operand must match the predicted value in every copy. Each distinct stride gets one increment. Sequences with the same stride use offsets from a shared counter. When the stack pointer is free, a write or a series of consecutive writes can use `push` even before independent operations in a straight-line loop. An adjacent loop can reuse the previous counter on fallthrough if no jump targets its entry and the register and value match. The pass checks that each use of a shared address sees the correct pointer value. Multiple pushes require a straight-line body. Forward branches must land at matching offsets inside each copy. The pass rejects external jumps into the body, except at the first instruction of the first copy, and rejects unbounded paths within a tick. The compiler measures the longest instruction path between pauses. In a straight-line body with a yield or sleep, the loop overhead runs at most once per tick. The budget includes the instruction to resume a sleep. Identical repetitions can use a dedicated counter even when no operand varies. For inputs up to 128 lines, dynamic programming chooses the combination of non-overlapping loops with the greatest savings within the chip's instruction budget, including counter setup, updates and branches.
+
+If the best result still exceeds the chip limit, the compiler can retry with constant arithmetic intact. For example, folding `sqrt(n)` into a different literal at every step hides the integer sequence. Keeping the square root inside the loop allows one instruction to serve every step. The search tries both the usual instruction schedule and the original yield order. Moving arithmetic across a yield can leave a separate first or last sample outside the loop. The compiler only accepts a smaller candidate that forms a loop within the tick budget.
 
 For larger inputs the compiler scans left to right, considering bodies up to one chip long. It keeps the candidate with the greatest savings at the current position, deducts its overhead from the remaining instruction budget and skips the consumed copies. This avoids building a table for thousands of overlapping candidates. The greedy choice can miss better combinations. A circular stack loop can wrap with `mod` if all other values are derived from the pointer. Independent counters still need their own initialization on restart.
 

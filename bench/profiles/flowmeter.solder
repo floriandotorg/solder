@@ -1,0 +1,26 @@
+device pump: VolumePump at d0
+device upstream: GasSensor at d1
+device downstream: GasSensor at d2
+device limit: LogicDial at d3
+device alarm: FlashingLight at d4
+device display: ConsoleLED5 at d5
+
+fn main() {
+  range(1, 257).forEach(fn(n, index) => {
+    let rate = sqrt(n)
+    pump.Setting <- rate
+    pump.On <- downstream.Pressure < limit.Setting
+    yield
+    let head = downstream.Pressure - upstream.Pressure
+    let ratio = head / rate
+    let change = ratio - self.mem(index)
+    self.mem(index) <- ratio
+    self.mem(index + 256) <- head
+    alarm.On <- head < 0 or abs(change) > 10
+    display.Setting <- round(ratio * 100)
+    yield
+  })
+  pump.On <- false
+  sleep 3
+  main()
+}

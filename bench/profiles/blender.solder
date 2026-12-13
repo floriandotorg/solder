@@ -1,0 +1,26 @@
+device feed: GasSensor at d0
+device recycle: GasSensor at d1
+device mixer: GasMixer at d2
+device tank: GasSensor at d3
+device alarm: FlashingLight at d4
+device display: ConsoleLED5 at d5
+
+fn main() {
+  range(201).forEach(fn(n) => {
+    let fraction = n / 200
+    let expected = lerp(recycle.Temperature, feed.Temperature, fraction)
+    mixer.Setting <- fraction * 100
+    mixer.On <- tank.Pressure < 300
+    yield
+    let error = tank.Temperature - expected
+    let drift = error - self.mem(n)
+    self.mem(n) <- error
+    self.mem(n + 201) <- drift
+    display.Setting <- round(error * 10)
+    alarm.On <- abs(drift) > 3 or tank.Pressure > 320
+    yield
+  })
+  mixer.On <- false
+  sleep 10
+  main()
+}

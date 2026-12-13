@@ -1,0 +1,23 @@
+device sun: DaylightSensor at d0
+devices panels: SolarPanel
+device storage: Battery at d1
+device output: ConsoleLED5 at d2
+device alarm: FlashingLight at d3
+
+fn main() {
+  range(256).forEach(fn(n) => {
+    let offset = cos(n / 40.75) * 15
+    let start = storage.Ratio
+    panels.Vertical <- clamp(90 - sun.Vertical + offset, 0, 90)
+    panels.Horizontal <- sun.Horizontal
+    yield
+    let gain = storage.Ratio - start
+    let average = (gain + self.mem(n)) / 2
+    self.mem(n) <- average
+    self.mem(n + 256) <- gain
+    output.Setting <- round(average * 10000)
+    alarm.On <- average < 0 and storage.Ratio < 0.2
+    yield
+  })
+  main()
+}

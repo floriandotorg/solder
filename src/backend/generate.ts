@@ -65,9 +65,11 @@ const zeroInitVariants = (mfunc: MFunc, alloc: Map<number, number>): [MFunc, Map
   return result;
 };
 
-export const generate = (func: Func, optimize = true): Generated => {
+export const generate = (func: Func, optimize = true, preserveYieldOrder = false): Generated => {
   const mfunc = selectInstructions(func, optimize);
-  sinkMachineYields(mfunc);
+  if (!preserveYieldOrder) {
+    sinkMachineYields(mfunc);
+  }
   const reachable = reachableBlocks(mfunc);
   for (const id of [...mfunc.blocks.keys()]) {
     if (!reachable.has(id)) {

@@ -1,0 +1,29 @@
+device primary: Battery at d0
+device backup: Battery at d1
+device load: LogicDial at d2
+device indicator: ConsoleLED5 at d3
+device alarm: FlashingLight at d4
+device generator: SolidFuelGenerator at d5
+
+fn main() {
+  range(1, 241).forEach(fn(n, index) => {
+    let fraction = n / 240
+    let expected = lerp(1, 0.2, fraction)
+    let available = min(primary.Ratio, backup.Ratio)
+    let margin = available - expected
+    let draw = max(0, load.Setting)
+    let estimate = margin - draw / 1000
+    generator.On <- estimate < 0 or available < 0.15
+    alarm.On <- abs(primary.Ratio - backup.Ratio) > 0.25 or margin < -0.1
+    indicator.Setting <- round(estimate * 100)
+    self.mem(index) <- margin
+    yield
+  })
+  range(239, -1, -1).forEach(fn(n) => {
+    let margin = self.mem(n)
+    indicator.Setting <- round(margin * 100)
+    alarm.On <- margin < 0
+    yield
+  })
+  main()
+}

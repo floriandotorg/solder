@@ -1,0 +1,25 @@
+device air: GasSensor at d0
+device growth: GrowLight at d1
+device heater: WallHeater at d2
+device fan: DigitalValve at d3
+device panel: ConsoleLED5 at d4
+device warning: FlashingLight at d5
+
+fn main() {
+  range(240).forEach(fn(n) => {
+    let daylight = max(0, sin(n / 38.2))
+    let target = 288 + 12 * daylight
+    let error = target - air.Temperature
+    let pressure = air.Pressure
+    let safe = pressure > 50 and pressure < 130
+    growth.On <- daylight > 0.1 and safe
+    heater.On <- error > 1 and safe
+    fan.On <- error < -2 or pressure > 135
+    panel.Setting <- target - 273.15
+    warning.On <- abs(error) > 5 or pressure < 45
+    self.mem(2 * n) <- error
+    self.mem(2 * n + 1) <- pressure
+    yield
+  })
+  main()
+}

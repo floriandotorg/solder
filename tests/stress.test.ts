@@ -32,3 +32,33 @@ test("circular stack counters wrap with derived values but reset independent sta
   const independent = source.replace("current * current", "current * 3 + 5");
   expect(differentialTest(independent, compile(independent).code, 120, 371, true)).toBeUndefined();
 });
+
+test("paired history buffers share a balanced stack pointer across reverse playback", () => {
+  const source = readFileSync("bench/stress/heatmap.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(30);
+  expect(code).not.toContain("move sp");
+  expect(differentialTest(source, code, 1100, 123, true)).toBeUndefined();
+}, 20000);
+
+for (const name of ["blender", "flowmeter", "greenhouse", "loadtest", "tracker"]) {
+  test(`reconstructs the sampled formula and preserves two cycles for ${name}`, () => {
+    const source = readFileSync(`bench/profiles/${name}.solder`, "utf8");
+    const { code, lines } = compile(source);
+    expect(lines).toBeLessThanOrEqual(game.limits.lines);
+    expect(differentialTest(source, code, 1100, 1741, true)).toBeUndefined();
+  }, 20000);
+}
+
+test("the repeated formula stays inside the same iteration as its sensor reads", () => {
+  const source = readFileSync("bench/profiles/flowmeter.solder", "utf8");
+  const { code } = compile(source);
+  expect(code.match(/^sqrt /gm)).toHaveLength(1);
+}, 20000);
+
+test("cold start validation catches incorrect logic that depends on empty history", () => {
+  const source = "fn main() { self.mem(1) <- 1 }";
+  const code = "get r0 db 0\nsnez r0 r0\nput db 1 r0";
+  expect(differentialTest(source, code, 1, 123, true)).toBeUndefined();
+  expect(differentialTest(source, code, 1, 123, "cold")?.tick).toBe(1);
+});
