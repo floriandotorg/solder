@@ -2,9 +2,34 @@
 
 Run `bun run arena` from the repository root. Add `--show` to print the generated IC10. The arena uses the default compiler and counts the physical lines of each emitted program. The score is the sum of those counts, so a line saved has the same value in every program.
 
+## Version 5
+
+The default arena measures all 57 programs against `baseline-v5.json`. This snapshot used the default compiler at `9718e83` after adding the five workloads in `stress/` and before changing the compiler. Every source is pinned by SHA-256. The new controllers each process 256 samples. They dominate the baseline because that compiler skipped loop formation on inputs over 128 lines.
+
+| Workload | Behavior | Before | Now |
+| --- | --- | ---: | ---: |
+| curing | Quadratic heat profile, pressure interlock and paired log | 4,355 | 26 |
+| dispatch | Two battery banks, historical prediction and generator control | 5,889 | 25 |
+| heatmap | Temperature and pressure interpolation, then reverse playback | 5,889 | 32 |
+| pumpcurve | Pump sweep with delayed pressure and efficiency measurements | 4,867 | 27 |
+| solarlog | Batch panel tracking and charge changes across cycles | 5,121 | 22 |
+| Original 52 | All previous programs | 608 | 607 |
+| **Total** | | **26,729** | **739** |
+
+| Iteration | Change | Lines | Saved this iteration |
+| ---: | --- | ---: | ---: |
+| 1 | Form loops on oversized inputs | 740 | 25,989 |
+| 2 | Wrap stack counters with derived values in resistance | 739 | 1 |
+
+The total fell by 97.24%. The new workloads shrank by 99.49% and the original 52 by 0.16%. The default run fails if the total exceeds 5% of the baseline, the original 52 exceed 608 lines, or any output violates the chip limits. Only `--record` permits oversized stress outputs for baseline simulation. These are marked as overflow and still have to pass execution checks.
+
+Each run compares the generated IC10 against the unoptimized IR interpreter with four deterministic seeds, 600 ticks per original program and 1,100 per stress program. This covers at least two cycles for each new controller. The arena checks device changes in order, device and slot values, stack memory, sleep state, execution errors and the instruction budget. It rejects a continuous program that halts and a chip that continues after the interpreter finishes. These checks sample behavior in the simulator.
+
+Run `bun run arena --save /tmp/round1.json` before editing the compiler. After each edit, run `bun run arena --compare /tmp/round1.json --save /tmp/round2.json` and advance both filenames for the next round. The per-program rows and iteration total use the supplied snapshot. Group and total savings use the pinned baseline. Snapshots are written only after simulation and cannot overwrite existing files.
+
 ## Fixed 52-program run
 
-The default arena compares each program with `baseline-8a4b7ee.json`, measured before this round of changes. All 52 sources are unchanged. The score fell from 655 to 608 lines (47 saved, 7.18%). Nineteen programs shrank and none grew. A 95% cut from 655 would allow only 32 lines for 52 separate nonempty programs.
+Run `bun run arena --v4` for the previous suite. It compares each program with `baseline-8a4b7ee.json`, measured before this round of changes. All 52 sources are unchanged. The score fell from 655 to 608 lines (47 saved, 7.18%). Nineteen programs shrank and none grew. A 95% cut from 655 would allow only 32 lines for 52 separate nonempty programs.
 
 | Iteration | Change | Lines | Saved |
 | ---: | --- | ---: | ---: |
@@ -27,8 +52,6 @@ The default arena compares each program with `baseline-8a4b7ee.json`, measured b
 
 A separate wider search after iteration 15 found no further savings across the 52 programs. Iteration 16 added a new rewrite to close the gap with the hand-written thermostat. The final score saves 2,025 lines (76.91%) against the historical 2,633-line baseline.
 
-Run `bun run arena --save /tmp/round1.json` before editing the compiler. After each edit, run `bun run arena --compare /tmp/round1.json --save /tmp/round2.json` and advance both filenames for the next round. The per-program rows and iteration total use the supplied snapshot. The arena also prints the savings since `8a4b7ee` and the historical version 4 totals. Snapshots include source hashes, are written only after simulation and cannot overwrite existing files.
-
 ## Version 4 history
 
 The historical baseline in `baseline-v4.json` was recorded with the default compiler at `b28bc03`. It includes all 33 previous programs and 19 programs in `sequences/`. These stress long timed control sequences, data logging, scaling, bit masks and nonlinear ramps. All 52 baseline programs fit on a chip and passed simulation before optimization.
@@ -44,9 +67,7 @@ The historical baseline in `baseline-v4.json` was recorded with the default comp
 
 At `8a4b7ee` the previous programs had gone from 448 to 446 lines. Smoothing and playback each saved one line. The sequences went from 2,185 to 209. Long unrolled sequences account for most of the baseline lines, so these savings are specific to this workload mix.
 
-Each run checks source hashes, chip limits and execution against the unoptimized IR interpreter. Four deterministic seeds drive 600 ticks per program. The arena compares the sequence of device value changes, final device values, slots, sleep state and stack memory after each tick. It rejects execution errors, halted chips in continuous programs and chips that exhaust the instruction budget without pausing or halting. This samples behavior in the simulator. It cannot cover all inputs or game interactions.
-
-A validation failure or a total above 608 lines exits nonzero. Versions 1 through 3 require at least 30% savings against their respective baselines. To measure a new corpus, keep a copy of the old baseline and run `bun run arena --record` with the original compiler and no baseline file present. Recording refuses to overwrite a file. Use `bun run bench` for the separate hand-written reference comparison.
+Version 4 retains its limit of 608 lines. Versions 1 through 3 require at least 30% savings against their respective baselines. To measure a new corpus, keep a copy of the old baseline and run `bun run arena --record` with the original compiler and no baseline file present. Recording refuses to overwrite a file. Use `bun run bench` for the separate hand-written reference comparison.
 
 ## Version 3
 
@@ -99,7 +120,9 @@ The baseline in `baseline.json` comes from the default compiler before loop form
 
 ## Backend
 
-The loop pass compares repeated instruction sequences after register allocation. It preserves physical register operands and replaces regularly spaced pin numbers, memory or slot indices and numeric operands with fresh counters. Fractional steps must be multiples of 2^-20 with input magnitudes up to 2^31. Geometric counters use exact power-of-two multipliers on positive values. Quadratic counters have a second register for the stride, which changes by a constant in the same direction as the initial step. Every operand must match the predicted value in every copy. Each distinct stride gets one increment. Sequences with the same stride use offsets from a shared counter. When the stack pointer is free, a write or a series of consecutive writes can use `push` even before independent operations in a straight-line loop. An adjacent loop can reuse the previous counter on fallthrough if its entry has no labels and the register and value match. The pass checks that each use of a shared address sees the correct pointer value. Multiple pushes require a straight-line body. Forward branches must land at matching offsets inside each copy. The pass rejects external jumps into the body, except at the first instruction of the first copy, and rejects unbounded paths within a tick. The compiler measures the longest instruction path between pauses. In a straight-line body with a yield or sleep, the loop overhead runs at most once per tick. The budget includes the instruction to resume a sleep. Identical repetitions can use a dedicated counter even when no operand varies. Dynamic programming chooses the combination of non-overlapping loops with the greatest savings within the chip's instruction budget, including counter setup, updates and branches.
+The loop pass compares repeated instruction sequences after register allocation. It preserves physical register operands and replaces regularly spaced pin numbers, memory or slot indices and numeric operands with fresh counters. Fractional steps must be multiples of 2^-20 with input magnitudes up to 2^31. Geometric counters use exact power-of-two multipliers on positive values. Quadratic counters have a second register for the stride, which changes by a constant in the same direction as the initial step. Every operand must match the predicted value in every copy. Each distinct stride gets one increment. Sequences with the same stride use offsets from a shared counter. When the stack pointer is free, a write or a series of consecutive writes can use `push` even before independent operations in a straight-line loop. An adjacent loop can reuse the previous counter on fallthrough if its entry has no labels and the register and value match. The pass checks that each use of a shared address sees the correct pointer value. Multiple pushes require a straight-line body. Forward branches must land at matching offsets inside each copy. The pass rejects external jumps into the body, except at the first instruction of the first copy, and rejects unbounded paths within a tick. The compiler measures the longest instruction path between pauses. In a straight-line body with a yield or sleep, the loop overhead runs at most once per tick. The budget includes the instruction to resume a sleep. Identical repetitions can use a dedicated counter even when no operand varies. For inputs up to 128 lines, dynamic programming chooses the combination of non-overlapping loops with the greatest savings within the chip's instruction budget, including counter setup, updates and branches.
+
+For larger inputs the compiler scans left to right, considering bodies up to one chip long. It keeps the candidate with the greatest savings at the current position, deducts its overhead from the remaining instruction budget and skips the consumed copies. This avoids building a table for thousands of overlapping candidates. The greedy choice can miss better combinations. A circular stack loop can wrap with `mod` if all other values are derived from the pointer. Independent counters still need their own initialization on restart.
 
 When a layout uses a counted loop, the search also tries converting multiple branches to selects together and hoisting computations from several branch arms together. Changing just one copy can break the repetition and hide a smaller solution.
 

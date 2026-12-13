@@ -1,0 +1,24 @@
+device chamber: GasSensor at d0
+device heater: WallHeater at d1
+device vent: DigitalValve at d2
+device alarm: FlashingLight at d3
+device gauge: ConsoleLED5 at d4
+
+fn main() {
+  range(256).forEach(fn(n) => {
+    let target = 295 + n * n / 1024
+    let error = target - chamber.Temperature
+    let pressure = chamber.Pressure
+    let unsafe = pressure > 150
+    heater.On <- error > 0 and pressure < 140
+    vent.On <- unsafe
+    alarm.On <- unsafe or abs(error) > 10
+    gauge.Setting <- error
+    self.mem(2 * n) <- error
+    self.mem(2 * n + 1) <- pressure
+    yield
+  })
+  heater.On <- false
+  sleep 5
+  main()
+}

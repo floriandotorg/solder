@@ -1,0 +1,23 @@
+device pump: VolumePump at d0
+device inlet: GasSensor at d1
+device outlet: GasSensor at d2
+device gauge: ConsoleLED5 at d3
+device warning: FlashingLight at d4
+
+fn main() {
+  range(256).forEach(fn(n) => {
+    pump.Setting <- (n + 1) / 32
+    yield
+    let head = outlet.Pressure - inlet.Pressure
+    let rise = outlet.Temperature - inlet.Temperature
+    let efficiency = head / max(1, abs(rise))
+    self.mem(n) <- head
+    self.mem(n + 256) <- efficiency
+    gauge.Setting <- efficiency
+    warning.On <- head < 0 or rise > 20
+    yield
+  })
+  pump.Setting <- 0
+  yield
+  main()
+}

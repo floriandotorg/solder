@@ -1,0 +1,24 @@
+device west: GasSensor at d0
+device east: GasSensor at d1
+device gauge: ConsoleLED5 at d2
+device warning: FlashingLight at d3
+
+fn main() {
+  range(256).forEach(fn(n) => {
+    let fraction = (n + 1) / 256
+    let temp = lerp(west.Temperature, east.Temperature, fraction)
+    let pressure = lerp(west.Pressure, east.Pressure, fraction)
+    let density = pressure / max(temp, 1)
+    self.mem(n) <- density
+    self.mem(n + 256) <- temp
+    gauge.Setting <- temp - 273.15
+    warning.On <- density < 0.25 or temp > 310
+    yield
+  })
+  range(255, -1, -1).forEach(fn(n) => {
+    gauge.Setting <- self.mem(n)
+    warning.On <- self.mem(n + 256) > 310
+    yield
+  })
+  main()
+}

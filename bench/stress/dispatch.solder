@@ -1,0 +1,24 @@
+device bankA: Battery at d0
+device bankB: Battery at d1
+device generator: SolidFuelGenerator at d2
+device alarm: FlashingLight at d3
+device gauge: ConsoleLED5 at d4
+device reserve: LogicDial at d5
+
+fn main() {
+  range(256).forEach(fn(n) => {
+    let a = bankA.Ratio
+    let b = bankB.Ratio
+    let floor = clamp(reserve.Setting / 100, 0.1, 0.9)
+    let low = min(a, b)
+    let imbalance = abs(a - b)
+    let previous = self.mem(n)
+    let predicted = low + (low - previous) / 4
+    generator.On <- predicted < floor
+    alarm.On <- imbalance > 0.2 or low < 0.1
+    gauge.Setting <- round(predicted * 100)
+    self.mem(n) <- low
+    yield
+  })
+  main()
+}

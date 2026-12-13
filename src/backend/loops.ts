@@ -276,11 +276,12 @@ const emitLoop = (code: LInst[], loop: Loop, previous: Loop | undefined, freePoi
   }
   const end = start + count * width;
   const restart = code[end];
-  const circular = freePointer && start === 0 && end === code.length - 1
+  const canWrap = freePointer && start === 0 && end === code.length - 1
     && restart?.op === "j" && restart.target && !restart.target.yieldFirst && body[0]?.labels.includes(restart.target.label)
-    && !body.some((i) => i.target) && body.some(pausesTick) && counters.length === 1 && linear(primary)
+    && !body.some((i) => i.target) && body.some(pausesTick) && linear(primary)
     && primary.initial === 0 && primary.step > 0 && Number.isInteger(primary.step) && !loop.mirror;
-  const physical = (index: number) => circular && index === primary.register ? STACK_POINTER : index;
+  const remap = canWrap && counters.length === 1;
+  const physical = (index: number) => remap && index === primary.register ? STACK_POINTER : index;
   let control = primary;
   const label = -2 - start;
   const setup: LInst[] = [];
@@ -317,7 +318,7 @@ const emitLoop = (code: LInst[], loop: Loop, previous: Loop | undefined, freePoi
       && matchesValues(counter, count, (n) => valueAt(primary, n) / divisor)) {
       offsets.push({ op: "div", ops: [dest, reg(primary.register), num(divisor)], labels: [] });
     } else {
-      if (!circular && (body[0]?.labels.length || !continuesCounter(previous, start, counter))) {
+      if (body[0]?.labels.length || !continuesCounter(previous, start, counter)) {
         setup.push({ op: "move", ops: [dest, num(counter.initial)], labels: [] });
       }
       if (counter.stride) {
@@ -335,6 +336,10 @@ const emitLoop = (code: LInst[], loop: Loop, previous: Loop | undefined, freePoi
     const dest = reg(register);
     offsets.push({ op: "abs", ops: [dest, reg(control.register)], labels: [] });
     offsets.push({ op: rising ? "sub" : "add", ops: [dest, num(peak), dest], labels: [] });
+  }
+  const circular = canWrap && physical(primary.register) === STACK_POINTER && setup.length === 1;
+  if (circular) {
+    setup.shift();
   }
   const replacement: LInst[] = [
     ...setup,
@@ -399,7 +404,10 @@ const pausesTick = (inst: LInst): boolean => inst.op === "yield" || inst.op === 
 
 const longestTick = (input: LInst[], positions: Map<number, number>): number => {
   const lengths = new Map<number, number>();
-  const visit = (n: number): number => {
+  const visit = (n: number, depth = 0): number => {
+    if (depth > game.limits.instructionsPerTick) {
+      return Infinity;
+    }
     const inst = input[n];
     if (!inst || inst.op === "__end") {
       return 0;
@@ -409,18 +417,25 @@ const longestTick = (input: LInst[], positions: Map<number, number>): number => 
       return cached;
     }
     lengths.set(n, Infinity);
-    const fallthrough = pausesTick(inst) || inst.op === "j" ? 0 : visit(n + 1);
-    const taken = inst.target && !inst.target.yieldFirst ? visit(positions.get(inst.target.label) ?? input.length) : 0;
+    const fallthrough = pausesTick(inst) || inst.op === "j" ? 0 : visit(n + 1, depth + 1);
+    const taken = inst.target && !inst.target.yieldFirst ? visit(positions.get(inst.target.label) ?? input.length, depth + 1) : 0;
     const length = 1 + Math.max(fallthrough, taken);
     lengths.set(n, length);
     return length;
   };
-  return Math.max(...input.map((inst, n) => inst.op === "sleep" ? 1 + visit(n + 1) : visit(n)));
+  let longest = 0;
+  for (const [n, inst] of input.entries()) {
+    longest = Math.max(longest, inst.op === "sleep" ? 1 + visit(n + 1) : visit(n));
+    if (longest >= game.limits.instructionsPerTick) {
+      break;
+    }
+  }
+  return longest;
 };
 
 const planLoops = (input: LInst[], alloc: Map<number, number>): LInst[] | undefined => {
   const limit = game.limits.instructionsPerTick;
-  if (input.length < 4 || input.length > game.limits.lines) {
+  if (input.length < 4) {
     return undefined;
   }
   const positions = new Map<number, number>();
@@ -453,9 +468,29 @@ const planLoops = (input: LInst[], alloc: Map<number, number>): LInst[] | undefi
     ...i,
     ops: i.ops.map((o) => o.k === "r" ? reg(alloc.get(o.id) ?? o.id) : { ...o }),
   }));
-  const candidates = code.map((): Loop[] => []);
-  for (const [start, first] of code.entries()) {
-    for (let width = 1; start + 2 * width <= code.length; ++width) {
+  const oversized = input.length > game.limits.lines;
+  const candidates: Loop[][] = [];
+  const selected: Loop[] = [];
+  let remaining = budget;
+  let start = 0;
+  while (start < code.length && remaining >= 3) {
+    const first = code[start];
+    if (!first) {
+      break;
+    }
+    const options: Loop[] = [];
+    let best: Loop | undefined;
+    const consider = (loop: Loop) => {
+      if (!oversized) {
+        options.push(loop);
+      } else if (!best || loop.saved > best.saved) {
+        best = loop;
+      }
+    };
+    for (let width = 1; width <= game.limits.lines && start + 2 * width <= code.length; ++width) {
+      if (best && best.saved >= code.length - start - width) {
+        break;
+      }
       if (code[start + width]?.op !== first.op) {
         continue;
       }
@@ -520,27 +555,37 @@ const planLoops = (input: LInst[], alloc: Map<number, number>): LInst[] | undefi
         const saved = copy * width - setup - perIteration;
         const pauses = body.some(pausesTick) && !body.some((i) => i.target);
         const overhead = setup + (pauses ? 1 : count) * perIteration;
-        if (overhead > budget) {
+        if (overhead > remaining) {
           break;
         }
         if (saved > 0) {
           const loop = { start, width, count, saved, overhead, counters, indexed, pushes, pop };
-          candidates[start]?.push(loop);
+          consider(loop);
           const spare = available[1];
-          if (spare !== undefined && pauses && overhead + 2 <= budget) {
+          if (spare !== undefined && pauses && overhead + 2 <= remaining) {
             const folded = mirrored(code, loop, spare, incoming);
             if (folded) {
-              candidates[start]?.push(folded);
+              consider(folded);
             }
           }
         }
       }
     }
+    if (best) {
+      selected.push(best);
+      remaining -= best.overhead;
+      start += best.count * best.width;
+    } else {
+      if (!oversized) {
+        candidates.push(options);
+      }
+      ++start;
+    }
   }
-  if (!candidates.some((options) => options.length)) {
+  const loops = oversized ? selected.reverse() : selectLoops(candidates, budget);
+  if (!loops.length) {
     return undefined;
   }
-  const loops = selectLoops(candidates, budget);
   for (const [n, loop] of loops.entries()) {
     emitLoop(code, loop, loops[n + 1], !used.has(STACK_POINTER));
   }

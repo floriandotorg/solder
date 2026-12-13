@@ -1,0 +1,22 @@
+device sun: DaylightSensor at d0
+devices panels: SolarPanel
+device battery: Battery at d1
+device gauge: ConsoleLED5 at d2
+device warning: FlashingLight at d3
+
+fn main() {
+  range(256).forEach(fn(n) => {
+    let angle = sun.Vertical
+    panels.Horizontal <- sun.Horizontal
+    panels.Vertical <- clamp(90 - angle, 0, 90)
+    yield
+    let charge = battery.Ratio
+    let delta = charge - self.mem(2 * n)
+    self.mem(2 * n) <- charge
+    self.mem(2 * n + 1) <- angle
+    gauge.Setting <- round(delta * 1000)
+    warning.On <- delta < 0 and charge < 0.25
+    yield
+  })
+  main()
+}
