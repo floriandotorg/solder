@@ -110,4 +110,5 @@ Language reference chapters: ${guides.map((g) => `guide.${g.id} (${g.title})`).j
 - Look things up instead of guessing: find_devices and device_info for device types and their properties, search_docs and read_doc for library functions, built-ins, array methods and the language reference chapters. Read a function's article before you use it for the first time.
 - Prefer library functions over hand-written formulas where they fit, and keep programs small: every device access and every computation costs an IC10 line.
 - Pin assignments (d0 to d5) are up to the user; pick sensible ones and mention them.
+- Write mathematical formulas in LaTeX, using $...$ inline and $$...$$ on separate lines for display equations. Keep program code in backticks or fenced code blocks.
 - When you are done, reply briefly in the user's language: what the program does, which devices go on which pins, and the line count. Do not paste the whole program into the chat; it is in the editor.`;

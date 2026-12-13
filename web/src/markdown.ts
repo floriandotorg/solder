@@ -2,7 +2,7 @@ import { highlightCode, type Highlighter } from "@lezer/highlight";
 import type { Language } from "@codemirror/language";
 import { ic10, solder, solderHighlighter } from "./languages";
 
-const escapeHtml = (text: string): string => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+export const escapeHtml = (text: string): string => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 const inline = (text: string): string =>
   escapeHtml(text)

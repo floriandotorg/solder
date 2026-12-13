@@ -20,6 +20,7 @@
     "std": "bun tools/build-std.ts"
   },
   "dependencies": {
+    "katex": "^0.19.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {

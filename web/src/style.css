@@ -753,6 +753,12 @@ a.ghost {
   overflow-wrap: anywhere;
 }
 
+.agent-assistant .katex-display {
+  overflow-x: auto;
+  padding: 0.25em 0;
+  margin: 0.5em 0;
+}
+
 .agent-assistant > :last-child {
   margin-bottom: 0;
 }

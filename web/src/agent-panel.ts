@@ -2,7 +2,8 @@ import { AgentSession } from "../../src/agent/agent";
 import { fetchToolModels, type ModelInfo } from "../../src/agent/openrouter";
 import type { AgentContext } from "../../src/agent/tools";
 import { chatTitle, MAX_CHATS, parseChatStore, serializeChatStore, type Chat, type LogEntry } from "./chat-store";
-import { renderMarkdown } from "./markdown";
+import { renderAgentMarkdown } from "./agent-markdown";
+import { escapeHtml } from "./markdown";
 
 const KEY_STORAGE = "solder.openrouter.key";
 const MODEL_STORAGE = "solder.openrouter.model";
@@ -15,8 +16,6 @@ const LOG_CLASS: Record<LogEntry["kind"], string> = {
   "tool-failed": "agent-tool agent-tool-failed",
   error: "agent-error",
 };
-
-const escapeHtml = (text: string): string => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 const pickDefaultModel = (models: ModelInfo[]): string => {
   const preferred = models.find((m) => /^anthropic\/claude-.*sonnet/.test(m.id)) ?? models.find((m) => m.id.startsWith("anthropic/")) ?? models[0];
@@ -33,7 +32,7 @@ const query = <T extends Element>(root: ParentNode, selector: string, type: { ne
 
 const newId = (): string => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
-const entryHtml = (entry: LogEntry): string => (entry.kind === "assistant" ? renderMarkdown(entry.text) : entry.kind === "user" ? escapeHtml(entry.text).replace(/\n/g, "<br>") : escapeHtml(entry.text));
+const entryHtml = (entry: LogEntry): string => (entry.kind === "assistant" ? renderAgentMarkdown(entry.text) : entry.kind === "user" ? escapeHtml(entry.text).replace(/\n/g, "<br>") : escapeHtml(entry.text));
 
 const when = (time: number): string => {
   const date = new Date(time);
