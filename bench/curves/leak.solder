@@ -1,0 +1,16 @@
+device sensor: GasSensor at d0
+device gauge: ConsoleLED5 at d1
+device alarm: FlashingLight at d2
+
+fn main() {
+  let start = sensor.Pressure
+  range(1, 13).forEach(fn(n, index) => {
+    sleep 2
+    let loss = start - sensor.Pressure
+    let limit = start * (1 - exp(-n / 60))
+    self.mem(index) <- loss
+    gauge.Setting <- loss
+    alarm.On <- loss > limit
+  })
+  main()
+}

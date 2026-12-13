@@ -57,7 +57,7 @@ type Loop = {
   overhead: number;
   counters: Counter[];
   pushes?: Set<LInst>;
-  pop?: LInst;
+  pops?: Set<LInst>;
   mirror?: { register: number; peak: number; rising: boolean };
   indexed: Map<MOperand, Counter>;
 };
@@ -187,7 +187,7 @@ const tryPush = (body: LInst[], indexed: Map<MOperand, Counter>, counters: Count
   return new Set(writes);
 };
 
-const usePop = (body: LInst[], indexed: Map<MOperand, Counter>, counters: Counter[]): LInst | undefined => {
+const usePops = (body: LInst[], indexed: Map<MOperand, Counter>, counters: Counter[]): Set<LInst> | undefined => {
   if (body.some((i) => i.target)) {
     return undefined;
   }
@@ -197,17 +197,33 @@ const usePop = (body: LInst[], indexed: Map<MOperand, Counter>, counters: Counte
       continue;
     }
     const counter = indexed.get(address);
-    if (!counter || !linear(counter) || counter.step !== -1 || !Number.isInteger(counter.initial)
-      || counter.initial < 1 || counter.initial >= game.limits.stack) {
+    if (!counter || !linear(counter) || !Number.isInteger(counter.initial) || !Number.isInteger(counter.step)
+      || counter.step >= 0 || counter.initial + 1 < -2 * counter.step || counter.initial >= game.limits.stack) {
       continue;
     }
-    if (body.slice(0, n).some((i) => i.ops.some((o) => indexed.get(o) === counter))) {
+    const reads = body.slice(n, n - counter.step);
+    const stream = new Set<Counter>();
+    for (const [offset, read] of reads.entries()) {
+      const [, dev, addr] = read.ops;
+      const next = addr && indexed.get(addr);
+      if (read.op !== "get" || dev?.k !== "d" || dev.text !== "db" || !next || !linear(next)
+        || next.initial !== counter.initial - offset || next.step !== counter.step) {
+        break;
+      }
+      stream.add(next);
+    }
+    if (stream.size !== -counter.step || body.some((other, index) => other.ops.some((o) => {
+      const value = indexed.get(o);
+      return value && stream.has(value) && value.initial !== counter.initial - Math.min(index - n, reads.length - 1);
+    }))) {
       continue;
     }
-    counter.register = STACK_POINTER;
-    counters.splice(counters.indexOf(counter), 1);
-    counters.unshift({ initial: counter.initial + 1, step: -1, register: STACK_POINTER });
-    return inst;
+    for (const value of stream) {
+      value.register = STACK_POINTER;
+      counters.splice(counters.indexOf(value), 1);
+    }
+    counters.unshift({ initial: counter.initial + 1, step: counter.step, register: STACK_POINTER });
+    return new Set(reads);
   }
   return undefined;
 };
@@ -281,6 +297,55 @@ const mirrored = (code: LInst[], loop: Loop, register: number, incoming: number[
   return undefined;
 };
 
+const foldCounterUse = (loop: Loop, body: LInst[], counter: Counter, primary: Counter): boolean => {
+  const { indexed, count, counters } = loop;
+  if (counters.some((other) => other !== counter && other !== primary && other.step === counter.step)
+    || body.flatMap((i) => i.ops).filter((o) => indexed.get(o) === counter).length !== 1) {
+    return false;
+  }
+  for (const [n, inst] of body.entries()) {
+    if (loop.pushes?.has(inst) || loop.pops?.has(inst)) {
+      return false;
+    }
+    const [dest, left, right] = inst.ops;
+    if (!dest || !left || !right) {
+      continue;
+    }
+    const reverse = indexed.get(right) === counter;
+    const source = reverse ? right : left;
+    const literal = reverse ? left : right;
+    if (indexed.get(source) !== counter || literal.k !== "n" || literal.text !== undefined || indexed.has(literal)) {
+      continue;
+    }
+    const offset = counter.initial - primary.initial;
+    let combined: number;
+    if (inst.op === "div" && !reverse && !offset) {
+      combined = literal.v * (primary.step / counter.step);
+    } else if (counter.step === primary.step && (inst.op === "sub" || inst.op === "add")) {
+      combined = inst.op === "sub" ? literal.v - offset : literal.v + offset;
+    } else {
+      return false;
+    }
+    if (!Number.isFinite(combined) || Object.is(combined, -0)) {
+      return false;
+    }
+    const op = pureOps[inst.op];
+    if (!op) {
+      return false;
+    }
+    const evaluate = (x: number, y: number) => op.eval(reverse ? [y, x] : [x, y]);
+    for (let n = 0; n < count; ++n) {
+      if (!Object.is(evaluate(valueAt(primary, n), combined), evaluate(valueAt(counter, n), literal.v))) {
+        return false;
+      }
+    }
+    const args = [reg(primary.register), num(combined)];
+    body[n] = { ...inst, ops: [dest, ...reverse ? args.reverse() : args] };
+    return true;
+  }
+  return false;
+};
+
 const emitLoop = (code: LInst[], loop: Loop, previous: Loop | undefined, freePointer: boolean): void => {
   const { start, width, count, counters, indexed } = loop;
   const body = code.slice(start, start + width);
@@ -290,10 +355,11 @@ const emitLoop = (code: LInst[], loop: Loop, previous: Loop | undefined, freePoi
   }
   const end = start + count * width;
   const restart = code[end];
+  const preIncrement = primary.initial === primary.step && counters.length === 1 && primary.register !== STACK_POINTER;
   const canWrap = freePointer && start === 0 && end === code.length - 1
     && restart?.op === "j" && restart.target && !restart.target.yieldFirst && body[0]?.labels.includes(restart.target.label)
     && !body.some((i) => i.target) && body.some(pausesTick) && linear(primary)
-    && primary.initial === 0 && primary.step > 0 && Number.isInteger(primary.step) && !loop.mirror;
+    && (primary.initial === 0 || preIncrement) && primary.step > 0 && !loop.mirror;
   const remap = canWrap && counters.length === 1;
   const physical = (index: number) => remap && index === primary.register ? STACK_POINTER : index;
   let control = primary;
@@ -308,7 +374,19 @@ const emitLoop = (code: LInst[], loop: Loop, previous: Loop | undefined, freePoi
     const scale = counter.step / primary.step;
     const divisor = primary.step / counter.step;
     const proportional = counter !== primary && linear(counter) && linear(primary);
-    if (root && linear(primary) && root.step === primary.step) {
+    const squareScale = counter.step / (primary.step * primary.step);
+    if (counter.stride && !root && primary.register === STACK_POINTER && primary.initial === 0
+      && body.some(pausesTick) && !body.some((i) => i.target)
+      && matchesValues(counter, count, (n) => (valueAt(primary, n) ** 2 * squareScale) + counter.initial)) {
+      const source = reg(primary.register);
+      offsets.push({ op: "mul", ops: [dest, source, source], labels: [] });
+      if (squareScale !== 1) {
+        offsets.push({ op: "mul", ops: [dest, dest, num(squareScale)], labels: [] });
+      }
+      if (counter.initial !== 0 || squareScale < 0) {
+        offsets.push({ op: "add", ops: [dest, dest, num(counter.initial)], labels: [] });
+      }
+    } else if (root && linear(primary) && root.step === primary.step) {
       const offset = root.initial - primary.initial;
       const source = offset ? dest : reg(primary.register);
       if (offset) {
@@ -324,13 +402,17 @@ const emitLoop = (code: LInst[], loop: Loop, previous: Loop | undefined, freePoi
         control = root;
       }
     } else if (base && base !== counter) {
-      offsets.push({ op: "add", ops: [dest, reg(base.register), num(counter.initial - base.initial)], labels: [] });
+      if (base !== primary || !foldCounterUse(loop, body, counter, primary)) {
+        offsets.push({ op: "add", ops: [dest, reg(base.register), num(counter.initial - base.initial)], labels: [] });
+      }
     } else if (proportional && Number.isSafeInteger(scale)
       && matchesValues(counter, count, (n) => valueAt(primary, n) * scale)) {
       offsets.push({ op: "mul", ops: [dest, reg(primary.register), num(scale)], labels: [] });
     } else if (proportional && Number.isSafeInteger(divisor)
       && matchesValues(counter, count, (n) => valueAt(primary, n) / divisor)) {
-      offsets.push({ op: "div", ops: [dest, reg(primary.register), num(divisor)], labels: [] });
+      if (!foldCounterUse(loop, body, counter, primary)) {
+        offsets.push({ op: "div", ops: [dest, reg(primary.register), num(divisor)], labels: [] });
+      }
     } else {
       if (!continuesCounter(previous, start, counter)) {
         setup.push({ op: "move", ops: [dest, num(counter.initial)], labels: [] });
@@ -354,12 +436,15 @@ const emitLoop = (code: LInst[], loop: Loop, previous: Loop | undefined, freePoi
   const circular = canWrap && physical(primary.register) === STACK_POINTER && setup.length === 1;
   if (circular) {
     setup.shift();
+    if (preIncrement) {
+      offsets.push(...updates.splice(0));
+    }
   }
   const replacement: LInst[] = [
     ...setup,
     ...offsets,
     ...body.map((inst, n) => {
-      if (inst === loop.pop) {
+      if (loop.pops?.has(inst)) {
         return { op: "pop", ops: inst.ops.slice(0, 1), labels: n === 0 ? [] : inst.labels };
       }
       const push = loop.pushes?.has(inst);
@@ -375,7 +460,7 @@ const emitLoop = (code: LInst[], loop: Loop, previous: Loop | undefined, freePoi
     }),
     ...updates,
     circular
-      ? { op: "mod", ops: [reg(STACK_POINTER), reg(STACK_POINTER), num(valueAt(primary, count))], labels: [] }
+      ? { op: "mod", ops: [reg(STACK_POINTER), reg(STACK_POINTER), num(primary.step * count)], labels: [] }
       : { op: control.step > 0 ? "blt" : "bgt", ops: [reg(control.register), num(valueAt(control, count))], labels: [], target: { label, yieldFirst: false } },
   ];
   replacement[0]?.labels.push(...(body[0]?.labels ?? []));
@@ -512,7 +597,7 @@ const planLoops = (input: LInst[], alloc: Map<number, number>): LInst[] | undefi
       const counters: Counter[] = [];
       const indexed = new Map<MOperand, Counter>();
       let pushes: Set<LInst> | undefined;
-      let pop: LInst | undefined;
+      let pops: Set<LInst> | undefined;
       for (let copy = 1; start + (copy + 1) * width <= code.length; ++copy) {
         const nextStart = start + copy * width;
         const matches = body.every((inst, n) => {
@@ -555,7 +640,7 @@ const planLoops = (input: LInst[], alloc: Map<number, number>): LInst[] | undefi
         if (copy === 1 && !used.has(STACK_POINTER)) {
           pushes = useStackPointer(body, indexed, counters);
           if (!pushes) {
-            pop = usePop(body, indexed, counters);
+            pops = usePops(body, indexed, counters);
           }
         }
         const primary = counters[0];
@@ -573,7 +658,7 @@ const planLoops = (input: LInst[], alloc: Map<number, number>): LInst[] | undefi
           break;
         }
         if (saved > 0) {
-          const loop = { start, width, count, saved, overhead, counters, indexed, pushes, pop };
+          const loop = { start, width, count, saved, overhead, counters, indexed, pushes, pops };
           consider(loop);
           const spare = available[1];
           if (spare !== undefined && pauses && overhead + 2 <= remaining) {

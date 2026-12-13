@@ -1,12 +1,11 @@
-l r4 d0 Temperature
-sge r1 r4 293.15
-select r1 r1 0 -1
-sgt r2 r4 293.15
-slt r3 r4 290.15
-sgt r4 r4 296.15
-select r3 r3 -1 r4
-clamp r1 sp r1 r2
-select sp sp r1 r3
+l r2 d0 Temperature
+select r1 sp 293.15 290.15
+select r3 sp 293.15 296.15
+sge r1 r2 r1
+sle r2 r2 r3
+sne r2 sp r2
+sub r1 r1 r2
+lerp sp r1 r2 sp
 seq r1 sp -1
 s d1 On r1
 s d2 On sp

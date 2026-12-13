@@ -2,9 +2,74 @@
 
 Run `bun run arena` from the repository root. Add `--show` to print the generated IC10. The arena uses the default compiler and counts the physical lines of each emitted program. The score is the sum of those counts, so a line saved has the same value in every program.
 
+## Version 7
+
+The default arena measures 66 programs. Each source hash and its line count from compiler `c012786` are pinned in `baseline-v7.json`. Every baseline program fits on a chip. The original 62 fell from 905 to 890 lines. Four additional programs in `curves/` fell from 414 to 59. In total 14 programs shrank, none grew, and 370 of 1,319 lines were saved (28.05%). The size checks cap the original 62 at 890 and the full set at 949.
+
+| New program | Behavior | Before | Now |
+| --- | --- | ---: | ---: |
+| dosing | Increase pump rate with a square root and sample pressure | 116 | 16 |
+| gradient | Interpolate room temperature targets over timed intervals | 92 | 13 |
+| leak | Compare pressure loss against an exponential decay curve | 98 | 16 |
+| panels | Sweep the vertical angle around the sun and log power | 108 | 14 |
+
+| Iteration | Change | Original 62 | Curves | Saved |
+| ---: | --- | ---: | ---: | ---: |
+| 1 | Fold stack addresses separately from sampled formulas | 900 | | 5 |
+| 2 | Extract a bit field with one instruction | 899 | | 1 |
+| 3 | Derive a quadratic target from the stack pointer | 898 | | 1 |
+| 4 | Shift bounded integers for floor division | 897 | | 1 |
+| 5 | Track single bits through stack writes | 896 | | 1 |
+| 6 | Increment one-based fractional counters before use | 894 | | 2 |
+| 7 | Combine divisors after checking every sample | 893 | | 1 |
+| 8 | Try forming loops before folding formulas in smaller programs | 893 | 82 | 332 |
+| 9 | Try retaining repeated reads to keep iterations uniform | 893 | 67 | 15 |
+| 10 | Align sensor registers and fold index offsets into subtraction | 893 | 59 | 8 |
+| 11 | Repeat the default run | 893 | 59 | 0 |
+| 12 | Try beam width 2 and patience 2 | 893 | 59 | 0 |
+| 13 | Try beam width 12 and patience 5 | 893 | 59 | 0 |
+| 14 | Reverse independent reductions and pop adjacent stack values | 892 | 59 | 1 |
+| 15 | Combine signed thermostat transitions | 891 | 59 | 1 |
+| 18 | Recheck after expanding simulated inputs | 891 | 59 | 0 |
+| 22 | Recheck after clock and comparison changes | 891 | 59 | 0 |
+| 26 | Recheck after simplifying state transitions | 891 | 59 | 0 |
+| 28 | Check a pressure range with a clamp and equality | 890 | 59 | 1 |
+| 30 | Repeat with stricter halt validation | 890 | 59 | 0 |
+
+The four curves entered the arena before iteration 8. Both the original compiler and the compiler after iteration 7 emitted 414 lines for them.
+
+### Repository examples
+
+`bun run arena --examples` measures ten programs separately. Their baseline in `baseline-examples.json` was recorded after iteration 15. Four examples shrank and none grew. The check caps the total at 188 lines, down from 206 (8.74%). Iteration numbers here and above follow the entire experiment. The CLI numbers snapshots independently for each suite.
+
+| Iteration | Change | Lines | Saved |
+| ---: | --- | ---: | ---: |
+| 16 | Combine comparisons against a common threshold | 203 | 3 |
+| 17 | Filter and sum sensor readings in one loop | 196 | 7 |
+| 19 | Remove the empty average branch when its result must be zero | 195 | 1 |
+| 20 | Share an inverted counter comparison | 194 | 1 |
+| 21 | Eliminate a redundant clock wrap | 193 | 1 |
+| 23 | Repeat with three search widths | 193 | 0 |
+| 24 | Combine transitions to the same struct state | 191 | 2 |
+| 25 | Hoist a shared increment out of both branches | 190 | 1 |
+| 27 | Check pressure ranges with clamp and equality | 188 | 2 |
+| 29 | Repeat with stricter halt validation | 188 | 0 |
+
+### Running another iteration
+
+Run `bun run arena --history /tmp/solder-arena` before and after each compiler change. The first run compares against the pinned baseline. Each later run compares with the most recent numbered snapshot for that suite. Snapshots contain source hashes and line counts. A changed input, chip overflow or failed simulation stops the run before a new snapshot is written. A valid but larger result is saved so the next run reports the actual change. For automatic reruns on compiler edits, use `bun --watch bench/arena.ts --history /tmp/solder-arena`.
+
+Add `--sweep` to try two more beam searches after measuring the default compiler. Each search reports how many lines it saves over the best validated results so far. The score and saved snapshot always describe the default compiler. Add `--show` to inspect the assembly. At iterations 27 and 28, neither extra search produced a smaller program in either suite.
+
+### Validation
+
+Each program runs from a cold start and four randomized states. The simulator and the unoptimized interpreter receive the same inputs for 600 ticks per run, or 1,100 for stress and profile programs. Together the two suites check 253,000 ticks. Inputs include devices addressed by reference ID, housing controls, slot occupancy and sorter classes. The arena checks ordered device changes, device and slot state, stack contents, remaining sleep time, errors, halting and the instruction budget.
+
+As a separate check, the first push, stack write or device write in each improved program was changed to write 876543. The simulator detected all 18 mutations with seed 19847 within 45 ticks. These checks cover the sampled executions. They cannot prove equivalence for every possible input.
+
 ## Version 6
 
-The default arena measures 62 programs against `baseline-v6.json`. The snapshot uses the default compiler at `98c16bc` with the five new sources in `profiles/`. SHA-256 hashes pin all inputs. Each new program exceeded the 128-line chip limit before optimization. The baseline runs those outputs in the simulator only.
+Run `bun run arena --v6` for the previous suite. It measures 62 programs against `baseline-v6.json`. The snapshot uses the default compiler at `98c16bc` with the five new sources in `profiles/`. SHA-256 hashes pin all inputs. Each new program exceeded the 128-line chip limit before optimization. The baseline runs those outputs in the simulator only.
 
 | Program | Behavior | Before | Now |
 | --- | --- | ---: | ---: |
@@ -23,7 +88,7 @@ The default arena measures 62 programs against `baseline-v6.json`. The snapshot 
 | Keep arithmetic intact before forming loops | 1,050 | 24,888 |
 | Also try leaving yields in source order | 905 | 145 |
 
-The total fell by 96.51%. The five new programs account for 25,201 baseline lines and now use 168. The previous 57 shrank by 0.27%. The default run requires a reduction of at least 95% overall and caps the previous 57 at 739 lines. It also checks the line count, line length and file size of each program.
+The total fell by 96.51%. The five new programs account for 25,201 baseline lines and now use 168. The previous 57 shrank by 0.27%. The version 6 run requires a reduction of at least 95% overall and caps the previous 57 at 739 lines. It also checks the line count, line length and file size of each program.
 
 Every program runs once with zeroed memory and registers and four times with randomized initial state. The simulator checks 600 ticks per run for the first 52 programs and 1,100 for each stress and profile controller. It compares each tick with the reference interpreter as described below. A mismatch reports the source, seed, tick, expected and actual behavior and assembly.
 

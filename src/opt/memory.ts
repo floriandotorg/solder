@@ -1,8 +1,9 @@
 import { game } from "../game";
-import { instUses, vref, type Func, type Inst, type Operand } from "../ir/ir";
+import { pureOps } from "../ic10/semantics";
+import { instUses, konst, vref, type Func, type Inst, type Operand } from "../ir/ir";
 import { substitute } from "./util";
 
-const local = (i: Inst) => (i.k === "get" || i.k === "put") && i.dev.k === "self" && i.addr.k === "c"
+export const localStackAccess = (i: Inst) => (i.k === "get" || i.k === "put") && i.dev.k === "self" && i.addr.k === "c"
   && Number.isInteger(i.addr.v) && i.addr.v >= 0 && i.addr.v < game.limits.stack;
 
 const reorderable = new Set(["abs", "add", "sub", "mul", "div", "min", "max", "clamp", "round"]);
@@ -62,19 +63,21 @@ const fuse = (groups: Inst[][], replacements: Map<number, Operand>): Inst[] | un
   return replacements.size > before ? result : undefined;
 };
 
-export const fuseMemoryPasses = (func: Func): boolean => {
-  const replacements = new Map<number, Operand>();
+const rewriteMemoryGroups = (func: Func, rewrite: (groups: Inst[][]) => Inst[] | undefined): boolean => {
+  let changed = false;
   for (const block of func.blocks.values()) {
     const groups: Inst[][] = [];
     let pending: Inst[] = [];
     const result: Inst[] = [];
     const flush = () => {
-      result.push(...(fuse(groups, replacements) ?? groups.flat()), ...pending);
+      const rewritten = rewrite(groups);
+      changed ||= !!rewritten;
+      result.push(...(rewritten ?? groups.flat()), ...pending);
       groups.length = 0;
       pending = [];
     };
     for (const inst of block.insts) {
-      if (local(inst) || (inst.k === "op" && reorderable.has(inst.op))) {
+      if (localStackAccess(inst) || (inst.k === "op" && reorderable.has(inst.op))) {
         pending.push(inst);
         if (inst.k === "put") {
           groups.push(pending);
@@ -88,6 +91,69 @@ export const fuseMemoryPasses = (func: Func): boolean => {
     flush();
     block.insts = result;
   }
+  return changed;
+};
+
+export const reverseMemoryPasses = (func: Func): boolean => rewriteMemoryGroups(func, (groups) => {
+  const width = groups[0]?.findIndex((inst) => inst.k !== "get") ?? 0;
+  if (width < 2 || groups.length < 2) {
+    return undefined;
+  }
+  const reads = new Set<number>();
+  const writes = new Set<number>();
+  const defined = new Set<number>();
+  const reversed: Inst[][] = [];
+  for (const group of groups) {
+    if (group.findIndex((inst) => inst.k !== "get") !== width) {
+      return undefined;
+    }
+    for (const inst of group) {
+      if (instUses(inst).some((o) => o.k === "v" && defined.has(o.id))) {
+        return undefined;
+      }
+      if ((inst.k === "get" || inst.k === "put") && inst.addr.k === "c") {
+        if (writes.has(inst.addr.v) || (inst.k === "put" && reads.has(inst.addr.v))) {
+          return undefined;
+        }
+        (inst.k === "put" ? writes : reads).add(inst.addr.v);
+      }
+    }
+    for (const inst of group) {
+      if ("dst" in inst) {
+        defined.add(inst.dst);
+      }
+    }
+    reversed.push([...group.slice(0, width).reverse(), ...group.slice(width)]);
+  }
+  return reversed.reverse().flat();
+});
+
+export const fuseMemoryPasses = (func: Func): boolean => {
+  const replacements = new Map<number, Operand>();
+  rewriteMemoryGroups(func, (groups) => fuse(groups, replacements));
   substitute(func, replacements);
   return replacements.size > 0;
+};
+
+export const foldStackAddresses = (func: Func): boolean => {
+  let changed = false;
+  for (const block of func.blocks.values()) {
+    const values = new Map<number, number>();
+    for (const inst of block.insts) {
+      if (inst.k === "op" && reorderable.has(inst.op)) {
+        const args = inst.args.map((o) => o.k === "c" ? o.v : values.get(o.id));
+        const op = pureOps[inst.op];
+        if (op && args.every((v) => v !== undefined)) {
+          values.set(inst.dst, op.eval(args));
+        }
+      } else if ((inst.k === "get" || inst.k === "put") && inst.dev.k === "self" && inst.addr.k === "v") {
+        const address = values.get(inst.addr.id);
+        if (address !== undefined && Number.isInteger(address) && address >= 0 && address < game.limits.stack) {
+          inst.addr = konst(address);
+          changed = true;
+        }
+      }
+    }
+  }
+  return changed;
 };

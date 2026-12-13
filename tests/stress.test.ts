@@ -62,3 +62,68 @@ test("cold start validation catches incorrect logic that depends on empty histor
   expect(differentialTest(source, code, 1, 123, true)).toBeUndefined();
   expect(differentialTest(source, code, 1, 123, "cold")?.tick).toBe(1);
 });
+
+test("constant address formulas roll into pushes while nonlinear values stay in the loop", () => {
+  for (const name of ["blender", "flowmeter", "tracker", "greenhouse"]) {
+    const source = readFileSync(`bench/profiles/${name}.solder`, "utf8");
+    const { code } = compile(source);
+    expect(code.match(/^push /gm) ?? []).toHaveLength(name === "greenhouse" ? 2 : 1);
+    expect(differentialTest(source, code, 1100, 946, true)).toBeUndefined();
+  }
+}, 30000);
+
+test("quadratic targets can use the paired log pointer as their input", () => {
+  const source = readFileSync("bench/stress/curing.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(25);
+  expect(code).toMatch(/mul r\d+ sp sp/);
+  expect(differentialTest(source, code, 1100, 733, true)).toBeUndefined();
+}, 20000);
+
+test("paired history folds the sample stride into the angle divisor exactly", () => {
+  const source = readFileSync("bench/profiles/greenhouse.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(33);
+  expect(code).toMatch(/div r\d+ sp 76.4/);
+  expect(differentialTest(source, code, 1100, 966, true)).toBeUndefined();
+}, 20000);
+
+for (const name of ["dosing", "gradient", "leak", "panels"]) {
+  test(`short nonlinear samples form a loop for ${name}`, () => {
+    const source = readFileSync(`bench/curves/${name}.solder`, "utf8");
+    const { code, lines } = compile(source);
+    expect(lines).toBeLessThan(30);
+    expect(differentialTest(source, code, 600, 739, true)).toBeUndefined();
+  });
+}
+
+test("keeping repeated sensor reads can avoid peeling the ends of a loop", () => {
+  for (const name of ["dosing", "gradient"]) {
+    const source = readFileSync(`bench/curves/${name}.solder`, "utf8");
+    const { code, lines } = compile(source);
+    expect(lines).toBeLessThanOrEqual(name === "dosing" ? 16 : 20);
+    expect(differentialTest(source, code, 600, 263, true)).toBeUndefined();
+  }
+});
+
+test("the last sensor read keeps the same register when loop inputs expire", () => {
+  const source = readFileSync("bench/curves/gradient.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(13);
+  expect(code.match(/^sleep /gm)).toHaveLength(1);
+  expect(differentialTest(source, code, 600, 139, true)).toBeUndefined();
+});
+
+test("negating a one-based sample folds the index offset into subtraction", () => {
+  const source = readFileSync("bench/curves/leak.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(16);
+  expect(code).toMatch(/sub r\d+ -1 sp/);
+  expect(differentialTest(source, code, 600, 483, true)).toBeUndefined();
+});
+
+test("validation detects an early halt even if no further writes were expected", () => {
+  const source = "fn main() { yield yield yield }";
+  expect(differentialTest(source, "yield", 4, 33, true)?.tick).toBe(2);
+  expect(differentialTest(source, compile(source).code, 4, 33, true)).toBeUndefined();
+});

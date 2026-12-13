@@ -1,0 +1,42 @@
+{
+  "examples/arrays.solder": {
+    "hash": "63a5e82bb96ac1394fb07c7c96ab3b86d0c6cfca6967ab4da8585b8299624177",
+    "lines": 41
+  },
+  "examples/branches.solder": {
+    "hash": "1d61a463380c3399ad267a1dab6bc5e6a1a20cac8824dbfb8370412d4b6d6fcd",
+    "lines": 7
+  },
+  "examples/counter.solder": {
+    "hash": "53e91d7d943e351789845a605c843c11fcaea30d5fc7285af080d56f0984d38d",
+    "lines": 14
+  },
+  "examples/features.solder": {
+    "hash": "4f4b68bc98651950e4801fbe0299249ab2d31aebeb8281f75d10fdfd6365bb53",
+    "lines": 45
+  },
+  "examples/furnace.solder": {
+    "hash": "a29f4c58452b53ed9b73d755657461b87d121517ac02ce8416d3f4250fc26837",
+    "lines": 17
+  },
+  "examples/library.solder": {
+    "hash": "cdb4b600fcf80156b42dcd3183ade6ad76430b6ffcdacc7d5a4f587250c875b7",
+    "lines": 21
+  },
+  "examples/rooms.solder": {
+    "hash": "a7b4d9fbaf5c3fbc4c3898b05c34d6008af86130675d6c450b51c182cbe69a41",
+    "lines": 12
+  },
+  "examples/sortclass.solder": {
+    "hash": "9912fc001d62b5546ac2e73fbe088041f0a2f066bcde3ed47a788da057086160",
+    "lines": 9
+  },
+  "examples/structs.solder": {
+    "hash": "eced149e2393bdb2216a843a30c498c3e100925c267630fe396bb50747e6f29a",
+    "lines": 25
+  },
+  "examples/thermostat.solder": {
+    "hash": "58c11498abd155fccb660f83a0fc02bd21745ca90ae11e61d706756c8659dc6a",
+    "lines": 15
+  }
+}

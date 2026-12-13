@@ -2,10 +2,10 @@ import { better, generate, type Generated } from "./backend/generate";
 import { cloneFunc } from "./ir/clone";
 import { formatFunc, type Func } from "./ir/ir";
 import { CompileError } from "./lang/ast";
-import { carryComparison, mergeThresholds, splitConditions, threadKnownBranches } from "./opt/conditions";
+import { carryComparison, mergeSignedThresholds, mergeThresholds, splitConditions, threadKnownBranches } from "./opt/conditions";
 import { commonSubexpressions } from "./opt/cse";
 import { eliminateDeadCode } from "./opt/dce";
-import { booleanVars, foldConstants } from "./opt/fold";
+import { booleanVars, foldConstants, shareInvertedSelects } from "./opt/fold";
 import {
   distributeYield,
   hoistArm,
@@ -19,7 +19,8 @@ import {
   yieldDistributionCandidates,
   type SpeculationPolicy,
 } from "./opt/ifconvert";
-import { fuseMemoryPasses } from "./opt/memory";
+import { fuseMemoryPasses, reverseMemoryPasses } from "./opt/memory";
+import { guardFilteredAverages } from "./opt/reductions";
 import { mergePeriodicOutputs } from "./opt/periodic";
 import { simplifyCfg } from "./opt/simplify";
 import { superoptimizeFinite } from "./opt/superopt";
@@ -29,6 +30,7 @@ export const optimizeIr = (func: Func, preserveIdentities = false): void => {
     const changed = [
       simplifyCfg(func),
       foldConstants(func, preserveIdentities),
+      shareInvertedSelects(func),
       commonSubexpressions(func),
       eliminateDeadCode(func),
       splitConditions(func, booleanVars(func)),
@@ -58,15 +60,17 @@ export const transformations = (func: Func, policy: SpeculationPolicy, rolled = 
     return apply;
   });
   const result = [
+    ...(func.blocks.size >= 7 ? [mergeSignedThresholds] : []),
     ...(func.blocks.size >= 4 ? [mergeThresholds] : []),
     ...(func.blocks.size === 3 ? [mergePeriodicOutputs] : []),
+    ...([...func.blocks.values()].some((b) => b.term.k === "branch" && b.term.then.block === b.term.else.block) ? [guardFilteredAverages] : []),
     ...conversions,
     ...hoists,
     ...yieldDistributionCandidates(func).map((id): Transformation => (f) => distributeYield(f, id)),
     ...storeSinkCandidates(func).map((id): Transformation => (f) => sinkStore(f, id)),
   ];
   if (rolled) {
-    result.push(fuseMemoryPasses);
+    result.push(fuseMemoryPasses, reverseMemoryPasses);
     for (const group of [conversions, terminal]) {
       if (group.length > 1) {
         result.push((f) => group.every((apply) => apply(f)));

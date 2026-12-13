@@ -1,4 +1,4 @@
-import { INVERSE, mSuccessors, type MFunc, type MOperand } from "./mir";
+import { INVERSE, num, mSuccessors, type MFunc, type MOperand } from "./mir";
 
 export const END = -1;
 
@@ -349,6 +349,9 @@ const zeroForm = (op: string, ops: MOperand[]): { op: string; ops: MOperand[] } 
 };
 
 export const render = (code: LInst[], alloc: Map<number, number>): string[] => {
+  if (code[0]?.op === "sleep") {
+    code = [{ op: "j", ops: [num(1)], labels: [] }, ...code];
+  }
   const positions = labelPositions(code);
   return code
     .filter((i) => i.op !== "__end")

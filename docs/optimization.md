@@ -29,7 +29,7 @@ All rules below come from the decompiled game code (`Assets.Scripts.Objects.Elec
    * CFG simplification: unreachable blocks, block merging, parameters with a unique value, jump threading.
    * Constant folding with exact game semantics and algebraic rules, boolean simplifications (`select(c, 1, 0)` → `c`, `select(c, 0, x)` → `and(¬c, x)` with free inversion of comparisons), distribution of operations over `select` with constants.
    * Hysteresis as `select`: `x or (b and y)` with a bool `b` becomes `select(b, y, x)` when `x` implies `y` (comparisons of the same value against constants, e.g. `r < 0.4` implies `r <= 0.9`), and dually `x and (b or y)` becomes `select(b, x, y)` when `y` implies `x`. Saves one line per hysteresis.
-   * Value set analysis (finite sets of up to 12 elements, with widening) for enums, bools and counters.
+   * Value set analysis (finite sets of up to 12 elements, or 32 when folding floor division, with widening) for enums, bools and counters.
    * CSE over the dominator tree, also for device reads, with kill rules for writes and `yield`.
    * Mark-and-sweep DCE, also for dead loop states.
    * Condition splitting: `if a and b` becomes two jumps that can be fused.
@@ -52,9 +52,15 @@ A second layout can move yields ahead of arithmetic to expose repetitions. Loop 
 
 For two comparisons of the same input, the compiler can select the threshold first. A strict comparison can express an inclusive bound by moving the literal one representable double toward the open side. For example, `x <= 0.9` becomes `x < 0.9000000000000001`. The arena tests both boundary values in the simulator.
 
-When the best output exceeds 128 lines, the compiler also tries forming loops before folding constant expressions. This preserves operations such as square roots and trigonometric functions on consecutive indices. It measures both the source yield order and the scheduled order.
+When the best output exceeds 128 lines or a block contains at least three pauses, the compiler also tries forming loops before folding constant expressions. This preserves operations such as square roots and trigonometric functions on consecutive indices. It measures both the source yield order and the scheduled order. Other candidates fold only the stack addresses or preserve repeated sensor reads so each sample has the same instruction sequence. The register allocator also tries to reuse the same register for successive reads of a device property.
 
-See the [assembly size arena](../bench/README.md) for all 62 programs, iteration results and validation details.
+The backend checks every value in a finite progression before combining a derived counter with an immediate divisor or offset. This avoids changing the rounding of a sampled formula. One-based fractional ramps can increment a zero-initialized stack pointer before the body and wrap it after the last sample.
+
+Independent stack reductions can run backwards so adjacent reads become consecutive `pop` instructions. The compiler checks for overlapping writes and dependencies between records before reversing them. For consecutive pin reads it also measures a loop that filters and sums one reading at a time in source order. A filtered average can divide by `max(count, 1)` if every excluded reading contributes zero and the empty case returns zero.
+
+Two comparisons of one reading can become a clamp followed by equality. Strict bounds move inward by one representable value. The compiler also shares common computations across branch arms and removes a redundant modulo when all incoming clock values are already wrapped.
+
+See the [assembly size arena](../bench/README.md) for the 66 programs, ten examples, iteration results and validation details.
 
 ## Test environment
 
@@ -80,7 +86,7 @@ See the [assembly size arena](../bench/README.md) for all 62 programs, iteration
 | solar | 7 | 7 | 7 | 7, proven |
 | sorter | 11 | 7 | 7 | |
 | tankdisplay | 12 | 9 | 9 | |
-| thermostat | 23 | 16 | 16 | |
+| thermostat | 23 | 15 | 16 | |
 | vents | 5 | 5 | 5 | 5, proven |
 | base | | 34 | | |
 
@@ -95,7 +101,7 @@ An IC10 instruction makes at most one device access. Every distinct read and wri
 
 ### Signed states
 
-For three-state enums the compiler also tries encoding the first variant as zero and the others as -1 and 1. When a nested select handles the nonzero states, the compiler checks whether clamping the state to the two candidate values produces the same result for every combination in their finite value sets. This brings the thermostat to 16 lines, matching the hand-written reference.
+For three-state enums the compiler also tries encoding the first variant as zero and the others as -1 and 1. When a nested select handles the nonzero states, the compiler checks whether clamping the state to the two candidate values produces the same result for every combination in their finite value sets. A second candidate handles a signed three-state controller with separate engagement and release thresholds. It uses two comparisons with bounds chosen by the current mode. Let `a` mean the reading is at or above the lower bound and `b` mean it is at or below the upper bound. The next mode is `a - 1` when heating, `a - b` when idle and `1 - b` when cooling. All three are computed by `p = mode != b` and `lerp(a - p, p, mode)` because IC10 clamps the interpolation factor to [0, 1]. Both comparisons are false on a NaN reading, preserving the previous mode. This brings the thermostat to 15 lines, one below the hand-written reference.
 
 ## History
 

@@ -1,3 +1,6 @@
+import { cloneFunc } from "./ir/clone";
+import { streamReductions } from "./opt/reductions";
+import { foldStackAddresses } from "./opt/memory";
 import { generate, type Generated } from "./backend/generate";
 import { formatFunc, instUses, termUses, type Func } from "./ir/ir";
 import { game, hashSource } from "./game";
@@ -44,13 +47,13 @@ const buildUncached = (program: Program, encoding: EnumEncoding | undefined, sea
   optimizeIr(lowered.func);
   let best = beamSearch(lowered.func, { unsafeDevices: lowered.presenceChecked }, search);
   const remaining = () => best.explored < (search.maxExplored ?? Infinity);
-  const measure = (func: Func, mode: "source" | "scheduled" | "identities") => {
+  const measure = (func: Func, mode: "source" | "scheduled" | "identities" | "stream") => {
     if (!remaining()) {
       return;
     }
     ++best.explored;
     try {
-      const result = generate(func, true, mode === "source");
+      const result = generate(func, true, mode === "source", mode === "stream");
       if ((mode === "identities" || result.rolled) && betterResult(result, best.result)) {
         best = { func, result, explored: best.explored };
       }
@@ -60,16 +63,38 @@ const buildUncached = (program: Program, encoding: EnumEncoding | undefined, sea
       }
     }
   };
-  if (remaining() && best.result.lines.length > game.limits.lines) {
+  if (remaining() && [...best.func.blocks.values()].some((b) => b.insts.some((i, n) =>
+    i.k === "load" && b.insts[n + 1]?.k === "load" && b.insts[n + 2]?.k === "load"))) {
+    const streamed = cloneFunc(best.func);
+    if (streamReductions(streamed)) {
+      measure(streamed, "stream");
+    }
+  }
+  const repeatedPauses = [...lowered.func.blocks.values()].some((block) =>
+    block.insts.filter((i) => i.k === "yield" || i.k === "sleep").length >= 3);
+  if (remaining() && (repeatedPauses || best.result.lines.length > game.limits.lines)) {
     const { func } = lowerProgram(program, encoding);
     simplifyCfg(func);
     const hasConstantOps = [...func.blocks.values()].some((block) =>
       block.insts.some((i) => i.k === "op" && i.args.every((o) => o.k === "c")));
     if (hasConstantOps) {
-      commonSubexpressions(func);
+      const original = cloneFunc(func);
+      const shared = commonSubexpressions(func);
       eliminateDeadCode(func);
       measure(func, "source");
       measure(func, "scheduled");
+      if (shared) {
+        eliminateDeadCode(original);
+        measure(original, "source");
+      }
+      if (remaining()) {
+        const indexed = cloneFunc(func);
+        if (foldStackAddresses(indexed)) {
+          eliminateDeadCode(indexed);
+          measure(indexed, "source");
+          measure(indexed, "scheduled");
+        }
+      }
     }
   }
   if (remaining() && best.result.rolled && [...lowered.func.blocks.values()].some((block) =>

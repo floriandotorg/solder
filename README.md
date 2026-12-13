@@ -35,18 +35,17 @@ fn main(mode: Mode = Idle) {
 }
 ```
 
-compiles to 16 lines of IC10. The compiler chooses `Idle=0`, `Heating=-1` and `Cooling=1`. It keeps the mode in `sp`, which starts at zero. A single `clamp` keeps an active mode or returns it to idle when the room reaches the target.
+compiles to 15 lines of IC10. The compiler chooses `Idle=0`, `Heating=-1` and `Cooling=1`. It keeps the mode in `sp`, which starts at zero. Idle mode tests the edges of the temperature band. Both active modes test the target temperature. The final `lerp` selects the next mode using the sign of the current mode.
 
 ```
-l r4 d0 Temperature
-sge r1 r4 293.15
-select r1 r1 0 -1
-sgt r2 r4 293.15
-slt r3 r4 290.15
-sgt r4 r4 296.15
-select r3 r3 -1 r4
-clamp r1 sp r1 r2
-select sp sp r1 r3
+l r2 d0 Temperature
+select r1 sp 293.15 290.15
+select r3 sp 293.15 296.15
+sge r1 r2 r1
+sle r2 r2 r3
+sne r2 sp r2
+sub r1 r1 r2
+lerp sp r1 r2 sp
 seq r1 sp -1
 s d1 On r1
 s d2 On sp
@@ -73,6 +72,8 @@ Prefab and name hashes appear as `HASH("StructureWallLight")` rather than as lon
 Paste the output into the IC editor exactly as it is: jump targets are absolute line numbers, and extra lines in front would shift them. A negative jump target like `j -3` is intentional (pause until the next tick, then continue at line 3).
 
 CLI options: `--stats` (lines, characters, search statistics), `--effort <n>` (number of enum encodings to try, default 120; the search is deterministic), `--fast` (faster, narrower search), `--ir` (print the optimized IR), `--O0` (no optimization). The compiler warns when a program exceeds the game's limits (128 lines, 90 characters per line, 4096 characters in total).
+
+Run `bun run arena --history /tmp/solder-arena` before and after a compiler change to compare validated assembly line counts. Add `--examples` for the separate example suite or `--sweep` to try two more search widths. The [arena guide](bench/README.md) records the savings from each iteration.
 
 ## Language
 

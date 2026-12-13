@@ -1,5 +1,5 @@
 import { pureOps } from "../ic10/semantics";
-import { devKey, operandKey, predecessors, vref, type BatchRef, type Func, type Inst, type Operand } from "../ir/ir";
+import { devKey, operandKey, predecessors, sameOperand, vref, type BatchRef, type Func, type Inst, type Operand } from "../ir/ir";
 import { dominators } from "./dominators";
 import { substitute } from "./util";
 
@@ -64,6 +64,21 @@ export const commonSubexpressions = (func: Func): boolean => {
   let changed = false;
   const walk = (blockId: number, pure: Map<string, number>, inheritedLoads: LoadEntry[]): void => {
     const block = func.block(blockId);
+    const { term } = block;
+    if (term.k === "branch" && term.then.block !== term.else.block && !term.then.args.length && !term.else.args.length
+      && preds.get(term.then.block)?.length === 1 && preds.get(term.else.block)?.length === 1) {
+      const left = func.block(term.then.block);
+      const right = func.block(term.else.block);
+      const first = left.insts[0];
+      const other = right.insts[0];
+      if (left !== block && right !== block && left.id !== func.entry && right.id !== func.entry
+        && first?.k === "op" && other?.k === "op" && first.op === other.op
+        && first.args.every((o, n) => other.args[n] && sameOperand(o, other.args[n]))) {
+        block.insts.push(first);
+        left.insts.shift();
+        changed = true;
+      }
+    }
     const scope = new Map(pure);
     let loads = inheritedLoads;
     const resolve = (o: Operand): Operand => (o.k === "v" ? (replacements.get(o.id) ?? o) : o);

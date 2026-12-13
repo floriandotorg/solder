@@ -110,7 +110,7 @@ export const interference = (func: MFunc, live: Liveness): Interference => {
 
 export type Allocation = Map<number, number>;
 
-export const allocateRegisters = (func: MFunc, preferZero: Set<number> = new Set(), alignRepeated = false): Allocation => {
+export const allocateRegisters = (func: MFunc, preferZero: Set<number> = new Set(), alignRepeated = false, inOrder = false): Allocation => {
   const live = liveness(func);
   const graph = interference(func, live);
   const parent = new Map<number, number>();
@@ -154,7 +154,19 @@ export const allocateRegisters = (func: MFunc, preferZero: Set<number> = new Set
     }
   }
   const roots = [...new Set([...graph.keys()].map(find))];
-  roots.sort((x, y) => neighbors(y).size - neighbors(x).size);
+  if (inOrder) {
+    const rank = new Map<number, number>();
+    for (const block of func.blocks.values()) {
+      for (const inst of block.insts) {
+        if (inst.op !== "move" && inst.def !== undefined && !rank.has(find(inst.def))) {
+          rank.set(find(inst.def), rank.size);
+        }
+      }
+    }
+    roots.sort((x, y) => (rank.get(x) ?? rank.size) - (rank.get(y) ?? rank.size));
+  } else {
+    roots.sort((x, y) => neighbors(y).size - neighbors(x).size);
+  }
   const color = new Map<number, number>();
   const zeroPreferred = roots.find((r) => [...(merged.get(r) ?? [r])].some((m) => preferZero.has(m)));
   const order = zeroPreferred === undefined ? roots : [zeroPreferred, ...roots.filter((r) => r !== zeroPreferred)];
@@ -167,16 +179,16 @@ export const allocateRegisters = (func: MFunc, preferZero: Set<number> = new Set
     }
     color.set(root, choice);
   }
-  if (alignRepeated) {
+  if (alignRepeated && !inOrder) {
     for (const block of func.blocks.values()) {
       const previous = new Map<string, number>();
       for (const inst of block.insts) {
-        if (inst.def === undefined || !inst.ops.slice(1).some((o) => o.k === "r")) {
+        if (inst.def === undefined || (inst.op !== "l" && !inst.ops.slice(1).some((o) => o.k === "r"))) {
           continue;
         }
         const root = find(inst.def);
         const inputs = inst.ops.slice(1).map((o) => o.k === "r" ? color.get(find(o.id)) : o.k);
-        const key = `${inst.op}/${inputs.join("/")}`;
+        const key = inst.op === "l" ? JSON.stringify(inst.ops.slice(1)) : `${inst.op}/${inputs.join("/")}`;
         const earlier = previous.get(key);
         previous.set(key, root);
         const preferred = earlier === undefined ? undefined : color.get(earlier);

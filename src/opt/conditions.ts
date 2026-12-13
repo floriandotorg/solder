@@ -223,11 +223,13 @@ const deriveFacts = (facts: Facts, cond: Operand, value: boolean, defs: Defs, bo
   }
 };
 
-const localOnly = (block: Block, counts: Map<number, number>): boolean => {
+const localOnly = (block: Block, counts: Map<number, number>, exclusive?: Block): boolean => {
   const internal = new Map<number, number>();
-  for (const o of [...block.insts.flatMap(instUses), ...termUses(block.term)]) {
-    if (o.k === "v") {
-      internal.set(o.id, (internal.get(o.id) ?? 0) + 1);
+  for (const owner of exclusive ? [block, exclusive] : [block]) {
+    for (const o of [...owner.insts.flatMap(instUses), ...termUses(owner.term)]) {
+      if (o.k === "v") {
+        internal.set(o.id, (internal.get(o.id) ?? 0) + 1);
+      }
     }
   }
   const local = (id: number): boolean => (counts.get(id) ?? 0) === (internal.get(id) ?? 0);
@@ -324,14 +326,18 @@ export const threadKnownBranches = (func: Func, bools: Set<number>): boolean => 
           }
         }
       });
-      if (!localOnly(target, counts)) {
-        continue;
-      }
       const known = evalCond(local, tt.cond, defs);
       if (known === undefined) {
         continue;
       }
       const chosen = known ? tt.then : tt.else;
+      const other = known ? tt.else : tt.then;
+      const incoming = preds.get(other.block);
+      const exclusive = other.block !== chosen.block && other.block !== func.entry && incoming?.length === 1 && incoming[0] === target.id
+        ? func.block(other.block) : undefined;
+      if (!localOnly(target, counts, exclusive)) {
+        continue;
+      }
       if (chosen.args.some((o) => o.k === "v" && defs.get(o.id)?.block === target)) {
         continue;
       }
@@ -441,6 +447,69 @@ export const carryComparison = (func: Func): boolean => {
       test.args = [vref(param)];
       return true;
     }
+  }
+  return false;
+};
+
+export const mergeSignedThresholds = (func: Func): boolean => {
+  const counts = useCounts(func);
+  const comparison = (edge: Edge, op: string) => {
+    const block = func.block(edge.block);
+    const test = block.insts[0];
+    const branch = block.term;
+    if (block.params.length || block.insts.length !== 1 || test?.k !== "op" || test.op !== op
+      || branch.k !== "branch" || branch.cond.k !== "v" || branch.cond.id !== test.dst || counts.get(test.dst) !== 1) {
+      return undefined;
+    }
+    const [value, bound] = test.args;
+    if (value?.k !== "v" || bound?.k !== "c" || !Number.isFinite(bound.v)) {
+      return undefined;
+    }
+    return { value, bound, ...branch };
+  };
+  for (const block of func.blocks.values()) {
+    const branch = block.term;
+    if (branch.k !== "branch" || branch.cond.k !== "v") {
+      continue;
+    }
+    const state = branch.cond;
+    const active = comparison(branch.then, "seq");
+    const cold = comparison(branch.else, "slt");
+    if (active?.value.id !== state.id || active.bound.v !== -1 || !cold) {
+      continue;
+    }
+    const hot = comparison(cold.else, "sgt");
+    const warm = comparison(active.then, "sge");
+    const cool = comparison(active.else, "sle");
+    if (!hot || !warm || !cool || cold.bound.v > hot.bound.v
+      || [hot, warm, cool].some((test) => test.value.id !== cold.value.id)) {
+      continue;
+    }
+    const join = cold.then.block;
+    const returns = (edge: Edge, value: number) => edge.block === join && edge.args.length === 1
+      && edge.args[0]?.k === "c" && edge.args[0].v === value;
+    if (!returns(cold.then, -1) || !returns(hot.then, 1) || !returns(hot.else, 0)
+      || !returns(warm.then, 0) || !returns(warm.else, -1) || !returns(cool.then, 0) || !returns(cool.else, 1)) {
+      continue;
+    }
+    const domain = valueSets(func).get(state.id);
+    if (!domain?.size || [...domain].some((v) => ![-1, 0, 1].includes(v))) {
+      continue;
+    }
+    const emit = (op: string, ...args: Operand[]) => {
+      const dst = func.newVar();
+      block.insts.push({ k: "op", op, dst, args });
+      return vref(dst);
+    };
+    const lower = emit("select", state, warm.bound, cold.bound);
+    const upper = emit("select", state, cool.bound, hot.bound);
+    const above = emit("sge", cold.value, lower);
+    const below = emit("sle", cold.value, upper);
+    const positive = emit("sne", state, below);
+    const nonpositive = emit("sub", above, positive);
+    const next = emit("lerp", nonpositive, positive, state);
+    block.term = { k: "jump", edge: { block: join, args: [next] } };
+    return true;
   }
   return false;
 };

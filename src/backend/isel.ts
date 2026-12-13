@@ -199,7 +199,7 @@ const adjacent = (value: number, increase: boolean): number => {
 };
 
 const selectThresholds = (instructions: Inst[], uses: Map<number, number>): Inst[] => {
-  if (!instructions.some((i) => i.k === "op" && i.op === "select")) {
+  if (!instructions.some((i) => i.k === "op" && (i.op === "select" || i.op === "and"))) {
     return instructions;
   }
   const defs = new Map<number, Inst>();
@@ -209,10 +209,23 @@ const selectThresholds = (instructions: Inst[], uses: Map<number, number>): Inst
     if (inst.k === "op") {
       defs.set(inst.dst, inst);
     }
-    if (inst.k === "op" && inst.op === "select") {
-      const [flag, a, b] = inst.args;
+    if (inst.k === "op" && (inst.op === "select" || inst.op === "and")) {
+      const [a, b] = inst.args.slice(-2);
       const left = comparison(a?.k === "v" && uses.get(a.id) === 1 ? defs.get(a.id) : undefined);
       const right = comparison(b?.k === "v" && uses.get(b.id) === 1 ? defs.get(b.id) : undefined);
+      if (inst.op === "and" && left && right && left.x.id === right.x.id && left.below !== right.below) {
+        const [low, high] = left.below ? [right, left] : [left, right];
+        const lo = low.strict ? adjacent(low.limit, true) : low.limit;
+        const hi = high.strict ? adjacent(high.limit, false) : high.limit;
+        if (lo <= hi && !(low.strict && low.limit === 0) && !(high.strict && high.limit === 0)) {
+          removed.add(left.inst);
+          removed.add(right.inst);
+          result.push({ ...inst, op: "clamp", dst: left.inst.dst, args: [left.x, konst(lo), konst(hi)] });
+          result.push({ ...inst, op: "seq", args: [left.x, vref(left.inst.dst)] });
+          continue;
+        }
+      }
+      const flag = inst.op === "select" ? inst.args[0] : undefined;
       if (flag && left && right && left.x.id === right.x.id && left.below === right.below
         && (left.strict === right.strict || left.limit !== 0 || right.limit !== 0)) {
         const strict = left.limit === 0 ? left.strict : right.strict;

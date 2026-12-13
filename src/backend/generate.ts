@@ -65,7 +65,7 @@ const zeroInitVariants = (mfunc: MFunc, alloc: Map<number, number>): [MFunc, Map
   return result;
 };
 
-export const generate = (func: Func, optimize = true, preserveYieldOrder = false): Generated => {
+export const generate = (func: Func, optimize = true, preserveYieldOrder = false, inOrder = false): Generated => {
   const mfunc = selectInstructions(func, optimize);
   if (!preserveYieldOrder) {
     sinkMachineYields(mfunc);
@@ -76,7 +76,7 @@ export const generate = (func: Func, optimize = true, preserveYieldOrder = false
       mfunc.blocks.delete(id);
     }
   }
-  const alloc = allocateRegisters(mfunc, new Set(), optimize);
+  const alloc = allocateRegisters(mfunc, new Set(), optimize, inOrder);
   removeSelfMoves(mfunc, alloc);
   let best: Generated | undefined;
   const variants: [MFunc, Map<number, number>][] = [[mfunc, alloc], ...zeroInitVariants(mfunc, alloc)];

@@ -9,7 +9,7 @@ export class IrInterpreter {
   private readonly values = new Map<number, number>();
   private readonly runner: Generator<void, void, void>;
   halted = false;
-  sleeping = false;
+  sleepRemaining: number | undefined;
   error: string | undefined;
   private gameTime = 0;
 
@@ -162,12 +162,12 @@ export class IrInterpreter {
         return;
       case "sleep": {
         let remaining = this.value(inst.seconds);
-        this.sleeping = true;
         do {
+          this.sleepRemaining = remaining;
           yield;
           remaining -= this.tickSeconds;
         } while (remaining >= 0);
-        this.sleeping = false;
+        this.sleepRemaining = undefined;
         return;
       }
     }

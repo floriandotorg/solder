@@ -1,0 +1,15 @@
+device pump: VolumePump at d0
+device tank: GasSensor at d1
+device stop: LogicDial at d2
+
+fn main() {
+  range(1, 17).forEach(fn(n, index) => {
+    pump.Setting <- sqrt(n) * 5
+    pump.On <- tank.Pressure < stop.Setting
+    yield
+    self.mem(index) <- tank.Pressure
+  })
+  pump.On <- false
+  sleep 10
+  main()
+}

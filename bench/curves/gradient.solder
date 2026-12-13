@@ -1,0 +1,16 @@
+device room: GasSensor at d0
+device dial: LogicDial at d1
+device heater: WallHeater at d2
+device display: ConsoleLED5 at d3
+
+fn main() {
+  let initial = room.Temperature
+  let target = dial.Setting
+  range(1, 16).forEach(fn(n) => {
+    let setpoint = lerp(initial, target, n / 15)
+    heater.On <- room.Temperature < setpoint
+    display.Setting <- setpoint
+    sleep 5
+  })
+  main()
+}

@@ -1,41 +1,29 @@
-move r1 0
-move r0 0
-l r5 d0 Pressure
-l r4 d1 Pressure
-l r3 d2 Pressure
-sgt r6 r5 1
-slt r7 r5 1000
-and r7 r6 r7
-sgt r6 r4 1
-slt r8 r4 1000
-and r8 r6 r8
-sgt r6 r3 1
-slt r9 r3 1000
-and r9 r6 r9
-add r6 r7 r8
-add r6 r6 r9
-select r5 r7 r5 0
-select r4 r8 r4 0
-select r3 r9 r3 0
-add r4 r5 r4
-add r3 r4 r3
-div r3 r3 r6
-bgtz r6 24
-move r3 0
-add r4 sp r1
-add r4 r4 r0
-add r4 r4 r3
-div r4 r4 4
-s d3 Setting r4
-sgt sp sp 50
-sgt r4 r1 50
-and sp sp r4
-sgt r4 r0 50
-and sp sp r4
-sgt r4 r3 50
-and sp sp r4
-sb HASH("StructureActiveVent") On sp
-move sp r1
-move r1 r0
-move r0 r3
+move r6 0
+move r4 0
+mul r0 0 -1
+mul r1 0 -1
+move r5 0
+l r2 dr5 Pressure
+clamp r3 r2 1.0000000000000002 999.9999999999999
+seq r3 r2 r3
+add r0 r0 r3
+select r2 r3 r2 0
+add r1 r1 r2
+add r5 r5 1
+blt r5 3 5
+max r0 r0 1
+div r0 r1 r0
+add r1 sp r6
+add r1 r1 r4
+add r1 r1 r0
+div r1 r1 4
+s d3 Setting r1
+min r1 sp r6
+min r1 r1 r4
+min r1 r1 r0
+sgt r1 r1 50
+sb HASH("StructureActiveVent") On r1
+move sp r6
+move r6 r4
+move r4 r0
 j -2

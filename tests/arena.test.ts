@@ -518,3 +518,211 @@ test("signed controller states can clamp the active state between the two possib
   expect(differentialTest(source, code, 1200, 315, true)).toBeUndefined();
   expect(lines).toBeLessThanOrEqual(16);
 });
+
+test("contiguous low masks after a constant shift use a single field extraction", () => {
+  const source = readFileSync("bench/workloads/unpack.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(11);
+  expect(code).toContain("ext ");
+  expect(differentialTest(source, code, 300, 749, true)).toBeUndefined();
+  for (const [shift, mask] of [[4, 15], [52, 1], [52, 3], [3, 5], [63, 1]]) {
+    const sample = source.replace(">> bit) & 1", `>> ${shift}) & ${mask}`);
+    expect(differentialTest(sample, compile(sample).code, 100, 92, true)).toBeUndefined();
+  }
+});
+
+test("arena catches a wrong sleep duration before the validation window ends", () => {
+  const source = "fn main() { yield sleep 1000 main() }";
+  expect(differentialTest(source, "yield\nsleep 999\nj 0", 2, 123, true)?.tick).toBe(2);
+  expect(differentialTest(source, compile(source).code, 5, 123, true)).toBeUndefined();
+});
+
+test("an initial sleep can pause before any other work", () => {
+  const source = "fn main() { sleep 1 self.mem(0) <- 42 main() }";
+  expect(differentialTest(source, compile(source).code, 10, 123, true)).toBeUndefined();
+});
+
+test("floor division can shift a bounded counter but preserves fractional inputs", () => {
+  const source = readFileSync("bench/controllers/downsample.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(20);
+  expect(code).toContain("sra ");
+  expect(differentialTest(source, code, 120, 918, true)).toBeUndefined();
+  const varying = source.replace("self.mem(24 + floor(n / 2))", "floor(sensor.Temperature / 2)");
+  expect(compile(varying).code).toContain("floor ");
+  expect(differentialTest(varying, compile(varying).code, 120, 918, true)).toBeUndefined();
+});
+
+test("single bits stay boolean through distinct stack slots until an alias intervenes", () => {
+  const source = benchmark("unpack");
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(10);
+  expect(code).not.toContain("seq ");
+  expect(differentialTest(source, code, 120, 194, true)).toBeUndefined();
+  const alias = source.replace("light.On <-", "self.mem(clamp(round(input.Setting), 3, 5)) <- 2\n  light.On <-");
+  expect(differentialTest(alias, compile(alias).code, 120, 194, true)).toBeUndefined();
+});
+
+test("one-based fractional ramps increment before use and wrap after the last sample", () => {
+  for (const [name, limit] of [["mixing", 8], ["oxygen", 9]] as const) {
+    const source = sequence(name);
+    const { code, lines } = compile(source);
+    expect(lines).toBeLessThanOrEqual(limit);
+    expect(code).toStartWith("add sp sp ");
+    expect(differentialTest(source, code, 120, 795, true)).toBeUndefined();
+  }
+  const offset = sequence("mixing").replace("n + 1", "n + 2");
+  expect(differentialTest(offset, compile(offset).code, 120, 795, true)).toBeUndefined();
+});
+
+test("independent reductions can pop an entire record in reverse", () => {
+  const source = readFileSync("bench/controllers/downsample.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(19);
+  expect(code.match(/^pop /gm)).toHaveLength(2);
+  expect(differentialTest(source, code, 120, 738, true)).toBeUndefined();
+  for (const variant of [
+    source.replace("(a + b)", "(a - b)"),
+    source.replace("24 + i", "3 + i"),
+    source.replace("24 + i", "i").replace("2 * i + 1", "2 * i + 2"),
+  ]) {
+    expect(differentialTest(variant, compile(variant).code, 120, 821, true)).toBeUndefined();
+  }
+});
+
+test("signed hysteresis preserves all three modes on missing or extreme readings", () => {
+  const source = readFileSync("bench/programs/thermostat.solder", "utf8");
+  const { code, lines } = compile(source);
+  const temperature = game.logicTypes.Temperature;
+  const on = game.logicTypes.On;
+  if (temperature === undefined || on === undefined) {
+    throw new Error("Missing device properties");
+  }
+  for (const start of [280, 293.15, 310]) {
+    for (const value of [-Infinity, 290.15, 293.15, 296.15, Infinity, NaN]) {
+      const room = makeDevice("StructureGasSensor");
+      const heater = makeDevice("StructureWallHeater");
+      const cooler = makeDevice("StructureWallCooler");
+      const machine = new Ic10Machine(code, new World([room, heater, cooler], [], makeDevice("StructureCircuitHousing")));
+      for (const reading of [start, value]) {
+        room.values.set(temperature, reading);
+        machine.tick();
+        expect(machine.error).toBeUndefined();
+      }
+      const heat = start === 280 ? !(value >= 293.15) : start === 293.15 && value < 290.15;
+      const cool = start === 310 ? !(value <= 293.15) : start === 293.15 && value > 296.15;
+      expect(heater.values.get(on)).toBe(Number(heat));
+      expect(cooler.values.get(on)).toBe(Number(cool));
+    }
+  }
+  expect(lines).toBeLessThanOrEqual(15);
+});
+
+test("arena supplies devices declared by reference ID and observes their writes", () => {
+  const source = "device remote: LogicMemory id 4242\nfn main() { remote.Setting <- 17 }";
+  expect(differentialTest(source, compile(source).code, 1, 123, true)).toBeUndefined();
+  expect(differentialTest(source, "sd 4242 Setting 16", 1, 123, true)?.tick).toBe(1);
+});
+
+test("arena varies sorter classes and housing input controls", () => {
+  const sorter = readFileSync("examples/sortclass.solder", "utf8");
+  expect(differentialTest(sorter, "s d0 Output 0\nyield\nj 0", 120, 728, true)).toBeDefined();
+  const housing = "fn main() { self.mem(0) <- self.Setting yield main() }";
+  expect(differentialTest(housing, "put db 0 0\nyield\nj 0", 120, 231, true)).toBeDefined();
+});
+
+test("all readings above a common threshold need only one comparison", () => {
+  const source = readFileSync("examples/arrays.solder", "utf8");
+  for (const op of [">", ">=", "<", "<="]) {
+    const sample = source.replace("p > 50", `p ${op} 50`);
+    const { code, lines } = compile(sample);
+    expect(lines).toBeLessThanOrEqual(38);
+    expect(code.match(/ 50$/gm)).toHaveLength(1);
+    expect(differentialTest(sample, code, 120, 194, true)).toBeUndefined();
+  }
+});
+
+test("filtering and summing consecutive pin readings share one loop", () => {
+  const source = readFileSync("examples/arrays.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(31);
+  expect(code).toMatch(/l r\d+ dr\d+ Pressure/);
+  expect(differentialTest(source, code, 600, 538, true)).toBeUndefined();
+  const extra = source.replace("display.Setting <- next.average()", "display.Setting <- next.average() - a.Pressure");
+  expect(differentialTest(extra, compile(extra).code, 600, 137, true)).toBeUndefined();
+});
+
+test("an empty filtered average can divide by one only with a zero fallback", () => {
+  const source = readFileSync("examples/arrays.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(30);
+  expect(code).toMatch(/max r\d+ r\d+ 1/);
+  for (const fallback of [0, 7]) {
+    const sample = source.replace("p > 1", "p > 2000").replace("else { 0 }", `else { ${fallback} }`);
+    expect(differentialTest(sample, compile(sample).code, 120, 71, true)).toBeUndefined();
+  }
+});
+
+test("struct transitions share the increment, the reset condition and the inverted counter comparison", () => {
+  const source = readFileSync("examples/structs.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(code.match(/^add /gm)).toHaveLength(1);
+  expect(lines).toBeLessThanOrEqual(21);
+  for (const seed of [855, 344, 248]) {
+    expect(differentialTest(source, code, 1200, seed, true)).toBeUndefined();
+  }
+}, 20000);
+
+test("a wrapped clock needs only one modulo when every incoming value is in range", () => {
+  const source = readFileSync("examples/library.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(code.match(/^mod /gm)).toHaveLength(1);
+  expect(lines).toBeLessThanOrEqual(20);
+  expect(differentialTest(source, code, 3700, 781, true)).toBeUndefined();
+  for (const sample of [
+    source.replace("tick: num = 0", "tick: num = 1800"),
+    source.replace("tick: num = 0", "tick: num = -1"),
+    source.replace("% 1800", "% 2000"),
+    source.replace("tick + 1", "tick - 0.00000000000001"),
+  ]) {
+    expect(differentialTest(sample, compile(sample).code, 2100, 781, true)).toBeUndefined();
+  }
+});
+
+test("arena samples both occupied and empty slots", () => {
+  const source = "device sorter: Sorter at d0\nfn main() { sorter.Output <- if sorter.slot(0).Occupied { 1 } else { 0 } yield main() }";
+  for (const value of [0, 1]) {
+    expect(differentialTest(source, `s d0 Output ${value}\nyield\nj 0`, 80, 872, true)).toBeDefined();
+  }
+});
+
+test("two-sided range tests compare with the clamped reading", () => {
+  const temperature = game.logicTypes.Temperature;
+  const on = game.logicTypes.On;
+  if (temperature === undefined || on === undefined) {
+    throw new Error("Missing range test properties");
+  }
+  for (const lower of [">", ">="]) {
+    for (const upper of ["<", "<="]) {
+      const source = `device a: GasSensor at d0
+device b: WallHeater at d1
+fn main() {
+  let x = a.Temperature
+  b.On <- x ${lower} 50 and x ${upper} 130
+  yield
+  main()
+}`;
+      const { code, lines } = compile(source);
+      expect(lines).toBeLessThanOrEqual(6);
+      const sensor = makeDevice("StructureGasSensor");
+      const heater = makeDevice("StructureWallHeater");
+      const machine = new Ic10Machine(code, new World([sensor, heater], [], makeDevice("StructureCircuitHousing")));
+      for (const x of [-Infinity, 49.99999999999999, 50, 50.00000000000001, 100, 129.99999999999997, 130, 130.00000000000003, Infinity, NaN]) {
+        sensor.values.set(temperature, x);
+        machine.tick();
+        expect(machine.error).toBeUndefined();
+        expect(heater.values.get(on)).toBe(Number((lower === ">" ? x > 50 : x >= 50) && (upper === "<" ? x < 130 : x <= 130)));
+      }
+    }
+  }
+});

@@ -53,16 +53,26 @@ const randomValue = (rng: Rng, constants: number[]): number => {
 
 type Setup = { worlds: [World, World]; inputs: { pairs: [SimDevice, SimDevice][] } };
 
-const buildWorlds = (devices: DeviceVal[], rng: Rng): Setup => {
+const buildWorlds = (devices: DeviceVal[]): Setup => {
   const make = (): { world: World; devices: SimDevice[] } => {
     const pins: (SimDevice | undefined)[] = [];
     const network: SimDevice[] = [];
     const housing = makeDevice("StructureCircuitHousing");
     const all: SimDevice[] = [housing];
+    const reserved = new Set(devices.flatMap(({ binding }) =>
+      binding.k === "ref" && binding.id.k === "c" ? [Math.trunc(binding.id.v)] : []));
+    const referenced = new Set<SimDevice>();
+    let nextId = 1000;
     for (const d of devices) {
       if (d.binding.k === "pin") {
         const device = makeDevice(d.info.prefab);
         pins[d.binding.pin] = device;
+        all.push(device);
+      } else if (d.binding.k === "ref" && d.binding.id.k === "c") {
+        const device = makeDevice(d.info.prefab);
+        device.referenceId = Math.trunc(d.binding.id.v);
+        referenced.add(device);
+        network.push(device);
         all.push(device);
       } else if (d.binding.k === "batch") {
         for (let n = 0; n < 3; ++n) {
@@ -72,17 +82,19 @@ const buildWorlds = (devices: DeviceVal[], rng: Rng): Setup => {
         }
       }
     }
+    for (const device of all) {
+      if (referenced.has(device)) {
+        continue;
+      }
+      while (reserved.has(++nextId)) {
+        continue;
+      }
+      device.referenceId = nextId;
+    }
     return { world: new World(pins, network, housing), devices: all };
   };
   const a = make();
   const b = make();
-  b.devices.forEach((d, n) => {
-    const twin = a.devices[n];
-    if (twin) {
-      d.referenceId = twin.referenceId;
-    }
-  });
-  void rng;
   return { worlds: [a.world, b.world], inputs: { pairs: a.devices.map((d, n): [SimDevice, SimDevice] => [d, b.devices[n] ?? d]) } };
 };
 
@@ -110,6 +122,8 @@ const randomizeInputs = (pairs: [SimDevice, SimDevice][], rng: Rng, constants: n
   }
 };
 
+const sortingClasses = Object.values(game.enums.SortingClass ?? {});
+
 const randomizeControls = (pairs: Setup["inputs"]["pairs"], rng: Rng, constants: number[], hashes: number[]): void => {
   for (const [a, b] of pairs) {
     for (const name of ["Open", "Setting"]) {
@@ -119,6 +133,18 @@ const randomizeControls = (pairs: Setup["inputs"]["pairs"], rng: Rng, constants:
         a.values.set(id, value);
         b.values.set(id, value);
       }
+    }
+    const occupied = game.logicSlotTypes.Occupied;
+    if (occupied !== undefined && a.slots[0] && b.slots[0]) {
+      const value = Math.round(rng());
+      a.slots[0].set(occupied, value);
+      b.slots[0].set(occupied, value);
+    }
+    const sorting = game.logicSlotTypes.SortingClass;
+    if (sorting !== undefined && a.slots[0] && b.slots[0] && sortingClasses.length) {
+      const value = pick(rng, sortingClasses) ?? 0;
+      a.slots[0].set(sorting, value);
+      b.slots[0].set(sorting, value);
     }
     const id = game.logicSlotTypes.OccupantHash;
     if (id !== undefined && hashes.length && a.slots[0] && b.slots[0]) {
@@ -147,9 +173,13 @@ export const differentialTest = (source: string, code: string, ticks: number, se
   simplifyCfg(lowered.func);
   const rng = seededRng(seed);
   const constants = programConstants(lowered.func);
-  const setup = buildWorlds(lowered.devices, rng);
+  const setup = buildWorlds(lowered.devices);
   const [reference, target] = setup.worlds;
   const blocks = [...lowered.func.blocks.values()];
+  const setting = game.logicTypes.Setting;
+  const housingInput = setting !== undefined && blocks.some((block) => block.insts.some((i) =>
+    i.k === "load" && i.dev.k === "self" && i.prop.k === "c" && i.prop.v === setting))
+    && !blocks.some((block) => block.insts.some((i) => i.k === "store" && i.dev.k === "self" && i.prop.k === "c" && i.prop.v === setting));
   const continuous = !blocks.some((b) => b.term.k === "halt");
   const hashes = blocks.flatMap((block) =>
     [...block.insts.flatMap(instUses), ...termUses(block.term)].flatMap((o) => o.k === "c" && Math.abs(o.v) >= 1e7 ? [o.v] : []),
@@ -172,9 +202,15 @@ export const differentialTest = (source: string, code: string, ticks: number, se
     randomizeInputs(setup.inputs.pairs, rng, constants);
     if (arena) {
       randomizeControls(setup.inputs.pairs, rng, constants, hashes);
+      if (housingInput && setting !== undefined) {
+        const value = randomValue(rng, constants);
+        reference.housing.values.set(setting, value);
+        target.housing.values.set(setting, value);
+      }
     }
     reference.tick = tick;
     interpreter.tick();
+    const alreadyHalted = machine.halted;
     machine.tick();
     for (let n = 0; n < reference.stack.length; ++n) {
       if (!Object.is(reference.stack[n], target.stack[n])) {
@@ -184,9 +220,10 @@ export const differentialTest = (source: string, code: string, ticks: number, se
     if (arena && (interpreter.error || machine.error)) {
       return { tick, expected: "successful execution", actual: interpreter.error ?? machine.error?.kind ?? "" };
     }
-    const sleeping = !Number.isNaN(machine.sleepRemaining);
-    if (arena && interpreter.sleeping !== sleeping) {
-      return { tick, expected: interpreter.sleeping ? "sleep" : "awake", actual: sleeping ? "sleep" : "awake" };
+    const remaining = Number.isNaN(machine.sleepRemaining) ? undefined : machine.sleepRemaining;
+    if (arena && interpreter.sleepRemaining !== remaining) {
+      const state = (seconds: number | undefined) => seconds === undefined ? "awake" : `sleep ${seconds}`;
+      return { tick, expected: state(interpreter.sleepRemaining), actual: state(remaining) };
     }
     if (arena && machine.exhaustedBudget) {
       return { tick, expected: "explicit pause or halt", actual: "instruction budget exhausted" };
@@ -194,7 +231,7 @@ export const differentialTest = (source: string, code: string, ticks: number, se
     if (arena && interpreter.halted && !machine.halted) {
       return { tick, expected: "halted", actual: "running" };
     }
-    if (arena && continuous && machine.halted) {
+    if (arena && !interpreter.halted && machine.halted && (continuous || alreadyHalted)) {
       return { tick, expected: "running", actual: "halted" };
     }
     if (arena) {
@@ -223,7 +260,7 @@ export const differentialIr = (source: string, candidate: Func, ticks: number, s
   simplifyCfg(lowered.func);
   const rng = seededRng(seed);
   const constants = programConstants(lowered.func);
-  const setup = buildWorlds(lowered.devices, rng);
+  const setup = buildWorlds(lowered.devices);
   const [reference, target] = setup.worlds;
   const a = new IrInterpreter(lowered.func, reference);
   const b = new IrInterpreter(candidate, target);

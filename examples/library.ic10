@@ -3,8 +3,7 @@ l r2 d0 Temperature
 select sp sp 298.15000000000003 293.15
 slt sp r2 sp
 s d1 On sp
-mod r3 r0 1800
-slt r3 r3 1200
+slt r3 r0 1200
 sb HASH("StructureGrowLight") On r3
 sub r2 r2 273.15
 s d2 Setting r2
@@ -13,7 +12,7 @@ slt r3 r2 0.5
 slt r4 r2 0.75
 select r4 r4 5 2
 select r3 r3 3 r4
-bge r2 0.25 17
+bge r2 0.25 16
 move r3 4
 s d2 Color r3
 add r0 r0 1

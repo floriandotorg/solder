@@ -1,0 +1,16 @@
+device sun: DaylightSensor at d0
+devices panels: SolarPanel
+device gauge: ConsoleLED5 at d1
+
+fn main() {
+  range(12).forEach(fn(n) => {
+    let angle = sun.Vertical + 8 * sin(n / 2)
+    panels.Vertical <- clamp(angle, 0, 90)
+    yield
+    let power = panels.Charge.sum
+    self.mem(n) <- power
+    gauge.Setting <- power
+    yield
+  })
+  main()
+}
