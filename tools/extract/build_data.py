@@ -28,7 +28,7 @@ descriptions = {}
 for match in re.finditer(r"<RecordThing>\s*<Key>(\w+)</Key>\s*<Value>(.*?)</Value>(?:\s*<Description>(.*?)</Description>)?", english, re.S):
     display_names[match.group(1)] = strip_markup(match.group(2))
     if match.group(3):
-        descriptions[match.group(1)] = strip_markup(match.group(3))[:240].strip()
+        descriptions[match.group(1)] = strip_markup(match.group(3))
 
 logic_descriptions = {}
 for match in re.finditer(r"<Key>LogicType(\w+)</Key>\s*<Value>(.*?)</Value>", english, re.S):

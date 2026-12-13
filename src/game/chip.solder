@@ -24,11 +24,13 @@ const REGISTERS = 18
 /// Values in the stack of a chip.
 const STACK_SIZE = 512
 
-/// The properties of a device that IC10 reads with `l` and writes with `s`, with the ids the game uses for them.
+/// The properties of a device that IC10 reads with `l` and writes with `s`, with the ids the game
+/// uses for them.
 enum LogicType {
   /// No description
   None = 0,
-  /// Can be read to return if the device is correctly powered or not, set via the power system, return 1 if powered and 0 if not
+  /// Can be read to return if the device is correctly powered or not, set via the power system,
+  /// return 1 if powered and 0 if not
   Power = 1,
   /// 1 if device is open, otherwise 0
   Open = 2,
@@ -40,13 +42,16 @@ enum LogicType {
   Pressure = 5,
   /// The current temperature reading of the device
   Temperature = 6,
-  /// Setting for external pressure safety, in KPa. Represents the target pressure of the external atmosphere.
+  /// Setting for external pressure safety, in KPa. Represents the target pressure of the external
+  /// atmosphere.
   PressureExternal = 7,
-  /// Setting for internal pressure safety, in KPa. Represents the target pressure of the atmosphere inside the connected pipe network.
+  /// Setting for internal pressure safety, in KPa. Represents the target pressure of the atmosphere
+  /// inside the connected pipe network.
   PressureInternal = 8,
   /// 1 if device is activated (usually means running), otherwise 0
   Activate = 9,
-  /// 1 if device is locked, otherwise 0, can be set in most devices and prevents the user from access the values
+  /// 1 if device is locked, otherwise 0, can be set in most devices and prevents the user from
+  /// access the values
   Lock = 10,
   /// The current charge the device has
   Charge = 11,
@@ -102,7 +107,12 @@ enum LogicType {
   PowerRequired = 36,
   /// Returns 1 if the device is currently idle, otherwise 0
   Idle = 37,
-  /// Whether driven by concerns for clarity, safety or simple aesthetics, Stationeers have access to a small rainbow of colors for their constructions. These are the color setting for devices, represented as an integer. 0: Blue 1: Grey 2: Green 3: Orange 4: Red 5: Yellow 6: White 7: Black 8: Brown 9: Khaki 10: Pink 11: Purple It is an unwavering universal law that anything higher than 11 will be purple. The ODA is powerless to change this. Similarly, anything lower than 0 will be Blue.
+  /// Whether driven by concerns for clarity, safety or simple aesthetics, Stationeers have access
+  /// to a small rainbow of colors for their constructions. These are the color setting for devices,
+  /// represented as an integer. 0: Blue 1: Grey 2: Green 3: Orange 4: Red 5: Yellow 6: White 7:
+  /// Black 8: Brown 9: Khaki 10: Pink 11: Purple It is an unwavering universal law that anything
+  /// higher than 11 will be purple. The ODA is powerless to change this. Similarly, anything lower
+  /// than 0 will be Blue.
   Color = 38,
   /// Current speed of the elevator
   ElevatorSpeed = 39,
@@ -150,7 +160,8 @@ enum LogicType {
   RequestHash = 60,
   /// How complete the current production is for this device, between 0 and 1
   CompletionRatio = 61,
-  /// When set to 1, clears the counter memory (e.g. ExportCount). Will set itself back to 0 when actioned
+  /// When set to 1, clears the counter memory (e.g. ExportCount). Will set itself back to 0 when
+  /// actioned
   ClearMemory = 62,
   /// How many items exported since last ClearMemory
   ExportCount = 63,
@@ -166,17 +177,22 @@ enum LogicType {
   Plant = 68,
   /// Performs the harvesting action for any plant based machinery
   Harvest = 69,
-  /// The output operation for a sort handling device, such as a stacker or sorter, when in logic mode the device will only action one repetition when set zero or above and then back to -1 and await further instructions
+  /// The output operation for a sort handling device, such as a stacker or sorter, when in logic
+  /// mode the device will only action one repetition when set zero or above and then back to -1 and
+  /// await further instructions
   Output = 70,
-  /// The current setting for the internal pressure of the object (e.g. the Hardsuit Air release), in KPa
+  /// The current setting for the internal pressure of the object (e.g. the Hardsuit Air release),
+  /// in KPa
   PressureSetting = 71,
   /// The current setting for the internal temperature of the object (e.g. the Hardsuit A/C)
   TemperatureSetting = 72,
   /// The temperature of the outside of the device, usually the world atmosphere surrounding it
   TemperatureExternal = 73,
-  /// The current state of the filtration system, for example Filtration = 1 for a Hardsuit sets filtration to On
+  /// The current state of the filtration system, for example Filtration = 1 for a Hardsuit sets
+  /// filtration to On
   Filtration = 74,
-  /// The current state of the air release system, for example AirRelease = 1 for a Hardsuit sets Air Release to On
+  /// The current state of the air release system, for example AirRelease = 1 for a Hardsuit sets
+  /// Air Release to On
   AirRelease = 75,
   /// The current position in X dimension in world coordinates
   PositionX = 76,
@@ -320,21 +336,25 @@ enum LogicType {
   CombustionOutput2 = 149,
   /// How the input pipe's temperature effects the machines efficiency
   OperationalTemperatureEfficiency = 150,
-  /// How the difference between the input pipe and waste pipe temperatures effect the machines efficiency
+  /// How the difference between the input pipe and waste pipe temperatures effect the machines
+  /// efficiency
   TemperatureDifferentialEfficiency = 151,
   /// How the pressure of the input pipe and waste pipe effect the machines efficiency
   PressureEfficiency = 152,
-  /// Retards the rate of combustion inside the machine (range: 0-100), with 0 being the slowest rate of combustion and 100 being the fastest
+  /// Retards the rate of combustion inside the machine (range: 0-100), with 0 being the slowest
+  /// rate of combustion and 100 being the fastest
   CombustionLimiter = 153,
   /// Increases the rate at which the machine works (range: 0-100)
   Throttle = 154,
   /// The number of revolutions per minute that the device's spinning mechanism is doing
   Rpm = 155,
-  /// Machines get stressed when working hard. When Stress reaches 100 the machine will automatically shut down
+  /// Machines get stressed when working hard. When Stress reaches 100 the machine will
+  /// automatically shut down
   Stress = 156,
   /// Progress of this sattellite dish's interrogation of its current target, as a ratio from 0-1
   InterrogationProgress = 157,
-  /// The index of the trader landing pad on this devices data network that it will try to call a trader in to land
+  /// The index of the trader landing pad on this devices data network that it will try to call a
+  /// trader in to land
   TargetPadIndex = 158,
   /// Size on the X (right) axis of the object in largeGrids (a largeGrid is 2meters)
   SizeX = 160,
@@ -343,7 +363,8 @@ enum LogicType {
   /// Size on the Z(Forward) axis of the object in largeGrids (a largeGrid is 2meters)
   SizeZ = 162,
   MinimumWattsToContact = 163,
-  /// The amount of watts actually hitting the contact. This is effected by the power of the dish and how far off-axis the dish is from the contact vector
+  /// The amount of watts actually hitting the contact. This is effected by the power of the dish
+  /// and how far off-axis the dish is from the contact vector
   WattsReachingContact = 164,
   Channel0 = 165,
   Channel1 = 166,
@@ -353,7 +374,8 @@ enum LogicType {
   Channel5 = 170,
   Channel6 = 171,
   Channel7 = 172,
-  /// The line number of current execution for an integrated circuit running on this device. While this number can be written, use with caution
+  /// The line number of current execution for an integrated circuit running on this device. While
+  /// this number can be written, use with caution
   LineNumber = 173,
   /// Set to 1 to activate the flush function on the device
   Flush = 174,
@@ -439,26 +461,32 @@ enum LogicType {
   Progress = 214,
   /// Unique identifier code for a destination on the space map.
   DestinationCode = 215,
-  /// Change in velocity. Rockets that are deccelerating when landing will show this as negative value.
+  /// Change in velocity. Rockets that are deccelerating when landing will show this as negative
+  /// value.
   Acceleration = 216,
   ReferenceId = 217,
   /// Turns off all devices in the rocket upon reaching destination
   AutoShutOff = 218,
-  /// The total Mass of the rocket in kilograms including fuel and cargo. The more massive the rocket the more fuel will be required to move to a new location in space.
+  /// The total Mass of the rocket in kilograms including fuel and cargo. The more massive the
+  /// rocket the more fuel will be required to move to a new location in space.
   Mass = 219,
-  /// The Mass in kilograms of the rocket excluding fuel. The more massive the rocket the more fuel will be required to move to a new location in space.
+  /// The Mass in kilograms of the rocket excluding fuel. The more massive the rocket the more fuel
+  /// will be required to move to a new location in space.
   DryMass = 220,
   /// Total current thrust of all rocket engines on the rocket in Newtons.
   Thrust = 221,
-  /// Weight of Rocket in Newtons (Including fuel and cargo). Weight is effected by local body gravity.
+  /// Weight of Rocket in Newtons (Including fuel and cargo). Weight is effected by local body
+  /// gravity.
   Weight = 222,
-  /// Ratio of thrust to weight of rocket. Weight is effected by local body gravity. A rocket with a low thrust to weight will expend more fuel during launch and landing.
+  /// Ratio of thrust to weight of rocket. Weight is effected by local body gravity. A rocket with a
+  /// low thrust to weight will expend more fuel during launch and landing.
   ThrustToWeight = 223,
   /// Estimated time in seconds until rocket arrives at target destination.
   TimeToDestination = 224,
   /// Estimated time in seconds until fuel is depleted. Calculated based on current fuel usage.
   BurnTimeRemaining = 225,
-  /// Engages the automatic landing algorithm. The rocket will automatically throttle and turn on and off its engines to achieve a smooth landing.
+  /// Engages the automatic landing algorithm. The rocket will automatically throttle and turn on
+  /// and off its engines to achieve a smooth landing.
   AutoLand = 226,
   ForwardX = 227,
   ForwardY = 228,
@@ -518,7 +546,8 @@ enum LogicType {
   Reset = 279,
   StackSize = 280,
   NextWeatherHash = 281,
-  /// The index of the slot in which the trader has spawned. This defines the class of the trader i.e. Utility, Small, Medium etc.
+  /// The index of the slot in which the trader has spawned. This defines the class of the trader
+  /// i.e. Utility, Small, Medium etc.
   ContactSlotIndex = 282,
   /// The ratio of Hydrazine in device's Atmosphere
   RatioHydrazine = 283,

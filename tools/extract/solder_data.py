@@ -31,7 +31,23 @@ def crc_hash(text):
 
 
 def doc(text, indent=""):
-    return [f"{indent}/// {line}".rstrip() for line in text.split("\n")] if text else []
+    if not text:
+        return []
+    lines = []
+    for para in text.split("\n"):
+        words = para.split()
+        if not words:
+            lines.append(f"{indent}///".rstrip())
+            continue
+        line = f"{indent}/// {words[0]}"
+        for word in words[1:]:
+            if len(line) + len(word) + 1 > 100:
+                lines.append(line)
+                line = f"{indent}/// {word}"
+            else:
+                line += f" {word}"
+        lines.append(line)
+    return lines
 
 
 def text(value):
