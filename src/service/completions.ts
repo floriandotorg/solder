@@ -4,7 +4,7 @@ import { builtinId, docEntry, memberId, methodId, moduleId, moduleMembers, stdMo
 
 export type CompletionKind = "keyword" | "type" | "property" | "function" | "enum" | "variant" | "variable" | "constant" | "device" | "module";
 
-export type Completion = { label: string; kind: CompletionKind; detail?: string; info?: string; apply?: string; docId?: string };
+export type Completion = { label: string; kind: CompletionKind; detail?: string; info?: string; apply?: string; docId?: string; externalUrl?: string };
 
 export type CompletionResult = { from: number; options: Completion[] };
 
@@ -69,6 +69,12 @@ const declaredPrefabs = (source: string, text: string): Map<string, DeviceInfo> 
 };
 
 export const deviceType = (decls: Declarations, name: string): DeviceInfo | undefined => decls.prefabs.get(name) ?? deviceTypes.get(name);
+
+const builtInDevices = new Set(deviceTypes.values());
+
+/** Wiki article for a built-in device, by display name; user-declared prefabs have none. */
+export const prefabWikiUrl = (device: DeviceInfo): string | undefined =>
+  builtInDevices.has(device) ? `https://stationeers-wiki.com/index.php?title=${encodeURIComponent(device.name)}` : undefined;
 
 export const declarations = (source: string): Declarations => {
   const text = withoutComments(source);
@@ -244,7 +250,13 @@ export const declarations = (source: string): Declarations => {
 const logicInfo = (name: string): string | undefined => game.logicDescriptions[name];
 
 const deviceTypeOptions = (decls: Declarations): Completion[] =>
-  [...decls.prefabs, ...[...deviceTypes].filter(([label]) => !decls.prefabs.has(label))].map(([label, info]) => ({ label, kind: "type", detail: info.name, info: info.description || undefined }));
+  [...decls.prefabs, ...[...deviceTypes].filter(([label]) => !decls.prefabs.has(label))].map(([label, info]) => ({
+    label,
+    kind: "type",
+    detail: info.name,
+    info: info.description || `Prefab \`${info.prefab}\`, hash ${info.hash}.`,
+    externalUrl: prefabWikiUrl(info),
+  }));
 
 const typeOptions = (decls: Declarations): Completion[] => [
   { label: "num", kind: "type", detail: "number" },

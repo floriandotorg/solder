@@ -28,6 +28,7 @@ describe("completions", () => {
     expect(result?.from).toBe(10);
     expect(result?.options.map((o) => o.label)).toContain("WallLight");
     expect(result?.options.find((o) => o.label === "WallLight")?.detail).toBe("Wall Light");
+    expect(result?.options.find((o) => o.label === "WallLight")?.externalUrl).toBe("https://stationeers-wiki.com/index.php?title=Wall%20Light");
   });
 
   test("pins after at", () => {
@@ -169,6 +170,7 @@ describe("hover", () => {
     expect(h?.title).toBe("math.hypot");
     expect(h?.signature).toBe("fn hypot(a: num, b: num): num");
     expect(h?.docId).toBe("std.math.hypot");
+    expect(h?.externalUrl).toBeUndefined();
   });
 
   test("modules, imported names and import lines", () => {
@@ -181,6 +183,12 @@ describe("hover", () => {
     expect(hover("fn main() { self.Setting <- cl|amp(1, 2, 3) }")?.docId).toBe("builtin.clamp");
     expect(hover("device s: GasSen|sor at d0\nfn main() { }")?.signature).toBe("Gas Sensor");
     expect(hover("device s: GasSensor at d0\nfn main() { self.Setting <- s.Temp|erature }")?.signature).toBe("GasSensor: read");
+  });
+
+  test("built-in device types link to the wiki by display name", () => {
+    expect(hover("device s: GasSen|sor at d0\nfn main() { }")?.externalUrl).toBe("https://stationeers-wiki.com/index.php?title=Gas%20Sensor");
+    expect(hover("device g: SolidFuelGen|erator at d0\nfn main() { }")?.externalUrl).toBe("https://stationeers-wiki.com/index.php?title=Generator%20(Solid%20Fuel)");
+    expect(hover("device s: GasSensor at d0\nfn main() { self.Setting <- s.Temp|erature }")?.externalUrl).toBeUndefined();
   });
 });
 
@@ -263,6 +271,7 @@ prefab StructureBigTank "Big Tank" = 1234 {
     expect(options.map((o) => o.label)).toContain("StructureBigTank");
     expect(options.find((o) => o.label === "BigTank")?.detail).toBe("Big Tank");
     expect(options.find((o) => o.label === "BigTank")?.info).toBe("A tank I built myself.");
+    expect(options.find((o) => o.label === "BigTank")?.externalUrl).toBeUndefined();
   });
 
   test("give their devices the declared properties", () => {
@@ -286,5 +295,6 @@ prefab StructureBigTank "Big Tank" = 1234 {
     expect(hover(`${prefab}device t: Big|Tank at d0`)?.signature).toBe("Big Tank");
     expect(hover(`${prefab}device t: Big|Tank at d0`)?.markdown).toBe("A tank I built myself.");
     expect(hover(`${prefab}device t: BigTank at d0\nfn main() { self.Setting <- t.Vol|ume }`)?.signature).toBe("BigTank: read");
+    expect(hover(`${prefab}device t: Big|Tank at d0`)?.externalUrl).toBeUndefined();
   });
 });

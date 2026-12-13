@@ -1,9 +1,9 @@
 import { game } from "../game";
 import { arrayFunctionDocs, arrayMethodDocs, builtinDocs } from "./builtins";
-import { declarations, deviceType } from "./completions";
+import { declarations, deviceType, prefabWikiUrl } from "./completions";
 import { builtinId, docEntry, memberId, methodId, moduleId } from "./docindex";
 
-export type Hover = { from: number; to: number; title: string; signature?: string; markdown: string; docId?: string };
+export type Hover = { from: number; to: number; title: string; signature?: string; markdown: string; docId?: string; externalUrl?: string };
 
 const BUILTIN_NAMES = new Set([...builtinDocs, ...arrayFunctionDocs].map((b) => b.name));
 const ARRAY_METHOD_NAMES = new Set(arrayMethodDocs.map((b) => b.name));
@@ -76,7 +76,7 @@ export const hoverAt = (source: string, offset: number): Hover | undefined => {
   }
   const device = deviceType(decls, word);
   if (device) {
-    return { from, to, title: word, signature: device.name, markdown: device.description || `Prefab \`${device.prefab}\`, hash ${device.hash}.` };
+    return { from, to, title: word, signature: device.name, markdown: device.description || `Prefab \`${device.prefab}\`, hash ${device.hash}.`, externalUrl: prefabWikiUrl(device) };
   }
   return undefined;
 };

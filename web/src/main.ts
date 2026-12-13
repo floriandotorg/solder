@@ -142,20 +142,34 @@ const completionType: Record<CompletionKind, string> = {
 
 const docsPanel = createDocsPanel(ui.docsPanel, ui.docsToggle, () => agentPanel?.close());
 
-const docNode = (markdown: string, docId: string | undefined, title?: string, signature?: string): HTMLElement => {
+const docNode = (markdown: string, docId: string | undefined, title?: string, signature?: string, externalUrl?: string): HTMLElement => {
   const node = document.createElement("div");
   node.className = "doc-popup";
   node.innerHTML = `${title ? `<div class="doc-popup-title">${title.replace(/</g, "&lt;")}</div>` : ""}${signature ? `<pre class="doc-code doc-signature"><code>${highlightSolder(signature)}</code></pre>` : ""}<div class="doc-body">${renderMarkdown(markdown)}</div>`;
-  if (docId) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "doc-open";
-    button.textContent = "Open in docs";
-    button.addEventListener("mousedown", (event) => {
-      event.preventDefault();
-      docsPanel.open(docId);
-    });
-    node.append(button);
+  if (docId || externalUrl) {
+    const links = document.createElement("div");
+    links.className = "doc-links";
+    if (docId) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "doc-open";
+      button.textContent = "Open in docs";
+      button.addEventListener("mousedown", (event) => {
+        event.preventDefault();
+        docsPanel.open(docId);
+      });
+      links.append(button);
+    }
+    if (externalUrl) {
+      const link = document.createElement("a");
+      link.className = "doc-open";
+      link.href = externalUrl;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = "Stationeers Wiki ↗";
+      links.append(link);
+    }
+    node.append(links);
   }
   return node;
 };
@@ -165,7 +179,7 @@ const solderHover = hoverTooltip((view, pos) => {
   if (!hover) {
     return null;
   }
-  return { pos: hover.from, end: hover.to, above: true, create: () => ({ dom: docNode(hover.markdown, hover.docId, hover.title, hover.signature) }) };
+  return { pos: hover.from, end: hover.to, above: true, create: () => ({ dom: docNode(hover.markdown, hover.docId, hover.title, hover.signature, hover.externalUrl) }) };
 });
 
 const openDocsAtCursor = (view: EditorView): boolean => {
@@ -197,7 +211,7 @@ const solderCompletions = (context: CompletionContext): CompletionResult | null 
         label: o.label,
         type: completionType[o.kind],
         detail: o.detail,
-        info: o.info ? () => docNode(o.info ?? "", o.docId) : undefined,
+        info: o.info || o.externalUrl ? () => docNode(o.info ?? "", o.docId, undefined, undefined, o.externalUrl) : undefined,
         apply: o.apply,
         boost: o.kind === "variable" || o.kind === "property" ? 1 : 0,
       }),

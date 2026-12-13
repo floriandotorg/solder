@@ -635,8 +635,14 @@ a.ghost {
   font-size: 12px;
 }
 
+.doc-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
 .doc-open {
-  margin-top: 2px;
   padding: 4px 10px;
   border: 1px solid var(--rail);
   border-radius: 3px;
@@ -645,6 +651,7 @@ a.ghost {
   font: inherit;
   font-size: 13px;
   cursor: pointer;
+  text-decoration: none;
 }
 
 .doc-open:hover {
