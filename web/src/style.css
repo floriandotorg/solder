@@ -1102,6 +1102,18 @@ body.resizing .resizer.active {
   color: var(--dim);
 }
 
+.tabs.reordering,
+.tabs.reordering .tab-name {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.tab.dragging {
+  background: var(--panel-raised);
+  color: var(--solder);
+  opacity: 0.85;
+}
+
 .tab.active {
   border-bottom-color: var(--hazard);
   background: var(--hull);

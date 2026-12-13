@@ -157,7 +157,61 @@ export const createTabs = ({ bar, view, makeState, emptySource, fallback, confir
     });
   };
 
+  let dragged = false;
+
+  const reorder = (): void => {
+    const order = [...bar.querySelectorAll<HTMLElement>(".tab")].map((element) => element.dataset.tab);
+    tabs.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+    save();
+  };
+
+  bar.addEventListener("pointerdown", (event) => {
+    dragged = false;
+    const target = event.target instanceof Element ? event.target : null;
+    const element = target?.closest<HTMLElement>(".tab");
+    if (event.button !== 0 || !element || target?.closest(".tab-close, .tab-rename")) {
+      return;
+    }
+    const startX = event.clientX;
+    const move = (moved: PointerEvent): void => {
+      if (!dragged) {
+        if (Math.abs(moved.clientX - startX) < 5) {
+          return;
+        }
+        dragged = true;
+        element.classList.add("dragging");
+        bar.classList.add("reordering");
+      }
+      const others = [...bar.querySelectorAll<HTMLElement>(".tab")].filter((other) => other !== element);
+      const before = others.find((other) => {
+        const box = other.getBoundingClientRect();
+        return moved.clientX < box.left + box.width / 2;
+      });
+      const anchor = before ?? bar.querySelector(".tab-new");
+      if (anchor && element.nextElementSibling !== anchor) {
+        bar.insertBefore(element, anchor);
+      }
+    };
+    const end = (): void => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      if (dragged) {
+        element.classList.remove("dragging");
+        bar.classList.remove("reordering");
+        reorder();
+      }
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  });
+
   bar.addEventListener("click", (event) => {
+    if (dragged) {
+      dragged = false;
+      return;
+    }
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest(".tab-new")) {
       open(NEW_TAB_NAME, emptySource);
