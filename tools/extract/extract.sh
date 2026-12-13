@@ -2,23 +2,28 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
-repo="$(cd "$here/../.." && pwd)"
-game="${1:-$HOME/Library/Application Support/CrossOver/Bottles/Steam/drive_c/Program Files (x86)/Steam/steamapps/common/Stationeers}"
+repo="${REPO_DIR:-$(cd "$here/../.." && pwd)}"
+game="${GAME_DIR:-${1:-$HOME/Library/Application Support/CrossOver/Bottles/Steam/drive_c/Program Files (x86)/Steam/steamapps/common/Stationeers}}"
 data="$game/rocketstation_Data"
 work="${WORK_DIR:-/tmp/solder-extract}"
-cecil="$(fd -t f 'Mono.Cecil.dll' /opt/homebrew/Cellar/mono 2>/dev/null | rg '0\.11' | head -1)"
+venv="${VENV_DIR:-$work/venv}"
+cecil="${CECIL_DLL:-$(fd -t f 'Mono.Cecil.dll' /opt/homebrew/Cellar/mono 2>/dev/null | rg '0\.11' | head -1 || true)}"
+if [ -z "$cecil" ]; then
+  echo "no Mono.Cecil.dll 0.11 found; install mono or set CECIL_DLL to its path" >&2
+  exit 1
+fi
 
 mkdir -p "$work/managed" "$work/bin"
 cp "$data"/Managed/*.dll "$work/managed/"
 cp "$data/StreamingAssets/Language/english.xml" "$work/english.xml"
 
-if [ ! -x "$work/venv/bin/python" ]; then
-  python3 -m venv "$work/venv"
-  "$work/venv/bin/pip" install -q UnityPy TypeTreeGeneratorAPI
+if [ ! -x "$venv/bin/python" ]; then
+  python3 -m venv "$venv"
+  "$venv/bin/pip" install -q UnityPy TypeTreeGeneratorAPI
 fi
 
 echo "reading prefabs from Unity assets"
-"$work/venv/bin/python" -I "$here/prefab_fields.py" "$data" "$work/english.xml" "$work/prefab_fields.json"
+"$venv/bin/python" -I "$here/prefab_fields.py" "$data" "$work/english.xml" "$work/prefab_fields.json"
 
 python3 -I - "$work" <<'EOF'
 import json, sys

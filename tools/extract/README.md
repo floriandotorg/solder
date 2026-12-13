@@ -4,6 +4,17 @@
 
 Requires: `python3`, `mono` and `mcs` (the Homebrew package `mono`, which includes Mono.Cecil), `fd`, `rg`. UnityPy and TypeTreeGeneratorAPI are installed automatically into a venv under `$WORK_DIR` (default `/tmp/solder-extract`).
 
+## Docker
+
+Without local tooling, run the extraction in a container: build the image `solder-extract` from `tools/extract/Dockerfile` (Debian with mono, a Python venv with UnityPy and TypeTreeGeneratorAPI, bun, and Mono.Cecil 0.11 from NuGet), then run `extract.sh` inside it with the game folder mounted read-only at `/game` and the repository at `/work`. The generated files land in the repository as usual, owned by your user. The build is cached; only a Dockerfile change needs it again. Paths can also be overridden with the `GAME_DIR`, `REPO_DIR`, `VENV_DIR`, `CECIL_DLL` and `WORK_DIR` environment variables.
+
+```sh
+docker build -t solder-extract tools/extract
+docker run --rm -u "$(id -u):$(id -g)" \
+  -v '/path/to/Stationeers:/game:ro' -v "$(pwd):/work" \
+  solder-extract
+```
+
 Steps:
 
 1. `prefab_fields.py` reads all prefabs from `resources.assets`, generates type trees from the managed DLLs and writes the class and serialized fields of every prefab.
