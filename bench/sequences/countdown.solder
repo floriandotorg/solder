@@ -1,0 +1,14 @@
+device display: ConsoleLED5 at d0
+device light: FlashingLight at d1
+
+fn main() {
+  range(60, 0, -1).forEach(fn(seconds) => {
+    display.Setting <- seconds
+    sleep 0.5
+  })
+  display.Setting <- 0
+  light.On <- true
+  sleep 4
+  light.On <- false
+  main()
+}

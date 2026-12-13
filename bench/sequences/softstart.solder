@@ -1,0 +1,11 @@
+device pump: VolumePump at d0
+
+fn main() {
+  range(1, 61).forEach(fn(n) => {
+    pump.Setting <- n * n / 64
+    yield
+  })
+  pump.Setting <- 0
+  yield
+  main()
+}

@@ -1,0 +1,12 @@
+device room: GasSensor at d0
+device heater: WallHeater at d1
+
+fn main() {
+  range(30).forEach(fn(n) => {
+    heater.On <- room.Temperature < 288.5 + n * 0.5
+    yield
+  })
+  heater.On <- false
+  yield
+  main()
+}

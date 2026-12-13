@@ -9,17 +9,19 @@ const scores = z.record(z.string(), z.object({ hash: z.string(), lines: z.number
 const args = process.argv.slice(2);
 const record = args.includes("--record");
 const load = (path: string) => scores.parse(JSON.parse(readFileSync(path, "utf8")));
-const legacy = args.includes("--legacy");
-const previous = args.includes("--v2");
-const baselinePath = legacy ? "bench/baseline.json" : previous ? "bench/baseline-v2.json" : "bench/baseline-v3.json";
+const version = args.includes("--legacy") ? 1 : args.includes("--v2") ? 2 : args.includes("--v3") ? 3 : 4;
+const baselinePath = version === 1 ? "bench/baseline.json" : `bench/baseline-v${version}.json`;
 const baseline = record ? undefined : load(baselinePath);
 const current: z.infer<typeof scores> = {};
 const directories = ["bench/arena", "bench/programs"];
-if (!legacy) {
+if (version >= 2) {
   directories.push("bench/controllers");
 }
-if (!legacy && !previous) {
+if (version >= 3) {
   directories.push("bench/workloads");
+}
+if (version >= 4) {
+  directories.push("bench/sequences");
 }
 const programs = directories.flatMap((dir) =>
   readdirSync(dir).filter((file) => file.endsWith(".solder")).sort().map((file) => `${dir}/${file}`),
@@ -28,8 +30,12 @@ if (baseline && Object.keys(baseline).length !== programs.length) {
   throw new Error("Arena program count changed");
 }
 
-let before = 0;
-let after = 0;
+const original = { before: 0, after: 0 };
+const sequences = { before: 0, after: 0 };
+const report = (name: string, { before, after }: typeof original) => {
+  const saved = before - after;
+  console.log(`${name} ${before} -> ${after} lines, saved ${saved} (${(100 * saved / before).toFixed(2)}%)`);
+};
 console.log("program          before  now saved");
 for (const path of programs) {
   const source = readFileSync(path, "utf8");
@@ -53,17 +59,24 @@ for (const path of programs) {
   }
   current[path] = { hash, lines };
   const old = baseline?.[path]?.lines ?? lines;
-  before += old;
-  after += lines;
+  const group = path.startsWith("bench/sequences/") ? sequences : original;
+  group.before += old;
+  group.after += lines;
   const name = path.split("/").at(-1)?.replace(".solder", "") ?? path;
   console.log(`${name.padEnd(16)} ${String(old).padStart(6)} ${String(lines).padStart(4)} ${String(old - lines).padStart(5)} ok`);
   if (args.includes("--show")) {
     console.log(code);
   }
 }
-console.log(`${before} -> ${after} lines, saved ${before - after} (${(100 * (before - after) / before).toFixed(2)}%)`);
+if (version >= 4) {
+  report("Previous programs", original);
+  report("Sequences", sequences);
+}
+const before = original.before + sequences.before;
+const after = original.after + sequences.after;
+report("Total", { before, after });
 if (record) {
   writeFileSync(baselinePath, JSON.stringify(current, null, 2) + "\n", { flag: "wx" });
-} else if (after * 10 > before * 7) {
+} else if (after * 10 > before * (version >= 4 ? 3 : 7)) {
   process.exitCode = 1;
 }

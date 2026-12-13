@@ -3,14 +3,17 @@ import { pureOps } from "../ic10/semantics";
 import type { LInst } from "./emit";
 import { num, reg, type MOperand } from "./mir";
 
+const COUNTER_SCALE = 2 ** 20;
+const MAX_COUNTER = 2 ** 31;
+
 const counterValue = (op: string, position: number, operand: MOperand): number | undefined => {
   if (operand.k === "d" && /^d\d+$/.test(operand.text)) {
     return Number(operand.text.slice(1));
   }
-  if (operand.k !== "n" || operand.text !== undefined || !Number.isInteger(operand.v) || Object.is(operand.v, -0) || Math.abs(operand.v) > 2 ** 31) {
+  if (operand.k !== "n" || operand.text !== undefined || !Number.isInteger(operand.v * COUNTER_SCALE) || Object.is(operand.v, -0) || Math.abs(operand.v) > MAX_COUNTER) {
     return undefined;
   }
-  if (position > 0 && pureOps[op]) {
+  if ((position > 0 && pureOps[op]) || (position === 0 && op === "sleep")) {
     return operand.v;
   }
   if (position === 2 && ["get", "ls", "s", "put"].includes(op)) {
@@ -35,7 +38,17 @@ const same = (a: MOperand, b: MOperand): boolean => {
 
 const STACK_POINTER = 16;
 
-type Counter = { initial: number; step: number; register: number };
+type Counter = {
+  initial: number;
+  step: number;
+  register: number;
+  ratio?: number;
+  stride?: { register: number; delta: number };
+};
+
+const linear = (counter: Counter): boolean => !counter.ratio && !counter.stride;
+const extraRegisters = (counters: Counter[]): number => counters.filter((c) => c.stride).length;
+
 type Loop = {
   start: number;
   width: number;
@@ -47,8 +60,24 @@ type Loop = {
   indexed: Map<MOperand, Counter>;
 };
 
+const valueAt = ({ initial, step, ratio, stride }: Counter, n: number): number => {
+  if (ratio) {
+    return initial * ratio ** n;
+  }
+  return initial + n * step + n * (n - 1) / 2 * (stride?.delta ?? 0);
+};
+
+const multiplier = (initial: number, next: number, third: number | undefined): number | undefined => {
+  const ratio = next / initial;
+  if (initial > 0 && ratio > 0 && ratio !== 1 && ratio === 2 ** Math.round(Math.log2(ratio)) && initial * ratio === next && next * ratio === third) {
+    return ratio;
+  }
+  return undefined;
+};
+
 const matchCounter = (
   op: string, position: number, o: MOperand, next: MOperand, copy: number,
+  following: LInst | undefined, fourth: LInst | undefined,
   counters: Counter[], indexed: Map<MOperand, Counter>, available: number[],
 ): boolean => {
   const value = counterValue(op, position, o);
@@ -58,19 +87,35 @@ const matchCounter = (
   }
   if (copy === 1) {
     const step = nextValue - value;
-    let counter = counters.find((c) => c.initial === value && c.step === step);
+    const at = (inst: LInst | undefined) => {
+      const operand = inst?.ops[position];
+      return operand && inst?.op === op ? counterValue(op, position, operand) : undefined;
+    };
+    const third = at(following);
+    const ratio = multiplier(value, nextValue, third);
+    const change = third === undefined ? 0 : third - nextValue - step;
+    const delta = !ratio && step * change > 0 && at(fourth) === value + 3 * (step + change) ? change : undefined;
+    let counter = counters.find((c) => c.initial === value && c.step === step && c.ratio === ratio && c.stride?.delta === delta);
     if (!counter) {
-      const register = available[counters.length];
+      const index = counters.length + extraRegisters(counters);
+      const register = available[index];
       if (register === undefined || step === 0) {
         return false;
       }
-      counter = { initial: value, step, register };
+      counter = { initial: value, step, register, ratio };
+      if (delta !== undefined) {
+        const stride = available[index + 1];
+        if (stride === undefined) {
+          return false;
+        }
+        counter.stride = { register: stride, delta };
+      }
       counters.push(counter);
     }
     indexed.set(o, counter);
   }
   const counter = indexed.get(o);
-  return counter !== undefined && nextValue === value + copy * counter.step;
+  return counter !== undefined && nextValue === valueAt(counter, copy);
 };
 
 const stackOutput = (inst: LInst, indexed: Map<MOperand, Counter>): Counter | undefined => {
@@ -82,9 +127,12 @@ const stackOutput = (inst: LInst, indexed: Map<MOperand, Counter>): Counter | un
 };
 
 const useStackPointer = (body: LInst[], indexed: Map<MOperand, Counter>, counters: Counter[]): Set<LInst> | undefined => {
-  const last = body.at(-1);
-  const output = last && stackOutput(last, indexed);
-  if (!output || output.step < 1 || output.step > body.length) {
+  const last = body.findLast((inst) => stackOutput(inst, indexed));
+  if (!last || (last !== body.at(-1) && body.some((i) => i.target))) {
+    return undefined;
+  }
+  const output = stackOutput(last, indexed);
+  if (!output || !linear(output) || !Number.isInteger(output.initial) || !Number.isInteger(output.step) || output.step < 1 || output.step > body.length) {
     return undefined;
   }
   const writes = output.step === 1 ? [last] : body.filter((i) => stackOutput(i, indexed));
@@ -98,7 +146,7 @@ const useStackPointer = (body: LInst[], indexed: Map<MOperand, Counter>, counter
   const stream = new Set<Counter>();
   for (const [n, inst] of writes.entries()) {
     const counter = stackOutput(inst, indexed);
-    if (!counter || counter.initial !== base + n || counter.step !== writes.length) {
+    if (!counter || !linear(counter) || counter.initial !== base + n || counter.step !== writes.length) {
       return undefined;
     }
     stream.add(counter);
@@ -123,14 +171,22 @@ const useStackPointer = (body: LInst[], indexed: Map<MOperand, Counter>, counter
   return new Set(writes);
 };
 
-const emitLoop = (code: LInst[], loop: Loop): void => {
+const continuesCounter = (previous: Loop | undefined, start: number, counter: Counter): boolean => {
+  if (!previous || previous.start + previous.count * previous.width !== start) {
+    return false;
+  }
+  const last = previous.counters[0];
+  return last !== undefined && last.register === counter.register && valueAt(last, previous.count) === counter.initial;
+};
+
+const emitLoop = (code: LInst[], loop: Loop, previous: Loop | undefined): void => {
   const { start, width, count, counters, indexed } = loop;
   const body = code.slice(start, start + width);
   const primary = counters[0];
   if (!primary) {
     throw new Error("Loop requires a counter");
   }
-  const { initial, step, register } = primary;
+  const { step, register } = primary;
   const r = reg(register);
   const label = -2 - start;
   const setup: LInst[] = [];
@@ -138,13 +194,20 @@ const emitLoop = (code: LInst[], loop: Loop): void => {
   const updates: LInst[] = [];
   for (const counter of counters) {
     const dest = reg(counter.register);
-    const base = counters.find((other) => other.step === counter.step);
+    const base = linear(counter) ? counters.find((other) => linear(other) && other.step === counter.step) : undefined;
     if (base && base !== counter) {
       offsets.push({ op: "add", ops: [dest, reg(base.register), num(counter.initial - base.initial)], labels: [] });
     } else {
-      setup.push({ op: "move", ops: [dest, num(counter.initial)], labels: [] });
-      if (counter.register !== STACK_POINTER) {
-        updates.push({ op: "add", ops: [dest, dest, num(counter.step)], labels: [] });
+      if (body[0]?.labels.length || !continuesCounter(previous, start, counter)) {
+        setup.push({ op: "move", ops: [dest, num(counter.initial)], labels: [] });
+      }
+      if (counter.stride) {
+        const stride = reg(counter.stride.register);
+        setup.push({ op: "move", ops: [stride, num(counter.step)], labels: [] });
+        updates.push({ op: "add", ops: [dest, dest, stride], labels: [] });
+        updates.push({ op: "add", ops: [stride, stride, num(counter.stride.delta)], labels: [] });
+      } else if (counter.register !== STACK_POINTER) {
+        updates.push({ op: counter.ratio ? "mul" : "add", ops: [dest, dest, num(counter.ratio ?? counter.step)], labels: [] });
       }
     }
   }
@@ -164,7 +227,7 @@ const emitLoop = (code: LInst[], loop: Loop): void => {
       return { ...inst, op: push ? "push" : inst.op, labels: n === 0 ? [] : inst.labels, ops };
     }),
     ...updates,
-    { op: step > 0 ? "blt" : "bgt", ops: [r, num(initial + count * step)], labels: [], target: { label, yieldFirst: false } },
+    { op: step > 0 ? "blt" : "bgt", ops: [r, num(valueAt(primary, count))], labels: [], target: { label, yieldFirst: false } },
   ];
   replacement[0]?.labels.push(...(body[0]?.labels ?? []));
   replacement[setup.length]?.labels.push(label);
@@ -202,6 +265,8 @@ const selectLoops = (candidates: Loop[][], budget: number): Loop[] => {
   return best(0, budget).loops;
 };
 
+const pausesTick = (inst: LInst): boolean => inst.op === "yield" || inst.op === "sleep";
+
 const longestTick = (input: LInst[], positions: Map<number, number>): number => {
   const lengths = new Map<number, number>();
   const visit = (n: number): number => {
@@ -214,13 +279,13 @@ const longestTick = (input: LInst[], positions: Map<number, number>): number => 
       return cached;
     }
     lengths.set(n, Infinity);
-    const fallthrough = inst.op === "yield" || inst.op === "j" ? 0 : visit(n + 1);
+    const fallthrough = pausesTick(inst) || inst.op === "j" ? 0 : visit(n + 1);
     const taken = inst.target && !inst.target.yieldFirst ? visit(positions.get(inst.target.label) ?? input.length) : 0;
     const length = 1 + Math.max(fallthrough, taken);
     lengths.set(n, length);
     return length;
   };
-  return Math.max(...input.map((_, n) => visit(n)));
+  return Math.max(...input.map((inst, n) => inst.op === "sleep" ? 1 + visit(n + 1) : visit(n)));
 };
 
 export const rollLoops = (input: LInst[], alloc: Map<number, number>): LInst[] | undefined => {
@@ -272,7 +337,7 @@ export const rollLoops = (input: LInst[], alloc: Map<number, number>): LInst[] |
         const nextStart = start + copy * width;
         const matches = body.every((inst, n) => {
           const other = code[nextStart + n];
-          if (!other || other.op !== inst.op || other.ops.length !== inst.ops.length || ["sleep", "__end"].includes(inst.op)) {
+          if (!other || other.op !== inst.op || other.ops.length !== inst.ops.length || inst.op === "__end") {
             return false;
           }
           if (externalEntry(nextStart + n, nextStart, width) || (n > 0 && externalEntry(start + n, start, width))) {
@@ -292,7 +357,8 @@ export const rollLoops = (input: LInst[], alloc: Map<number, number>): LInst[] |
             if (same(o, next)) {
               return !indexed.has(o);
             }
-            return matchCounter(inst.op, position, o, next, copy, counters, indexed, available);
+            return matchCounter(inst.op, position, o, next, copy,
+              code[start + 2 * width + n], code[start + 3 * width + n], counters, indexed, available);
           });
         });
         if (!matches) {
@@ -314,10 +380,11 @@ export const rollLoops = (input: LInst[], alloc: Map<number, number>): LInst[] |
         if (push && primary.initial + count * primary.step > game.limits.stack) {
           break;
         }
-        const setup = new Set(counters.map((c) => c.step)).size;
-        const perIteration = counters.length + 1 - Number(push);
+        const extra = extraRegisters(counters);
+        const setup = new Set(counters.map((c) => linear(c) ? c.step : c)).size + extra;
+        const perIteration = counters.length + extra + 1 - Number(push);
         const saved = copy * width - setup - perIteration;
-        const pauses = body.some((i) => i.op === "yield") && !body.some((i) => i.target);
+        const pauses = body.some(pausesTick) && !body.some((i) => i.target);
         const overhead = setup + (pauses ? 1 : count) * perIteration;
         if (overhead > budget) {
           break;
@@ -331,8 +398,9 @@ export const rollLoops = (input: LInst[], alloc: Map<number, number>): LInst[] |
   if (!candidates.some((options) => options.length)) {
     return undefined;
   }
-  for (const loop of selectLoops(candidates, budget)) {
-    emitLoop(code, loop);
+  const loops = selectLoops(candidates, budget);
+  for (const [n, loop] of loops.entries()) {
+    emitLoop(code, loop, loops[n + 1]);
   }
   return code;
 };

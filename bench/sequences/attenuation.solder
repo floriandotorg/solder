@@ -1,0 +1,11 @@
+device sensor: GasSensor at d0
+device display: ConsoleLED5 at d1
+
+fn main() {
+  let initial = sensor.Pressure
+  range(1, 21).forEach(fn(n) => {
+    display.Setting <- max(0, initial * (0.5 ** n))
+    yield
+  })
+  main()
+}

@@ -25,7 +25,8 @@ export const formatNumber = (v: number): string => {
   if (!plain.includes("e")) {
     return plain;
   }
-  return v.toFixed(20).replace(/0+$/, "").replace(/\.$/, "");
+  const [digits, exponent] = Math.abs(v).toString().split("e-");
+  return `${v < 0 ? "-" : ""}0.${"0".repeat(Number(exponent) - 1)}${digits?.replace(".", "")}`;
 };
 
 export const formatOperand = (o: MOperand, alloc: Map<number, number>): string => {

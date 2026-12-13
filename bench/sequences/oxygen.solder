@@ -1,0 +1,11 @@
+device sensor: GasSensor at d0
+device display: ConsoleLED5 at d1
+
+fn main() {
+  range(1, 21).forEach(fn(n) => {
+    let partial = sensor.Pressure * sensor.RatioOxygen
+    display.Setting <- partial - n * 0.875
+    yield
+  })
+  main()
+}

@@ -1,0 +1,15 @@
+device tank: GasSensor at d0
+device valve: DigitalValve at d1
+device gauge: ConsoleLED5 at d2
+
+fn main() {
+  range(24).forEach(fn(n) => {
+    let target = 100 - n * 0.25
+    valve.On <- tank.Pressure > target
+    gauge.Setting <- target
+    yield
+  })
+  valve.On <- false
+  yield
+  main()
+}

@@ -1,0 +1,10 @@
+device display: ConsoleLED5 at d0
+device dial: LogicDial at d1
+
+fn main() {
+  range(24).forEach(fn(n) => {
+    display.Setting <- round(dial.Setting) & (1 << n)
+    yield
+  })
+  main()
+}

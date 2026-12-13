@@ -1,0 +1,14 @@
+device battery: Battery at d0
+device generator: SolidFuelGenerator at d1
+device gauge: ConsoleLED5 at d2
+
+fn main() {
+  range(17).forEach(fn(n) => {
+    let charge = battery.Ratio
+    generator.On <- charge < 0.3
+    gauge.Setting <- charge * 100
+    self.mem(n) <- charge
+    sleep 2
+  })
+  main()
+}

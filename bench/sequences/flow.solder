@@ -1,0 +1,13 @@
+device pump: VolumePump at d0
+device tank: GasSensor at d1
+
+fn main() {
+  range(30).forEach(fn(n) => {
+    pump.Setting <- (n + 1) * 0.125
+    yield
+    self.mem(n) <- tank.Pressure
+  })
+  pump.Setting <- 0
+  yield
+  main()
+}

@@ -1,0 +1,11 @@
+device a: GasSensor at d0
+device b: GasSensor at d1
+device display: ConsoleLED5 at d2
+
+fn main() {
+  range(24).forEach(fn(n) => {
+    display.Setting <- lerp(a.Temperature, b.Temperature, (n + 1) / 32)
+    yield
+  })
+  main()
+}

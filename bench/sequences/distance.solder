@@ -1,0 +1,11 @@
+device dial: LogicDial at d0
+device display: ConsoleLED5 at d1
+
+fn main() {
+  let acceleration = dial.Setting
+  range(1, 41).forEach(fn(t) => {
+    display.Setting <- acceleration * (t * t / 2)
+    yield
+  })
+  main()
+}

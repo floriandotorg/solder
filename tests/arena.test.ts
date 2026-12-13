@@ -213,3 +213,83 @@ test("two writes to the same address only advance the stack once", () => {
     }`;
   expect(differentialTest(source, compile(source).code, 100, 103, true)).toBeUndefined();
 });
+
+const sequence = (name: string) => readFileSync(`bench/sequences/${name}.solder`, "utf8");
+
+test("small binary fractions round trip through assembly", () => {
+  const source = "fn main() { self.mem(0) <- 0.5 ** 21 }";
+  expect(differentialTest(source, compile(source).code, 1, 123, true)).toBeUndefined();
+});
+
+test("arena detects replacing a timed sleep with a single yield even without writes", () => {
+  const source = "fn main() { yield sleep 2 main() }";
+  expect(differentialTest(source, "yield\nyield\nj 0", 5, 1, true)?.tick).toBe(2);
+});
+
+test("timed sequences share a loop without changing pauses", () => {
+  for (const name of ["countdown", "climate", "review", "purge", "tracker"]) {
+    const source = sequence(name);
+    const { code, lines } = compile(source);
+    expect(differentialTest(source, code, 600, 117, true)).toBeUndefined();
+    expect(lines).toBeLessThanOrEqual(16);
+  }
+});
+
+test("exact fractional progressions share counters", () => {
+  for (const name of ["dimmer", "mixing", "flow", "thermal", "valves", "oxygen"]) {
+    const source = sequence(name);
+    const { code, lines } = compile(source);
+    expect(differentialTest(source, code, 120, 173, true)).toBeUndefined();
+    expect(lines).toBeLessThanOrEqual(18);
+  }
+});
+
+test("inexact decimal steps never accumulate rounding errors", () => {
+  const source = "fn main() { range(32).forEach(fn(n) => { self.mem(n) <- n * 0.1 yield }) main() }";
+  expect(differentialTest(source, compile(source).code, 100, 31, true)).toBeUndefined();
+});
+
+test("geometric progressions keep their exact tick order", () => {
+  for (const name of ["bitwalk", "gain", "attenuation"]) {
+    const source = sequence(name);
+    const { code, lines } = compile(source);
+    expect(differentialTest(source, code, 120, 714, true)).toBeUndefined();
+    expect(lines).toBeLessThanOrEqual(16);
+  }
+});
+
+test("a broken progression keeps the exceptional value", () => {
+  const source = "fn main() { [1, 2, 4, 8, 16, 33, 64, 128].forEach(fn(x, n) => { self.mem(n) <- x yield }) main() }";
+  expect(differentialTest(source, compile(source).code, 100, 31, true)).toBeUndefined();
+});
+
+test("quadratic sequences share a changing stride", () => {
+  for (const name of ["distance", "resistance", "softstart"]) {
+    const source = sequence(name);
+    const { code, lines } = compile(source);
+    expect(differentialTest(source, code, 180, 815, true)).toBeUndefined();
+    expect(lines).toBeLessThanOrEqual(18);
+  }
+});
+
+test("reversing and interrupted strides preserve every sample", () => {
+  for (const values of ["9, 4, 1, 0, 1, 4, 9, 16", "1, 4, 9, 16, 25, 38, 49", "0, -1, -4, -9, -16, -25, -36"]) {
+    const source = `fn main() { [${values}].forEach(fn(x, n) => { self.mem(n) <- x yield }) main() }`;
+    expect(differentialTest(source, compile(source).code, 100, 435, true)).toBeUndefined();
+  }
+});
+
+test("writes can advance the stack before a pause or independent output", () => {
+  for (const source of [benchmark("playback"), sequence("climate"), sequence("charge")]) {
+    const { code } = compile(source);
+    expect(differentialTest(source, code, 180, 815, true)).toBeUndefined();
+    expect(code).toContain("push ");
+  }
+});
+
+test("adjacent memory loops reuse the stack pointer on fallthrough", () => {
+  const source = readFileSync("bench/controllers/smoothing.solder", "utf8");
+  const { code } = compile(source);
+  expect(differentialTest(source, code, 180, 815, true)).toBeUndefined();
+  expect(code.match(/^move sp /gm)).toHaveLength(1);
+});

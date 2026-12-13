@@ -1,0 +1,16 @@
+device pump: VolumePump at d0
+device valve: DigitalValve at d1
+
+fn main() {
+  valve.On <- true
+  range(1, 25).forEach(fn(n) => {
+    pump.Setting <- n * 4
+    pump.On <- true
+    sleep 1
+    pump.On <- false
+    sleep 3
+  })
+  valve.On <- false
+  sleep 10
+  main()
+}

@@ -1,0 +1,14 @@
+device dial: LogicDial at d0
+device display: ConsoleLED5 at d1
+
+fn main() {
+  range(20).forEach(fn(n) => {
+    self.mem(n) <- dial.Setting
+    sleep 1
+  })
+  range(19, -1, -1).forEach(fn(n) => {
+    display.Setting <- self.mem(n)
+    sleep 1
+  })
+  main()
+}

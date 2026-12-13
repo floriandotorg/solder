@@ -1,0 +1,14 @@
+device valve: DigitalValve at d0
+device tank: GasSensor at d1
+
+fn main() {
+  range(20).forEach(fn(n) => {
+    valve.On <- true
+    sleep 1
+    valve.On <- false
+    sleep 2
+    self.mem(n) <- tank.Pressure
+  })
+  sleep 8
+  main()
+}

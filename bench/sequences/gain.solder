@@ -1,0 +1,10 @@
+device sensor: GasSensor at d0
+device display: ConsoleLED5 at d1
+
+fn main() {
+  range(1, 31).forEach(fn(n) => {
+    display.Setting <- sensor.RatioCarbonDioxide * (2 ** n)
+    yield
+  })
+  main()
+}

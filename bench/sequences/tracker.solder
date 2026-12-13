@@ -1,0 +1,13 @@
+device sun: DaylightSensor at d0
+devices panels: SolarPanel
+
+fn main() {
+  range(20).forEach(fn(n) => {
+    panels.Horizontal <- sun.Horizontal
+    panels.Vertical <- 90 - sun.Vertical
+    sleep 3
+  })
+  panels.Vertical <- 0
+  sleep 10
+  main()
+}

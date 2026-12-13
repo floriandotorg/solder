@@ -1,0 +1,12 @@
+device room: GasSensor at d0
+device gauge: ConsoleLED5 at d1
+
+fn main() {
+  range(24).forEach(fn(hour) => {
+    let temperature = room.Temperature - 273.15
+    self.mem(hour) <- temperature
+    gauge.Setting <- temperature
+    sleep 5
+  })
+  main()
+}

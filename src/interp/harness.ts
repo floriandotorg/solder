@@ -184,6 +184,10 @@ export const differentialTest = (source: string, code: string, ticks: number, se
     if (arena && (interpreter.error || machine.error)) {
       return { tick, expected: "successful execution", actual: interpreter.error ?? machine.error?.kind ?? "" };
     }
+    const sleeping = !Number.isNaN(machine.sleepRemaining);
+    if (arena && interpreter.sleeping !== sleeping) {
+      return { tick, expected: interpreter.sleeping ? "sleep" : "awake", actual: sleeping ? "sleep" : "awake" };
+    }
     if (arena && machine.exhaustedBudget) {
       return { tick, expected: "explicit pause or halt", actual: "instruction budget exhausted" };
     }

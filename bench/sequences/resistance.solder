@@ -1,0 +1,12 @@
+device dial: LogicDial at d0
+device display: ConsoleLED5 at d1
+
+fn main() {
+  range(1, 26).forEach(fn(current, n) => {
+    let watts = dial.Setting * (current * current)
+    self.mem(n) <- watts
+    display.Setting <- watts
+    yield
+  })
+  main()
+}
