@@ -110,22 +110,84 @@ const randomizeInputs = (pairs: [SimDevice, SimDevice][], rng: Rng, constants: n
   }
 };
 
+const randomizeControls = (pairs: Setup["inputs"]["pairs"], rng: Rng, constants: number[], hashes: number[]): void => {
+  for (const [a, b] of pairs) {
+    for (const name of ["Open", "Setting"]) {
+      const id = game.logicTypes[name];
+      if (id !== undefined && ["StructureLogicSwitch", "StructureLogicDial"].includes(a.prefab) && a.info?.read.includes(name)) {
+        const value = name === "Open" ? Math.round(rng()) : randomValue(rng, constants);
+        a.values.set(id, value);
+        b.values.set(id, value);
+      }
+    }
+    const id = game.logicSlotTypes.OccupantHash;
+    if (id !== undefined && hashes.length && a.slots[0] && b.slots[0]) {
+      const value = pick(rng, [0, ...hashes]) ?? 0;
+      a.slots[0].set(id, value);
+      b.slots[0].set(id, value);
+    }
+  }
+};
+
+const slotState = (world: World): string =>
+  [world.housing, ...world.pins, ...world.network]
+    .flatMap((device) => device?.slots.map((slot) => [...slot].map(([k, v]) => `${k}=${v}`).sort().join(",")) ?? [])
+    .join("|");
+
 export type Divergence = { tick: number; expected: string; actual: string };
 
-export const differentialTest = (source: string, code: string, ticks: number, seed: number): Divergence | undefined => {
+export const differentialTest = (source: string, code: string, ticks: number, seed: number, arena = false): Divergence | undefined => {
   const lowered = lowerProgram(parse(source));
   simplifyCfg(lowered.func);
   const rng = seededRng(seed);
   const constants = programConstants(lowered.func);
   const setup = buildWorlds(lowered.devices, rng);
   const [reference, target] = setup.worlds;
+  const blocks = [...lowered.func.blocks.values()];
+  const continuous = !blocks.some((b) => b.term.k === "halt");
+  const hashes = blocks.flatMap((block) =>
+    [...block.insts.flatMap(instUses), ...termUses(block.term)].flatMap((o) => o.k === "c" && Math.abs(o.v) >= 1e7 ? [o.v] : []),
+  );
+  if (arena) {
+    for (let n = 0; n < reference.stack.length; ++n) {
+      reference.stack[n] = target.stack[n] = rng();
+    }
+  }
   const interpreter = new IrInterpreter(lowered.func, reference);
   const machine = new Ic10Machine(code, target);
+  if (arena) {
+    for (let n = 0; n < machine.registers.length; ++n) {
+      if (n !== 16) {
+        machine.registers[n] = randomValue(rng, constants);
+      }
+    }
+  }
   for (let tick = 1; tick <= ticks; ++tick) {
     randomizeInputs(setup.inputs.pairs, rng, constants);
+    if (arena) {
+      randomizeControls(setup.inputs.pairs, rng, constants, hashes);
+    }
     reference.tick = tick;
     interpreter.tick();
     machine.tick();
+    for (let n = 0; n < reference.stack.length; ++n) {
+      if (!Object.is(reference.stack[n], target.stack[n])) {
+        return { tick, expected: `stack[${n}]=${reference.stack[n]}`, actual: `stack[${n}]=${target.stack[n]}` };
+      }
+    }
+    if (arena && (interpreter.error || machine.error)) {
+      return { tick, expected: "successful execution", actual: interpreter.error ?? machine.error?.kind ?? "" };
+    }
+    if (arena && continuous && machine.halted) {
+      return { tick, expected: "running", actual: "halted" };
+    }
+    if (arena) {
+      const expected = slotState(reference);
+      const actual = slotState(target);
+      if (expected !== actual) {
+        return { tick, expected, actual };
+      }
+    }
     const expected = reference.snapshot() + (interpreter.error ? ` error:${interpreter.error}` : "");
     const actual = target.snapshot() + (machine.error ? ` error:${machine.error.kind}` : "");
     if (expected !== actual) {

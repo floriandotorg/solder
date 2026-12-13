@@ -3,6 +3,7 @@ import { chainLayout, linearize, peephole, reachableBlocks, render } from "./emi
 import { selectInstructions } from "./isel";
 import { pureOps } from "../ic10/semantics";
 import { mSuccessors, type MFunc, type MInst } from "./mir";
+import { rollLoops } from "./loops";
 import { allocateRegisters } from "./regalloc";
 
 export type Generated = { lines: string[]; chars: number };
@@ -64,8 +65,8 @@ const zeroInitVariants = (mfunc: MFunc, alloc: Map<number, number>): [MFunc, Map
   return result;
 };
 
-export const generate = (func: Func): Generated => {
-  const mfunc = selectInstructions(func);
+export const generate = (func: Func, optimize = true): Generated => {
+  const mfunc = selectInstructions(func, optimize);
   sinkMachineYields(mfunc);
   const reachable = reachableBlocks(mfunc);
   for (const id of [...mfunc.blocks.keys()]) {
@@ -79,7 +80,9 @@ export const generate = (func: Func): Generated => {
   const variants: [MFunc, Map<number, number>][] = [[mfunc, alloc], ...zeroInitVariants(mfunc, alloc)];
   for (const [variant, registers] of variants) {
     for (const order of [chainLayout(variant, true), chainLayout(variant, false)]) {
-      const lines = render(peephole(linearize(variant, order), registers), registers);
+      const code = peephole(linearize(variant, order), registers);
+      const rolled = optimize ? rollLoops(code, registers) : undefined;
+      const lines = rolled ? render(rolled, new Map()) : render(code, registers);
       const candidate = { lines, chars: lines.reduce((acc, l) => acc + l.length + 1, 0) };
       if (!best || better(candidate, best)) {
         best = candidate;

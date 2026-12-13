@@ -65,6 +65,7 @@ bun run dev                                              # website locally at ht
 bun src/cli.ts examples/thermostat.solder              # IC10 on stdout
 bun src/cli.ts examples/thermostat.solder -o out.ic10 --stats
 bun test                                                 # tests including equivalence fuzzing
+bun run arena                                            # check assembly size and simulated behavior
 bun bench/run.ts --show                                  # benchmarks against hand-optimized code
 ```
 

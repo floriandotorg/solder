@@ -28,6 +28,7 @@ All rules below come from the decompiled game code (`Assets.Scripts.Objects.Elec
 2. **IR optimization** (`src/opt`, to a fixed point):
    * CFG simplification: unreachable blocks, block merging, parameters with a unique value, jump threading.
    * Constant folding with exact game semantics and algebraic rules, boolean simplifications (`select(c, 1, 0)` → `c`, `select(c, 0, x)` → `and(¬c, x)` with free inversion of comparisons), distribution of operations over `select` with constants.
+   * Hysteresis as `select`: `x or (b and y)` with a bool `b` becomes `select(b, y, x)` when `x` implies `y` (comparisons of the same value against constants, e.g. `r < 0.4` implies `r <= 0.9`), and dually `x and (b or y)` becomes `select(b, x, y)` when `y` implies `x`. Saves one line per hysteresis.
    * Value set analysis (finite sets of up to 12 elements, with widening) for enums, bools and counters.
    * CSE over the dominator tree, also for device reads, with kill rules for writes and `yield`.
    * Mark-and-sweep DCE, also for dead loop states.
@@ -63,7 +64,7 @@ All rules below come from the decompiled game code (`Assets.Scripts.Objects.Elec
 |---|---:|---:|---:|---|
 | airlock | 20 | 20 | 20 | 20, argument below |
 | blinker | 14 | 11 | 11 | |
-| generator | 9 | 8 | 8 | |
+| generator | 9 | 7 | 7 | |
 | greenhouse | 30 | 18 | 18 | |
 | growlight | 7 | 6 | 6 | 6, proven |
 | overheat | 5 | 5 | 5 | 5, proven |

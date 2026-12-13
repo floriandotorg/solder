@@ -282,7 +282,7 @@ export const compile = (source: string, options: CompileOptions = {}): CompileRe
   if (options.optimize === false) {
     const lowered = lowerProgram(program);
     simplifyCfg(lowered.func);
-    const plain = generate(lowered.func);
+    const plain = generate(lowered.func, false);
     return { code: nameHashes(plain.lines).join("\n"), lines: plain.lines.length, ir: formatFunc(lowered.func), encoding: new Map(), explored: 1 };
   }
   const search = { ...DEFAULT_SEARCH, ...options.search };

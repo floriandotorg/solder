@@ -1,0 +1,18 @@
+device a: Battery at d0
+device b: Battery at d1
+device c: Battery at d2
+device d: Battery at d3
+device e: Battery at d4
+device f: Battery at d5
+
+fn update(sensor: Battery, n: num) {
+  let change = sensor.Charge - self.mem(n)
+  self.mem(n) <- sensor.Charge
+  self.mem(n + 6) <- change * 2
+}
+
+fn main() {
+  [a, b, c, d, e, f].forEach(update)
+  yield
+  main()
+}

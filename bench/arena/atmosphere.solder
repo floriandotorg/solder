@@ -1,0 +1,18 @@
+device a: GasSensor at d0
+device b: GasSensor at d1
+device c: GasSensor at d2
+device d: GasSensor at d3
+device e: GasSensor at d4
+device f: GasSensor at d5
+
+fn update(sensor: GasSensor, n: num) {
+  let oxygen = sensor.Pressure * sensor.RatioOxygen
+  let breathable = oxygen > 16 and oxygen < 30 and sensor.RatioCarbonDioxide < 0.01
+  self.mem(n) <- if breathable { 1 } else { 0 }
+}
+
+fn main() {
+  [a, b, c, d, e, f].forEach(update)
+  yield
+  main()
+}

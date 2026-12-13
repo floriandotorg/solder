@@ -10,6 +10,7 @@
     "test": "bun test",
     "typecheck": "tsc --noEmit && tsc --noEmit -p web",
     "bench": "bun run bench/run.ts",
+    "arena": "bun run bench/arena.ts",
     "extract": "tools/extract/extract.sh",
     "examples": "bun tools/build-examples.ts",
     "prove": "bun tools/prove.ts",

@@ -1,0 +1,12 @@
+device sensor: GasSensor at d0
+device display: ConsoleLED5 at d1
+
+fn main() {
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].forEach(fn(n) => {
+    self.mem(n) <- self.mem(n + 1)
+  })
+  self.mem(15) <- sensor.Pressure
+  display.Setting <- sensor.Pressure - self.mem(0)
+  yield
+  main()
+}

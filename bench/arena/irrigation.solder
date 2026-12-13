@@ -1,0 +1,18 @@
+device a: VolumePump at d0
+device b: VolumePump at d1
+device c: VolumePump at d2
+device d: VolumePump at d3
+device e: VolumePump at d4
+device f: VolumePump at d5
+
+fn update(sensor: VolumePump, n: num) {
+  let target = clamp((1 - sensor.Ratio) * sensor.Maximum, 0, 100)
+  sensor.Setting <- target
+  sensor.On <- target > 1 and sensor.Error == 0
+}
+
+fn main() {
+  [a, b, c, d, e, f].forEach(update)
+  yield
+  main()
+}

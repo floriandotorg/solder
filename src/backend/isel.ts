@@ -1,4 +1,5 @@
-import { instUses, termUses, type DeviceRef, type Edge, type Func, type Inst, type Operand } from "../ir/ir";
+import { pureOps } from "../ic10/semantics";
+import { instUses, konst, operandKey, termUses, vref, type DeviceRef, type Edge, type Func, type Inst, type Operand } from "../ir/ir";
 import { game } from "../game";
 import { num, reg, type MFunc, type MInst, type MOperand, type MTerm } from "./mir";
 
@@ -118,7 +119,56 @@ export const sequentializeCopies = (copies: { dst: number; src: MOperand }[], fr
   return result;
 };
 
-export const selectInstructions = (func: Func): MFunc => {
+const shareEqualityTests = (instructions: Inst[], uses: Map<number, number>): Inst[] => {
+  if (!instructions.some((i) => i.k === "op" && i.op === "sne") || !instructions.some((i) => i.k === "op" && i.op === "seq")) {
+    return instructions;
+  }
+  const definitions = new Map<number, Extract<Inst, { k: "op" }>>();
+  const comparisons = new Map<string, Extract<Inst, { k: "op" }>>();
+  const key = (op: string, args: Operand[]) => op + args.map(operandKey).sort().join(",");
+  for (const inst of instructions) {
+    if (inst.k === "op") {
+      definitions.set(inst.dst, inst);
+      if (inst.op === "seq" || inst.op === "sne") {
+        comparisons.set(key(inst.op, inst.args), inst);
+      }
+    }
+  }
+  const replacements = new Map<Inst, Inst>();
+  const removed = new Set<Inst>();
+  for (const inst of instructions) {
+    if (inst.k !== "op" || (inst.op !== "and" && inst.op !== "or")) {
+      continue;
+    }
+    for (const [test, other] of [inst.args, [...inst.args].reverse()]) {
+      if (test?.k !== "v" || uses.get(test.id) !== 1 || other?.k !== "v") {
+        continue;
+      }
+      const def = definitions.get(test.id);
+      const flag = definitions.get(other.id);
+      if (!def || (def.op !== "seq" && def.op !== "sne") || !flag || !pureOps[flag.op]?.boolResult) {
+        continue;
+      }
+      const kept = comparisons.get(key(def.op === "seq" ? "sne" : "seq", def.args));
+      if (!kept || removed.has(kept)) {
+        continue;
+      }
+      if (instructions.indexOf(kept) > instructions.indexOf(def)) {
+        replacements.set(def, kept);
+        removed.add(kept);
+      } else {
+        removed.add(def);
+      }
+      const args = inst.op === "and" ? [vref(kept.dst), konst(0), other] : [vref(kept.dst), other, konst(1)];
+      replacements.set(inst, { ...inst, op: "select", args });
+      uses.set(kept.dst, (uses.get(kept.dst) ?? 0) + 1);
+      break;
+    }
+  }
+  return instructions.filter((i) => !removed.has(i)).map((i) => replacements.get(i) ?? i);
+};
+
+export const selectInstructions = (func: Func, optimize = true): MFunc => {
   const uses = new Map<number, number>();
   for (const block of func.blocks.values()) {
     for (const o of [...block.insts.flatMap(instUses), ...termUses(block.term)]) {
@@ -143,7 +193,7 @@ export const selectInstructions = (func: Func): MFunc => {
     );
   };
   for (const block of func.blocks.values()) {
-    const insts = block.insts.map(selectInst);
+    const insts = (optimize ? shareEqualityTests(block.insts, uses) : block.insts).map(selectInst);
     let term: MTerm;
     const t = block.term;
     if (t.k === "halt") {

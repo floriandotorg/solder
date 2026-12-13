@@ -1,0 +1,19 @@
+device a: Sorter at d0
+device b: Sorter at d1
+device c: Sorter at d2
+device d: Sorter at d3
+device e: Sorter at d4
+device f: Sorter at d5
+
+fn update(sensor: Sorter, n: num) {
+  let item = sensor.slot(0).OccupantHash
+  let ore = item == hash("ItemGoldOre") or item == hash("ItemIronOre")
+  sensor.Output <- if ore { 1 } else { 0 }
+  sensor.On <- sensor.Error == 0
+}
+
+fn main() {
+  [a, b, c, d, e, f].forEach(update)
+  yield
+  main()
+}

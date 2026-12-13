@@ -1,0 +1,59 @@
+import { createHash } from "node:crypto";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { z } from "zod";
+import { compile } from "../src/compiler";
+import { game } from "../src/game";
+import { differentialTest } from "../src/interp/harness";
+
+const scores = z.record(z.string(), z.object({ hash: z.string(), lines: z.number().int().positive() }));
+const args = process.argv.slice(2);
+const record = args.includes("--record");
+const load = (path: string) => scores.parse(JSON.parse(readFileSync(path, "utf8")));
+const baseline = record ? undefined : load("bench/baseline.json");
+const current: z.infer<typeof scores> = {};
+const programs = ["bench/arena", "bench/programs"].flatMap((dir) =>
+  readdirSync(dir).filter((file) => file.endsWith(".solder")).sort().map((file) => `${dir}/${file}`),
+);
+if (baseline && Object.keys(baseline).length !== programs.length) {
+  throw new Error("Arena program count changed");
+}
+
+let before = 0;
+let after = 0;
+console.log("program          before  now saved");
+for (const path of programs) {
+  const source = readFileSync(path, "utf8");
+  const hash = createHash("sha256").update(source).digest("hex");
+  if (baseline && baseline[path]?.hash !== hash) {
+    throw new Error(`Baseline mismatch for ${path}`);
+  }
+  const { code } = compile(source);
+  const assembly = code.split("\n");
+  const lines = assembly.length;
+  const limits = game.limits;
+  if (!code || lines > limits.lines || code.length > limits.fileSize || assembly.some((line) => line.length > limits.lineLength)) {
+    throw new Error(`${path} exceeds IC10 limits or is empty`);
+  }
+  for (let n = 1; n <= 4; ++n) {
+    const seed = n * 104729;
+    const failure = differentialTest(source, code, 600, seed, true);
+    if (failure) {
+      throw new Error(`${path} seed ${seed} tick ${failure.tick}\nexpected ${failure.expected}\nactual ${failure.actual}\n${code}`);
+    }
+  }
+  current[path] = { hash, lines };
+  const old = baseline?.[path]?.lines ?? lines;
+  before += old;
+  after += lines;
+  const name = path.split("/").at(-1)?.replace(".solder", "") ?? path;
+  console.log(`${name.padEnd(16)} ${String(old).padStart(6)} ${String(lines).padStart(4)} ${String(old - lines).padStart(5)} ok`);
+  if (args.includes("--show")) {
+    console.log(code);
+  }
+}
+console.log(`${before} -> ${after} lines, saved ${before - after} (${(100 * (before - after) / before).toFixed(2)}%)`);
+if (record) {
+  writeFileSync("bench/baseline.json", JSON.stringify(current, null, 2) + "\n", { flag: "wx" });
+} else if (after * 10 > before * 7) {
+  process.exitCode = 1;
+}

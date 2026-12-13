@@ -198,3 +198,46 @@ test("two declarations of the same device are an error", () => {
   expect(error(`devices a: WallLight named "X"\ndevices b: WallLight named "X"${main}`)).toBe(`2:9: 'b' means every WallLight named "X", like 'a'`);
   expect(error(`device a: GasSensor at d0\ndevice b: GasSensor at d1\ndevices c: WallLight\ndevices d: WallLight named "X"\ndevice e: WallLight at d2${main}`)).toBe("compiled");
 });
+
+const hysteresis = (on: string): string => `
+device sensor: GasSensor at d0
+device heater: WallHeater at d1
+fn main(running: bool = false) {
+  let t = sensor.Temperature
+  let on = ${on}
+  heater.On <- on
+  yield
+  main(on)
+}`;
+
+test("hysteresis written with or/and becomes a select", () => {
+  const lines = (on: string): number => verified(hysteresis(on)).split("\n").length;
+  expect(lines("if running { t <= 295 } else { t < 280 }")).toBe(7);
+  expect(lines("t < 280 or (running and t <= 295)")).toBe(7);
+  expect(lines("(running and t <= 295) or t < 280")).toBe(7);
+  expect(lines("t > 300 or running and t > 290")).toBe(7);
+  expect(lines("280 > t or (t <= 295 and running)")).toBe(7);
+  expect(lines("t <= 295 and (running or t < 280)")).toBe(7);
+});
+
+test("hysteresis rule leaves non-implied comparisons alone", () => {
+  verified(hysteresis("t < 300 or (running and t <= 290)"));
+  verified(hysteresis("t < 280 or (running and t > 295)"));
+  verified(hysteresis("t <= 280 or (running and t < 280)"));
+  verified(hysteresis("t < 280 or (running and t < 280)"));
+});
+
+test("std.power.backupGenerator compiles to a select", () => {
+  const code = verified(`
+import std.power
+device battery: Battery at d0
+device generator: SolidFuelGenerator at d1
+fn main(running: bool = false) {
+  let on = power.backupGenerator(running, power.chargeRatio(battery), 0.4, 0.9)
+  generator.On <- on
+  yield
+  main(on)
+}`);
+  expect(code.split("\n").length).toBe(7);
+  expect(code).toContain("select");
+});

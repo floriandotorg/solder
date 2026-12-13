@@ -1,0 +1,19 @@
+device a: ConsoleLED5 at d0
+device b: ConsoleLED5 at d1
+device c: ConsoleLED5 at d2
+device d: ConsoleLED5 at d3
+device e: ConsoleLED5 at d4
+device f: ConsoleLED5 at d5
+
+fn update(sensor: ConsoleLED5, n: num) {
+  let value = self.mem(n)
+  sensor.Setting <- round(value * 100)
+  sensor.Color <- if value < 0.2 { Color.Red } else { Color.Green }
+  sensor.On <- value > 0
+}
+
+fn main() {
+  [a, b, c, d, e, f].forEach(update)
+  yield
+  main()
+}

@@ -1,8 +1,7 @@
-l r1 d0 Ratio
-sle r2 r1 0.9
-and sp r2 sp
-bge r1 0.2 5
-move sp 1
+l r2 d0 Ratio
+slt r1 r2 0.2
+sle r2 r2 0.9
+select sp sp r2 r1
 s d1 On sp
 yield
 j 0

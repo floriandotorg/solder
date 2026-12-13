@@ -286,6 +286,70 @@ const distributeOverSelect = (inst: Extract<Inst, { k: "op" }>, ctx: FoldContext
   return { inst: { k: "op", op: "select", dst: inst.dst, args: [cond, a, b] } };
 };
 
+type Bound = { value: Operand; upper: boolean; strict: boolean; limit: number };
+
+const BOUND_SHAPES: Record<string, { upper: boolean; strict: boolean; zero?: boolean }> = {
+  slt: { upper: true, strict: true },
+  sle: { upper: true, strict: false },
+  sgt: { upper: false, strict: true },
+  sge: { upper: false, strict: false },
+  sltz: { upper: true, strict: true, zero: true },
+  slez: { upper: true, strict: false, zero: true },
+  sgtz: { upper: false, strict: true, zero: true },
+  sgez: { upper: false, strict: false, zero: true },
+};
+
+const boundOf = (o: Operand | undefined, ctx: FoldContext): Bound | undefined => {
+  const def = o?.k === "v" ? ctx.defs.get(o.id) : undefined;
+  const shape = def ? BOUND_SHAPES[def.op] : undefined;
+  if (!def || !shape) {
+    return undefined;
+  }
+  const [x, y] = def.args;
+  if (shape.zero) {
+    return x ? { value: x, upper: shape.upper, strict: shape.strict, limit: 0 } : undefined;
+  }
+  if (x?.k === "v" && y?.k === "c") {
+    return { value: x, upper: shape.upper, strict: shape.strict, limit: y.v };
+  }
+  if (x?.k === "c" && y?.k === "v") {
+    return { value: y, upper: !shape.upper, strict: shape.strict, limit: x.v };
+  }
+  return undefined;
+};
+
+const implies = (p: Operand | undefined, q: Operand | undefined, ctx: FoldContext): boolean => {
+  const a = boundOf(p, ctx);
+  const b = boundOf(q, ctx);
+  if (!a || !b || a.upper !== b.upper || !sameOperand(a.value, b.value)) {
+    return false;
+  }
+  const tighter = a.upper ? a.limit < b.limit : a.limit > b.limit;
+  return tighter || (a.limit === b.limit && (a.strict || !b.strict));
+};
+
+const hysteresisSelect = (inst: Extract<Inst, { k: "op" }>, ctx: FoldContext, isBool: (o: Operand | undefined) => boolean): Rewrite => {
+  const inner = inst.op === "or" ? "and" : "or";
+  for (const [outer, nested] of [inst.args, [...inst.args].reverse()]) {
+    const def = nested?.k === "v" ? ctx.defs.get(nested.id) : undefined;
+    if (!outer || !isBool(outer) || def?.op !== inner) {
+      continue;
+    }
+    for (const [flag, compare] of [def.args, [...def.args].reverse()]) {
+      if (!flag || !compare || !isBool(flag)) {
+        continue;
+      }
+      if (inst.op === "or" && implies(outer, compare, ctx)) {
+        return { inst: { k: "op", op: "select", dst: inst.dst, args: [flag, compare, outer] } };
+      }
+      if (inst.op === "and" && implies(compare, outer, ctx)) {
+        return { inst: { k: "op", op: "select", dst: inst.dst, args: [flag, outer, compare] } };
+      }
+    }
+  }
+  return undefined;
+};
+
 const simplifyOp = (inst: Extract<Inst, { k: "op" }>, ctx: FoldContext): Rewrite => {
   const bools = ctx.bools;
   const [a, b, c] = inst.args;
@@ -384,7 +448,7 @@ const simplifyOp = (inst: Extract<Inst, { k: "op" }>, ctx: FoldContext): Rewrite
       if (isConst(a, 1) && isBool(b) && b) {
         return { replace: b };
       }
-      return undefined;
+      return hysteresisSelect(inst, ctx, isBool);
     case "or":
       if (isConst(b, 0) && isBool(a) && a) {
         return { replace: a };
@@ -395,7 +459,7 @@ const simplifyOp = (inst: Extract<Inst, { k: "op" }>, ctx: FoldContext): Rewrite
       if ((isConst(a, 1) && isBool(b)) || (isConst(b, 1) && isBool(a))) {
         return { replace: konst(1) };
       }
-      return undefined;
+      return hysteresisSelect(inst, ctx, isBool);
     case "sne":
       if (isConst(b, 0) && isBool(a) && a) {
         return { replace: a };
