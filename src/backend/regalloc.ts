@@ -110,7 +110,7 @@ export const interference = (func: MFunc, live: Liveness): Interference => {
 
 export type Allocation = Map<number, number>;
 
-export const allocateRegisters = (func: MFunc, preferZero: Set<number> = new Set()): Allocation => {
+export const allocateRegisters = (func: MFunc, preferZero: Set<number> = new Set(), alignRepeated = false): Allocation => {
   const live = liveness(func);
   const graph = interference(func, live);
   const parent = new Map<number, number>();
@@ -166,6 +166,25 @@ export const allocateRegisters = (func: MFunc, preferZero: Set<number> = new Set
       throw new CompileError(`program needs more than ${REGISTER_COUNT} values alive at the same time; split long expressions or reduce state`);
     }
     color.set(root, choice);
+  }
+  if (alignRepeated) {
+    for (const block of func.blocks.values()) {
+      const previous = new Map<string, number>();
+      for (const inst of block.insts) {
+        const input = inst.ops[1];
+        if (inst.def === undefined || input?.k !== "r" || inst.ops[2]?.k !== "n") {
+          continue;
+        }
+        const root = find(inst.def);
+        const key = `${inst.op}/${input.id}`;
+        const earlier = previous.get(key);
+        previous.set(key, root);
+        const preferred = earlier === undefined ? undefined : color.get(earlier);
+        if (preferred !== undefined && root !== zeroPreferred && !merged.has(root) && ![...neighbors(root)].some((r) => color.get(r) === preferred)) {
+          color.set(root, preferred);
+        }
+      }
+    }
   }
   const allocation: Allocation = new Map();
   for (const v of graph.keys()) {

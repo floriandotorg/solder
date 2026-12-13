@@ -1,0 +1,18 @@
+device a: GasSensor at d0
+device b: GasSensor at d1
+device c: GasSensor at d2
+device d: GasSensor at d3
+device e: GasSensor at d4
+device f: GasSensor at d5
+
+fn record(sensor: GasSensor, n: num) {
+  self.mem(3 * n) <- sensor.Pressure
+  self.mem(3 * n + 1) <- sensor.Temperature - 273.15
+  self.mem(3 * n + 2) <- sensor.Pressure * sensor.RatioOxygen
+}
+
+fn main() {
+  [a, b, c, d, e, f].forEach(record)
+  yield
+  main()
+}

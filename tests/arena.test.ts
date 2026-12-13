@@ -104,8 +104,37 @@ test("loop formation requires matching branch destinations and a single entry", 
   ];
   const alloc = new Map([[0, 0]]);
   const matching = [...body(0, 1), ...body(1, 3)];
-  expect(rollLoops(matching, alloc)).toHaveLength(7);
+  expect(rollLoops(matching, alloc)).toHaveLength(6);
+  expect(rollLoops(matching, new Map([[0, 16]]))).toHaveLength(7);
   expect(rollLoops([branch(1), ...matching], alloc)).toBeUndefined();
   expect(rollLoops([branch(3), ...matching], alloc)).toBeUndefined();
   expect(rollLoops([...body(0, 1), ...body(1, 2)], alloc)).toBeUndefined();
+});
+
+test("arena detects transient device changes even when the final value matches", () => {
+  const source = "device light: WallLight at d0\nfn main() { light.On <- false }";
+  expect(differentialTest(source, "s d0 On 1\ns d0 On 0", 1, 1, true)?.tick).toBe(1);
+});
+
+for (const [name, limit] of [
+  ["pressurelog", 13],
+  ["downsample", 23],
+  ["telemetry", 18],
+  ["levels", 12],
+  ["zones", 15],
+  ["smoothing", 30],
+] as const) {
+  test(`compact controller preserves execution for ${name}`, () => {
+    const source = readFileSync(`bench/controllers/${name}.solder`, "utf8");
+    const { code, lines } = compile(source);
+    expect(differentialTest(source, code, 100, 444, true)).toBeUndefined();
+    expect(lines).toBeLessThanOrEqual(limit);
+  });
+}
+
+test("a final sequential stack write advances the loop counter", () => {
+  const source = workload("history");
+  const { code } = compile(source);
+  expect(code).toContain("push ");
+  expect(differentialTest(source, code, 100, 742, true)).toBeUndefined();
 });

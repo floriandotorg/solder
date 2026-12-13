@@ -74,7 +74,7 @@ export const generate = (func: Func, optimize = true): Generated => {
       mfunc.blocks.delete(id);
     }
   }
-  const alloc = allocateRegisters(mfunc);
+  const alloc = allocateRegisters(mfunc, new Set(), optimize);
   removeSelfMoves(mfunc, alloc);
   let best: Generated | undefined;
   const variants: [MFunc, Map<number, number>][] = [[mfunc, alloc], ...zeroInitVariants(mfunc, alloc)];

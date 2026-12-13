@@ -9,9 +9,15 @@ const scores = z.record(z.string(), z.object({ hash: z.string(), lines: z.number
 const args = process.argv.slice(2);
 const record = args.includes("--record");
 const load = (path: string) => scores.parse(JSON.parse(readFileSync(path, "utf8")));
-const baseline = record ? undefined : load("bench/baseline.json");
+const legacy = args.includes("--legacy");
+const baselinePath = legacy ? "bench/baseline.json" : "bench/baseline-v2.json";
+const baseline = record ? undefined : load(baselinePath);
 const current: z.infer<typeof scores> = {};
-const programs = ["bench/arena", "bench/programs"].flatMap((dir) =>
+const directories = ["bench/arena", "bench/programs"];
+if (!legacy) {
+  directories.push("bench/controllers");
+}
+const programs = directories.flatMap((dir) =>
   readdirSync(dir).filter((file) => file.endsWith(".solder")).sort().map((file) => `${dir}/${file}`),
 );
 if (baseline && Object.keys(baseline).length !== programs.length) {
@@ -53,7 +59,7 @@ for (const path of programs) {
 }
 console.log(`${before} -> ${after} lines, saved ${before - after} (${(100 * (before - after) / before).toFixed(2)}%)`);
 if (record) {
-  writeFileSync("bench/baseline.json", JSON.stringify(current, null, 2) + "\n", { flag: "wx" });
+  writeFileSync(baselinePath, JSON.stringify(current, null, 2) + "\n", { flag: "wx" });
 } else if (after * 10 > before * 7) {
   process.exitCode = 1;
 }

@@ -2,14 +2,18 @@ import { game } from "../game";
 import type { LInst } from "./emit";
 import { num, reg, type MOperand } from "./mir";
 
-const indexOf = (op: string, position: number, operand: MOperand): number | undefined => {
+const counterValue = (op: string, position: number, operand: MOperand): number | undefined => {
   if (operand.k === "d" && /^d\d+$/.test(operand.text)) {
     return Number(operand.text.slice(1));
   }
-  if (operand.k === "n" && operand.text === undefined && Number.isSafeInteger(operand.v) && operand.v >= 0 && operand.v < game.limits.stack) {
-    if ((position === 2 && (op === "get" || op === "ls")) || (position === 1 && (op === "put" || op === "ss"))) {
-      return operand.v;
-    }
+  if (operand.k !== "n" || operand.text !== undefined || !Number.isInteger(operand.v) || Object.is(operand.v, -0) || Math.abs(operand.v) > 2 ** 31) {
+    return undefined;
+  }
+  if (position === 2 && ["get", "ls", "s", "put", "slt", "sle", "sgt", "sge", "seq", "sne"].includes(op)) {
+    return operand.v;
+  }
+  if (position === 1 && (op === "put" || op === "ss")) {
+    return operand.v;
   }
   return undefined;
 };
@@ -25,43 +29,141 @@ const same = (a: MOperand, b: MOperand): boolean => {
   }
 };
 
-type Loop = { start: number; width: number; count: number; saved: number; counters: Map<number, number>; indexed: Map<MOperand, number> };
+const STACK_POINTER = 16;
 
-const emitLoop = (code: LInst[], loop: Loop): LInst[] => {
+type Counter = { initial: number; step: number; register: number };
+type Loop = {
+  start: number;
+  width: number;
+  count: number;
+  saved: number;
+  overhead: number;
+  counters: Counter[];
+  indexed: Map<MOperand, Counter>;
+};
+
+const matchCounter = (
+  op: string, position: number, o: MOperand, next: MOperand, copy: number,
+  counters: Counter[], indexed: Map<MOperand, Counter>, available: number[],
+): boolean => {
+  const value = counterValue(op, position, o);
+  const nextValue = counterValue(op, position, next);
+  if (value === undefined || nextValue === undefined) {
+    return false;
+  }
+  if (copy === 1) {
+    const step = nextValue - value;
+    let counter = counters.find((c) => c.initial === value && c.step === step);
+    if (!counter) {
+      const register = available[counters.length];
+      if (register === undefined || step === 0) {
+        return false;
+      }
+      counter = { initial: value, step, register };
+      counters.push(counter);
+    }
+    indexed.set(o, counter);
+  }
+  const counter = indexed.get(o);
+  return counter !== undefined && nextValue === value + copy * counter.step;
+};
+
+const useStackPointer = (last: LInst | undefined, indexed: Map<MOperand, Counter>, counters: Counter[]): void => {
+  const [device, address] = last?.ops ?? [];
+  if (last?.op !== "put" || device?.k !== "d" || device.text !== "db" || !address) {
+    return;
+  }
+  const output = indexed.get(address);
+  if (output?.step !== 1 || output.initial < 0 || output.initial + 2 > game.limits.stack) {
+    return;
+  }
+  output.register = STACK_POINTER;
+  counters.splice(counters.indexOf(output), 1);
+  counters.unshift(output);
+};
+
+const emitLoop = (code: LInst[], loop: Loop): void => {
   const { start, width, count, counters, indexed } = loop;
   const body = code.slice(start, start + width);
-  const [primary, ...offsets] = counters;
+  const primary = counters[0];
   if (!primary) {
     throw new Error("Loop requires a counter");
   }
-  const [initial, counter] = primary;
-  const r = reg(counter);
-  const label = -2;
+  const { initial, step, register } = primary;
+  const r = reg(register);
+  const label = -2 - start;
+  const setup: LInst[] = [];
+  const offsets: LInst[] = [];
+  const updates: LInst[] = [];
+  for (const counter of counters) {
+    const dest = reg(counter.register);
+    const base = counters.find((other) => other.step === counter.step);
+    if (base && base !== counter) {
+      offsets.push({ op: "add", ops: [dest, reg(base.register), num(counter.initial - base.initial)], labels: [] });
+    } else {
+      setup.push({ op: "move", ops: [dest, num(counter.initial)], labels: [] });
+      if (counter.register !== STACK_POINTER) {
+        updates.push({ op: "add", ops: [dest, dest, num(counter.step)], labels: [] });
+      }
+    }
+  }
   const replacement: LInst[] = [
-    { op: "move", ops: [r, num(initial)], labels: body[0]?.labels ?? [] },
-    ...offsets.map(([base, dest]) => ({ op: "add", ops: [reg(dest), r, num(base - initial)], labels: [] })),
-    ...body.map((inst, n) => ({
-      ...inst,
-      labels: n === 0 ? [] : inst.labels,
-      ops: inst.ops.map((o): MOperand => {
-        const index = indexed.get(o);
+    ...setup,
+    ...offsets,
+    ...body.map((inst, n) => {
+      const push = register === STACK_POINTER && n === width - 1;
+      const operands = push ? inst.ops.slice(2) : inst.ops;
+      const ops = operands.map((o): MOperand => {
+        const index = indexed.get(o)?.register;
         if (index === undefined) {
           return o;
         }
         return o.k === "d" ? { k: "d", text: `dr${index}` } : reg(index);
-      }),
-    })),
-    { op: "add", ops: [r, r, num(1)], labels: [] },
-    { op: "blt", ops: [r, num(initial + count)], labels: [], target: { label, yieldFirst: false } },
+      });
+      return { ...inst, op: push ? "push" : inst.op, labels: n === 0 ? [] : inst.labels, ops };
+    }),
+    ...updates,
+    { op: step > 0 ? "blt" : "bgt", ops: [r, num(initial + count * step)], labels: [], target: { label, yieldFirst: false } },
   ];
-  replacement[1]?.labels.push(label);
+  replacement[0]?.labels.push(...(body[0]?.labels ?? []));
+  replacement[setup.length]?.labels.push(label);
   code.splice(start, count * width, ...replacement);
-  return code;
+};
+
+type Plan = { saved: number; loops: Loop[] };
+
+const selectLoops = (candidates: Loop[][], budget: number): Loop[] => {
+  const cache = new Map<number, Plan>();
+  const best = (start: number, remaining: number): Plan => {
+    const key = start * (budget + 1) + remaining;
+    const cached = cache.get(key);
+    if (cached) {
+      return cached;
+    }
+    const options = candidates[start];
+    if (!options) {
+      return { saved: 0, loops: [] };
+    }
+    let plan = best(start + 1, remaining);
+    for (const loop of options) {
+      if (loop.overhead > remaining) {
+        continue;
+      }
+      const rest = best(start + loop.count * loop.width, remaining - loop.overhead);
+      const saved = loop.saved + rest.saved;
+      if (saved > plan.saved) {
+        plan = { saved, loops: [...rest.loops, loop] };
+      }
+    }
+    cache.set(key, plan);
+    return plan;
+  };
+  return best(0, budget).loops;
 };
 
 export const rollLoops = (input: LInst[], alloc: Map<number, number>): LInst[] | undefined => {
   const limit = game.limits.instructionsPerTick;
-  if (input.length < 5 || input.length + 5 > limit || !input.some((i) => i.ops.some((o, n) => indexOf(i.op, n, o) !== undefined))) {
+  if (input.length < 4 || input.length + 3 > limit || !input.some((i) => i.ops.some((o, n) => counterValue(i.op, n, o) !== undefined))) {
     return undefined;
   }
   const positions = new Map<number, number>();
@@ -97,15 +199,15 @@ export const rollLoops = (input: LInst[], alloc: Map<number, number>): LInst[] |
     ...i,
     ops: i.ops.map((o) => o.k === "r" ? reg(alloc.get(o.id) ?? o.id) : { ...o }),
   }));
-  let best: Loop | undefined;
+  const candidates = code.map((): Loop[] => []);
   for (const [start, first] of code.entries()) {
     for (let width = 1; start + 2 * width <= code.length; ++width) {
       if (code[start + width]?.op !== first.op) {
         continue;
       }
       const body = code.slice(start, start + width);
-      const counters = new Map<number, number>();
-      const indexed = new Map<MOperand, number>();
+      const counters: Counter[] = [];
+      const indexed = new Map<MOperand, Counter>();
       for (let copy = 1; start + (copy + 1) * width <= code.length; ++copy) {
         const nextStart = start + copy * width;
         const matches = body.every((inst, n) => {
@@ -130,34 +232,39 @@ export const rollLoops = (input: LInst[], alloc: Map<number, number>): LInst[] |
             if (same(o, next)) {
               return !indexed.has(o);
             }
-            const value = indexOf(inst.op, position, o);
-            if (value === undefined || indexOf(inst.op, position, next) !== value + copy) {
-              return false;
-            }
-            if (copy === 1) {
-              const counter = counters.get(value) ?? available[counters.size];
-              if (counter === undefined) {
-                return false;
-              }
-              counters.set(value, counter);
-              indexed.set(o, counter);
-            }
-            return indexed.has(o);
+            return matchCounter(inst.op, position, o, next, copy, counters, indexed, available);
           });
         });
-        if (!matches || counters.size === 0) {
+        if (!matches || counters.length === 0) {
           break;
         }
         const count = copy + 1;
-        const saved = copy * width - counters.size - 2;
-        if (input.length + 1 + count * (counters.size + 1) > limit) {
+        if (copy === 1 && !used.has(STACK_POINTER)) {
+          useStackPointer(body.at(-1), indexed, counters);
+        }
+        const primary = counters[0];
+        const push = primary?.register === STACK_POINTER;
+        if (push && primary.initial + count > game.limits.stack) {
           break;
         }
-        if (saved > (best?.saved ?? 0)) {
-          best = { start, width, count, saved, counters, indexed };
+        const setup = new Set(counters.map((c) => c.step)).size;
+        const perIteration = counters.length + 1 - Number(push);
+        const saved = copy * width - setup - perIteration;
+        const overhead = setup + count * perIteration;
+        if (input.length + overhead > limit) {
+          break;
+        }
+        if (saved > 0) {
+          candidates[start]?.push({ start, width, count, saved, overhead, counters, indexed });
         }
       }
     }
   }
-  return best ? emitLoop(code, best) : undefined;
+  if (!candidates.some((options) => options.length)) {
+    return undefined;
+  }
+  for (const loop of selectLoops(candidates, limit - input.length)) {
+    emitLoop(code, loop);
+  }
+  return code;
 };

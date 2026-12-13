@@ -129,6 +129,12 @@ const randomizeControls = (pairs: Setup["inputs"]["pairs"], rng: Rng, constants:
   }
 };
 
+const changedOutputs = (world: World): string => {
+  const changes = world.writes.map(({ device, logicType, value }) => `${device.referenceId}.${logicType}=${value}`);
+  world.writes.length = 0;
+  return changes.join(", ");
+};
+
 const slotState = (world: World): string =>
   [world.housing, ...world.pins, ...world.network]
     .flatMap((device) => device?.slots.map((slot) => [...slot].map(([k, v]) => `${k}=${v}`).sort().join(",")) ?? [])
@@ -182,6 +188,11 @@ export const differentialTest = (source: string, code: string, ticks: number, se
       return { tick, expected: "running", actual: "halted" };
     }
     if (arena) {
+      const changes = changedOutputs(reference);
+      const emitted = changedOutputs(target);
+      if (changes !== emitted) {
+        return { tick, expected: changes, actual: emitted };
+      }
       const expected = slotState(reference);
       const actual = slotState(target);
       if (expected !== actual) {

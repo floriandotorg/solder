@@ -1,0 +1,16 @@
+device sensor: GasSensor at d0
+device gauge: ConsoleLED5 at d1
+
+fn main(n: num = 0) {
+  self.mem(n) <- sensor.Pressure
+  let bins = [0, 1, 2, 3, 4, 5, 6]
+  bins.forEach(fn(i) => {
+    self.mem(7 + i) <- (self.mem(i) + self.mem(7 + i)) / 2
+  })
+  bins.forEach(fn(i) => {
+    self.mem(14 + i) <- abs(self.mem(i) - self.mem(7 + i))
+  })
+  gauge.Setting <- self.mem(14 + n)
+  yield
+  main((n + 1) % 7)
+}

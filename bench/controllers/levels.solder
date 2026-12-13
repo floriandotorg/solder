@@ -1,0 +1,17 @@
+device tank: GasSensor at d0
+device a: ConsoleLED5 at d1
+device b: ConsoleLED5 at d2
+device c: ConsoleLED5 at d3
+device d: ConsoleLED5 at d4
+device e: ConsoleLED5 at d5
+
+fn main() {
+  let pressure = tank.Pressure
+  [a, b, c, d, e].forEach(fn(panel, n) => {
+    let threshold = (n + 1) * 100
+    panel.Setting <- threshold
+    panel.On <- pressure >= threshold
+  })
+  yield
+  main()
+}

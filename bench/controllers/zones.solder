@@ -1,0 +1,18 @@
+device a: GasSensor at d0
+device h1: WallHeater at d1
+device b: GasSensor at d2
+device h2: WallHeater at d3
+device c: GasSensor at d4
+device h3: WallHeater at d5
+
+fn regulate(room: GasSensor, heater: WallHeater, target: num) {
+  heater.On <- room.Temperature < target and room.Pressure > 10
+}
+
+fn main() {
+  regulate(a, h1, 290)
+  regulate(b, h2, 293)
+  regulate(c, h3, 296)
+  yield
+  main()
+}
