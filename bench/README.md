@@ -17,6 +17,50 @@ Iterations 34 to 37 each remove one line. No program grew. The 66 are at 953 lin
 
 Always moving shared operations up made `structs` six lines longer, so iteration 37 is a search step that is only kept when the measured result is shorter.
 
+Iterations 38 to 60 remove 57 more lines from 41 programs. No program grew. The 66 are at 907 lines, the examples at 176 and the full set at 1,083 (442 of 1,525 lines saved, 28.98%). The size check caps the original 62 at 849, the 66 at 907 and the total at 1,083.
+
+| Iteration | Change | Programs | Original 66 | Examples | Total |
+| ---: | --- | --- | ---: | ---: | ---: |
+| 38 | Join a pause in front of a loop branch with the branch and reuse a pausing jump for the exit | alarm | 952 | 187 | 1,139 |
+| 39 | Treat slot occupancy as a truth value | features | 952 | 186 | 1,138 |
+| 40 | Push before a negated one-based sample and divide the pointer by the negated divisor | leak | 951 | 186 | 1,137 |
+| 41 | Limit a sorting class read to the values of its enum | sortclass | 951 | 184 | 1,135 |
+| 42 | Read a function of a small enum from a packed table | sortclass | 951 | 183 | 1,134 |
+| 43 | Step a short cyclic counter through a packed table | blinker | 950 | 183 | 1,133 |
+| 44 | Join a final sample at the wrapped counter value with a circular loop | softstart | 947 | 183 | 1,130 |
+| 45 | Wrap a ramp that rises and falls and take a minimum | dimmer | 946 | 183 | 1,129 |
+| 46 | Turn a final tick of constant writes into the wrapped pass of a circular loop | thermal | 945 | 183 | 1,128 |
+| 47 | Count the filled pointer back down in a second loop | playback | 944 | 183 | 1,127 |
+| 48 | Keep a power of two of a wrapping counter as a doubling state | bitwalk, gain | 942 | 183 | 1,125 |
+| 49 | Scale a wrapping counter so a switch reads it without a comparison | growlight, greenhouse, library | 940 | 182 | 1,122 |
+| 50 | Pause a loop that fills one tick with a branch to the next line | atmosphere, battery, conveyors, dashboard, irrigation, levels, telemetry, zones | 932 | 182 | 1,114 |
+| 51 | Read `and` and `or` of two conditions through an indirect register | 15 programs | 913 | 180 | 1,093 |
+| 52 | Combine a packed cyclic counter with a second value in one instruction | base | 912 | 180 | 1,092 |
+| 53 | Keep one constant choice in a start register when line 0 is free | tankdisplay | 911 | 180 | 1,091 |
+| 54 | Write a fresh condition through the state register it is combined with | generator | 910 | 180 | 1,090 |
+| 55 | Keep the same register for a repeated result when registers are assigned in program order | arrays | 910 | 179 | 1,089 |
+| 56 | Measure the indirect write without the table reads when both cannot be placed | rooms | 910 | 178 | 1,088 |
+| 57 | Share one guarded write between opposite writes under conditions that exclude each other | counter | 910 | 177 | 1,087 |
+| 58 | Start a counter from the link register when its loop is only entered by a branch | alarm | 909 | 177 | 1,086 |
+| 59 | Use the line a jump links to as the state value that is set in front of it | features | 909 | 176 | 1,085 |
+| 60 | Interpolate a scaled share between zero and one in one instruction | greenhouse | 907 | 176 | 1,083 |
+
+Iteration 51 covers sorter, atmosphere, conveyors, zones, curing, dispatch, heatmap, pumpcurve, solarlog, the five profiles and furnace. `greenhouse` in `profiles/` lost four lines, `curing`, `loadtest` and `furnace` two each. It includes a step that delays an operation to its first use, which frees `r0` and `r1` for a second lookup in `curing`.
+
+Iterations 39 and 41 rely on two facts about the game: a slot reports `Occupied` as 0 or 1 and `SortingClass` as a member of its enum. The simulator already generates only such values for these two slot properties. The compiler drops the assumption for a program that writes the property itself. Every other device and memory read can still be any number, including NaN.
+
+Iterations 49 to 51 use three properties of the chip that earlier iterations left alone. A conditional branch to its own next line with a negative target is a pause that only happens when the condition holds. A program that needs a start value anyway can spend line 0 on it and end in `j -1`, which pays for the line with the pause it no longer needs. And `rr0` reads `r0` or `r1` depending on a flag in `r0`, so `a and b` needs no instruction when `a` sits in `r0` and `b` in `r1`, and `a or b` none when `a` sits in `r1` and `b` in `r0`.
+
+Iteration 54 uses an indirect register as a destination. With the state in `r0`, `slt rr0 r2 0.2` writes the comparison into `r0` while the state is 0 and into `r1` while it is 1, so the state becomes `state or ratio < 0.2` without an `or`. A state that holds between two thresholds enters the same way and leaves with a `select`, which saves the `seqz` that kept it for NaN. Only one state per program can use this, because `r1` must be free at that line.
+
+Iteration 57 handles `if cold { heater.On <- true } else if hot { heater.On <- false; ... }`. Both writes store the value of `cold`, and `cold` and `hot` cannot hold together, so one write behind `beq cold hot` replaces the two writes and a jump.
+
+Iterations 58 and 59 use `jal` and the linking branches, which store the number of the next line in `ra` when they jump. A loop that is only entered by one branch starts its counter there and shifts the bound: `bltal r0 50 3` leaves 2 in `ra`, and the loop runs while `ra` is below 8. A state value that is only assigned right in front of a jump becomes that line number, so `move r1 2` and `j 2` turn into `jal 2`, and the test for the state compares with 36.
+
+Iteration 60 turns `288 + 12 * max(0, sin(x))` into `lerp r4 288 300 r0`. The instruction clamps its weight to the range from 0 to 1, which covers the `max` because a sine never exceeds 1, and it multiplies and adds in the same order as the source. The test `daylight > 0.1` reads the sine directly.
+
+The compiler now measures more layouts per program, so the arena takes about one and a half times as long as at iteration 37.
+
 ### Floor
 
 An IC10 instruction makes at most one device access, and a program that pauses once per pass needs two lines for the pause and the jump back. Counting only the distinct device reads and writes in the 76 emitted programs plus those two lines gives 440 lines, before any arithmetic, comparison, counter or stack instruction. A total of 400 lines or less is therefore out of reach for this suite, and it would need an average of 5.26 lines per program when the smallest ones (`vents` and `overheat`, 5 lines each) are proven minimal in [the optimization notes](../docs/optimization.md).
@@ -68,7 +112,7 @@ The four curves entered the arena before iteration 8. Both the original compiler
 
 ### Repository examples
 
-`bun run arena --examples` measures ten programs separately. Their baseline in `baseline-examples.json` was recorded after iteration 15. Four examples shrank and none grew. Iteration 31 then added 4 lines to `rooms`, whose hysteresis has to keep its state when the temperature is NaN. Iteration 32 took one line off `library` by bisecting its color ladder. Iteration 33 took two more off by reading that ladder from a packed table with `lerp`, `sll` and `ext`. Iterations 34 and 37 took one line each off `counter` and `features`. The check caps the total at 187 lines, down from 206 (9.22%). Iteration numbers here and above follow the entire experiment. The CLI numbers snapshots independently for each suite.
+`bun run arena --examples` measures ten programs separately. Their baseline in `baseline-examples.json` was recorded after iteration 15. Four examples shrank and none grew. Iteration 31 then added 4 lines to `rooms`, whose hysteresis has to keep its state when the temperature is NaN. Iteration 32 took one line off `library` by bisecting its color ladder. Iteration 33 took two more off by reading that ladder from a packed table with `lerp`, `sll` and `ext`. Iterations 34 and 37 took one line each off `counter` and `features`. Iteration 39 took another line off `features`, iterations 41 and 42 took three off `sortclass`, iteration 49 one off `library`, iteration 51 two off `furnace` and iteration 55 one off `arrays`, whose filtered sum now reads the reading through an indirect register inside its loop. Iterations 56 and 57 took one line each off `rooms` and `counter`, and iteration 59 another off `features`. The check caps the total at 176 lines, down from 206 (14.56%). Iteration numbers here and above follow the entire experiment. The CLI numbers snapshots independently for each suite.
 
 | Iteration | Change | Lines | Saved |
 | ---: | --- | ---: | ---: |
@@ -87,6 +131,15 @@ The four curves entered the arena before iteration 8. Both the original compiler
 | 33 | Read evenly spaced ladders from a packed table | 189 | 2 |
 | 34 | Write the branch condition below a sunk store | 188 | 1 |
 | 37 | Try moving shared operations above non-sibling branches | 187 | 1 |
+| 39 | Treat slot occupancy as a truth value | 186 | 1 |
+| 41 | Limit a sorting class read to the values of its enum | 184 | 2 |
+| 42 | Read a function of a small enum from a packed table | 183 | 1 |
+| 49 | Scale a wrapping counter so a switch reads it without a comparison | 182 | 1 |
+| 51 | Read `and` and `or` of two conditions through an indirect register | 180 | 2 |
+| 55 | Keep the same register for a repeated result | 179 | 1 |
+| 56 | Measure the indirect write without the table reads | 178 | 1 |
+| 57 | Share one guarded write between exclusive conditions | 177 | 1 |
+| 59 | Use the line a jump links to as a state value | 176 | 1 |
 
 ### Running another iteration
 

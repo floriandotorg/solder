@@ -2,9 +2,10 @@ import { pureOps } from "../ic10/semantics";
 import { Func, konst, operandKey, useCounts, vref, type DeviceRef, type Edge, type Inst, type Operand } from "../ir/ir";
 import { nanFreeVars } from "../opt/ranges";
 import { game } from "../game";
+import { booleanVars } from "../opt/fold";
 import { tableReads, type TableRead } from "./indirect";
 import { adjacent, bisectLadders, thresholdTest, type Lookup } from "./ladder";
-import { indirect, NAN_SENSITIVE, num, reg, type MFunc, type MInst, type MOperand, type MTerm } from "./mir";
+import { indirect, NAN_SENSITIVE, num, reg, SPARE, type MFunc, type MInst, type MOperand, type MTerm } from "./mir";
 
 const COMPARE_TO_BRANCH: Record<string, string> = {
   slt: "lt",
@@ -263,7 +264,45 @@ const selectThresholds = (instructions: Inst[], uses: Map<number, number>): Inst
   return result.filter((i) => !removed.has(i));
 };
 
-export type Features = { ladders: boolean; tables: boolean; lookups: boolean };
+const holdState = (instructions: Inst[], uses: Map<number, number>, bools: Set<number>, fresh: () => number): Inst[] | undefined => {
+  const defs = new Map<number, Inst>();
+  for (const inst of instructions) {
+    if (inst.k === "op") {
+      defs.set(inst.dst, inst);
+    }
+  }
+  for (const inst of instructions) {
+    const [state, kept, entered] = inst.k === "op" && inst.op === "select" ? inst.args : [];
+    const inverted = kept?.k === "v" && uses.get(kept.id) === 1 ? defs.get(kept.id) : undefined;
+    const [left] = inverted?.k === "op" && inverted.op === "seqz" ? inverted.args : [];
+    const leave = comparison(left?.k === "v" ? defs.get(left.id) : undefined);
+    const enter = comparison(entered?.k === "v" && uses.get(entered.id) === 1 ? defs.get(entered.id) : undefined);
+    if (inst.k !== "op" || state?.k !== "v" || !bools.has(state.id) || uses.get(state.id) !== 1 || !inverted || !left || !entered || !leave || !enter
+      || leave.x.id !== enter.x.id || leave.below === enter.below) {
+      continue;
+    }
+    const [low, high] = enter.below ? [enter, leave] : [leave, enter];
+    if (!(low.limit < high.limit || (low.limit === high.limit && (low.strict || high.strict)))) {
+      continue;
+    }
+    const joined = fresh();
+    bools.add(joined);
+    uses.set(joined, 1);
+    return instructions.flatMap((other): Inst[] => {
+      if (other === inverted) {
+        return [];
+      }
+      return other === inst
+        ? [{ k: "op", op: "or", dst: joined, args: [state, entered] }, { k: "op", op: "select", dst: inst.dst, args: [left, konst(0), vref(joined)] }]
+        : [other];
+    });
+  }
+  return undefined;
+};
+
+const MAX_WRITE_SIZE = 200;
+
+export type Features = { ladders: boolean; tables: boolean; lookups: boolean; writes?: boolean };
 
 export const selectInstructions = (func: Func, optimize = true, features: Features = { ladders: false, tables: false, lookups: false }): { mfunc: MFunc; applied: Features } => {
   const uses = useCounts(func);
@@ -283,7 +322,7 @@ export const selectInstructions = (func: Func, optimize = true, features: Featur
       fresh,
     );
   };
-  const applied: Features = { ladders: false, tables: false, lookups: false };
+  const applied: Features = { ladders: false, tables: false, lookups: false, writes: false };
   const lowered = new Map<number, Inst[]>();
   const lookup: Lookup | undefined = features.lookups ? { nanFree, used: false } : undefined;
   for (const block of func.blocks.values()) {
@@ -294,14 +333,16 @@ export const selectInstructions = (func: Func, optimize = true, features: Featur
     lowered.set(block.id, optimize ? selectThresholds(bisected, uses) : bisected);
   }
   let reads = new Map<number, TableRead>();
+  let kept = new Map<number, number>();
   if (optimize && features.tables) {
     const shadow = new Func();
     shadow.entry = func.entry;
     for (const block of func.blocks.values()) {
       shadow.blocks.set(block.id, { ...block, insts: lowered.get(block.id) ?? block.insts });
     }
-    const found = tableReads(shadow);
+    const found = tableReads(shadow, fresh);
     reads = found.reads;
+    kept = found.constants;
     applied.tables = reads.size > 0;
     for (const [id, insts] of lowered) {
       lowered.set(id, insts.filter((i) => !found.removed.has(i)));
@@ -311,8 +352,52 @@ export const selectInstructions = (func: Func, optimize = true, features: Featur
     const read = o.k === "v" ? reads.get(o.id) : undefined;
     return read ? indirect(read.index, read.table) : operand(o);
   };
+  const compact = [...func.blocks.values()].reduce((sum, block) => sum + block.insts.length, 0) <= MAX_WRITE_SIZE;
+  const bools = optimize && features.writes && compact ? booleanVars(func) : new Set<number>();
+  const settled = new Set([...reads.values()].flatMap((read) => [read.index, ...read.table]));
+  let fusions = 0;
   for (const block of func.blocks.values()) {
-    const insts = (lowered.get(block.id) ?? block.insts).map((inst) => selectInst(inst, value));
+    const given = lowered.get(block.id) ?? block.insts;
+    const held = bools.size > 0 && fusions === 0 ? holdState(given, uses, bools, fresh) : undefined;
+    const source = held ?? given;
+    const producers = new Map<Inst, { producer: Inst; state: number; into: number }>();
+    const fused = new Set<Inst>();
+    for (const [position, inst] of source.entries()) {
+      const [a, b] = inst.k === "op" && (inst.op === "or" || inst.op === "and") && inst.args.length === 2 ? inst.args : [];
+      if (inst.k !== "op" || a?.k !== "v" || b?.k !== "v" || !bools.has(a.id) || !bools.has(b.id) || reads.has(inst.dst) || fusions > 0) {
+        continue;
+      }
+      const defined = (id: number): number => source.findIndex((other) => "dst" in other && other.dst === id);
+      const pairs = defined(a.id) >= defined(b.id) ? [[a.id, b.id], [b.id, a.id]] : [[b.id, a.id], [a.id, b.id]];
+      for (const [state, fresh] of pairs) {
+        const producer = source.find((other, n) => n < position && other.k === "op" && other.dst === fresh);
+        if (state === undefined || fresh === undefined || producer?.k !== "op" || fused.has(producer) || uses.get(fresh) !== 1 || uses.get(state) !== 1
+          || settled.has(state) || settled.has(fresh) || reads.has(state) || reads.has(fresh) || producer.args.some((o) => o.k === "v" && reads.has(o.id))) {
+          continue;
+        }
+        producers.set(inst, { producer, state, into: inst.dst });
+        fused.add(producer);
+        ++fusions;
+        break;
+      }
+    }
+    const insts = source.flatMap((inst): MInst[] => {
+      if (fused.has(inst)) {
+        return [];
+      }
+      const fusion = producers.get(inst);
+      if (!fusion || inst.k !== "op") {
+        return [selectInst(inst, value)];
+      }
+      const spare = fresh();
+      const selected = selectInst(fusion.producer, value);
+      const table = inst.op === "or" ? [fusion.state, spare] : [spare, fusion.state];
+      applied.writes = true;
+      return [
+        { op: SPARE, ops: [reg(spare)], def: spare },
+        { ...selected, ops: [indirect(fusion.state, table), ...selected.ops.slice(1)], def: fusion.into, keeps: fusion.state },
+      ];
+    });
     let term: MTerm;
     const t = block.term;
     if (t.k === "halt") {
@@ -337,6 +422,7 @@ export const selectInstructions = (func: Func, optimize = true, features: Featur
     }
     mfunc.blocks.set(block.id, { id: block.id, insts, term });
   }
+  mfunc.blocks.get(func.entry)?.insts.unshift(...[...kept].map(([id, v]): MInst => ({ op: "move", ops: [reg(id), { k: "n", v }], def: id })));
   mfunc.nextReg = nextReg;
   mfunc.nextBlock = nextBlock;
   return { mfunc, applied };

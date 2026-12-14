@@ -70,6 +70,33 @@ export const searchFunction = (sources: Source[], target: Vector, pool: number[]
   };
 };
 
+const TABLE_BITS = 53;
+
+export const packedTable = (positions: Vector, target: Vector, clamp: boolean): { table: number; width: number } | undefined => {
+  const fields = target.map((t) => (clamp ? storeBool(t) : t));
+  const valid = (v: number): boolean => Number.isInteger(v) && v >= 0 && !Object.is(v, -0);
+  if (positions.length !== fields.length || !positions.every(valid) || !fields.every(valid)) {
+    return undefined;
+  }
+  const width = Math.max(1, ...fields.map((t) => t.toString(2).length));
+  const bits = new Map<number, number>();
+  for (const [n, position] of positions.entries()) {
+    const field = fields[n] ?? 0;
+    if (position + width > TABLE_BITS) {
+      return undefined;
+    }
+    for (let k = 0; k < width; ++k) {
+      const bit = Math.floor(field / 2 ** k) % 2;
+      if ((bits.get(position + k) ?? bit) !== bit) {
+        return undefined;
+      }
+      bits.set(position + k, bit);
+    }
+  }
+  const table = [...bits].reduce((sum, [position, bit]) => sum + bit * 2 ** position, 0);
+  return positions.every((position, n) => evaluate("ext", [table, position, width]) === fields[n]) ? { table, width } : undefined;
+};
+
 const oneStep = (sources: Source[], constants: Source[]): { op: string; args: Source[]; values: Vector }[] => {
   const result: { op: string; args: Source[]; values: Vector }[] = [];
   const seen = new Set<string>(sources.map((s) => s.values.join(",")));
@@ -134,6 +161,11 @@ const twoSteps = (sources: Source[], target: Vector, constants: Source[], clamp:
         }
       }
     }
+    const packed = packedTable(intermediate.values, target, clamp);
+    if (packed) {
+      const literal = (v: number): Source => ({ operand: konst(v), values: target.map(() => v) });
+      return finish("ext", [literal(packed.table), intermediate, literal(packed.width)]);
+    }
   }
   return undefined;
 };
@@ -191,6 +223,12 @@ const searchUncached = (sources: Source[], target: Vector, pool: number[], clamp
           return { cost: 1, op: "select", args: [cond.operand, a.operand, b.operand] };
         }
       }
+    }
+  }
+  for (const position of sources) {
+    const packed = packedTable(position.values, target, clamp);
+    if (packed) {
+      return { cost: 1, op: "ext", args: [konst(packed.table), position.operand, konst(packed.width)] };
     }
   }
   return deeper ? twoSteps(sources, target, constants, clamp) : undefined;

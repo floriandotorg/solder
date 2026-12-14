@@ -1,6 +1,8 @@
 export type MOperand = { k: "r"; id: number } | { k: "n"; v: number; text?: string } | { k: "d"; text: string } | { k: "x"; id: number; table: number[] };
 
-export type MInst = { op: string; ops: MOperand[]; def?: number };
+export type MInst = { op: string; ops: MOperand[]; def?: number; keeps?: number };
+
+export const SPARE = "__spare";
 
 export type MTerm = { k: "jump"; target: number } | { k: "branch"; cond: string; ops: MOperand[]; then: number; else: number; invertible: boolean } | { k: "halt" };
 
@@ -15,7 +17,7 @@ export const indirect = (id: number, table: number[]): MOperand => ({ k: "x", id
 
 const operandRegs = (o: MOperand): number[] => (o.k === "r" ? [o.id] : o.k === "x" ? [o.id, ...o.table] : []);
 
-export const instUsesRegs = (inst: MInst): number[] => inst.ops.flatMap((o, n) => (n === 0 && inst.def !== undefined ? [] : operandRegs(o)));
+export const instUsesRegs = (inst: MInst): number[] => inst.ops.flatMap((o, n) => (n === 0 && inst.def !== undefined && o.k !== "x" ? [] : operandRegs(o)));
 
 export const termUsesRegs = (term: MTerm): number[] => (term.k === "branch" ? term.ops.flatMap(operandRegs) : []);
 

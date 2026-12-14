@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { compile } from "../src/compiler";
 import { differentialTest } from "../src/interp/harness";
 import { Ic10Machine } from "../src/ic10/machine";
@@ -270,3 +271,210 @@ test("reagent reads need a single device with reagents and a reagent mode", () =
   expect(() => compile(`device furnace: Furnace at d0\nfn main() { self.Setting <- furnace.reagent("Iron").Quantity }`)).toThrow(/'Quantity' is not a reagent mode \(Contents, Required, Recipe, TotalContents\)/);
   expect(() => compile(`device furnace: Furnace at d0\nfn main() { furnace.reagent("Iron").Contents <- 1 }`)).toThrow(/reagents are read-only/);
 });
+
+test("slot occupancy is already a truth value", () => {
+  const source = `
+device sorter: Sorter at d0
+fn main() {
+  sorter.Output <- if sorter.slot(0).Occupied { 1 } else { 0 }
+  yield
+  main()
+}`;
+  const { code } = compile(source);
+  expect(code.split("\n")).toEqual(["ls r0 d0 0 Occupied", "s d0 Output r0", "yield", "j 0"]);
+  for (const seed of [1, 2, 3]) {
+    expect(differentialTest(source, code, 300, seed, true)).toBeUndefined();
+  }
+  const written = compile(source.replace("yield", "sorter.slot(0).Occupied <- sorter.Error\n  yield")).code;
+  expect(written).toMatch(/select|snez/);
+});
+
+test("a sorting class read only takes the values of its enum", () => {
+  const source = `
+device sorter: Sorter at d0
+fn main() {
+  let class = sorter.slot(0).SortingClass
+  sorter.Output <- match class {
+    SortingClass.Ores | SortingClass.Ices => 1,
+    SortingClass.Food => 2,
+    _ => 0,
+  }
+  yield
+  main()
+}`;
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(7);
+  for (const seed of [1, 2, 3, 104729]) {
+    expect(differentialTest(source, code, 600, seed, true)).toBeUndefined();
+  }
+  expect(differentialTest(source, code, 600, 15485863, true, true)).toBeUndefined();
+  const written = source.replace("yield", "sorter.slot(0).SortingClass <- SortingClass.Food\n  yield");
+  expect(compile(written).lines).toBeGreaterThan(8);
+});
+
+test("a short cyclic counter steps through a packed table", () => {
+  const source = `
+device light: FlashingLight at d0
+fn lit(n: num) {
+  light.On <- true
+  yield
+  if n > 1 { lit(n - 1) } else { dark(3) }
+}
+fn dark(n: num) {
+  light.On <- false
+  yield
+  if n > 1 { dark(n - 1) } else { lit(5) }
+}
+fn main() = lit(5)`;
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(5);
+  for (const seed of [1, 2, 104729]) {
+    expect(differentialTest(source, code, 600, seed, true)).toBeUndefined();
+  }
+  const levels = `
+device gauge: ConsoleLED5 at d0
+fn main(t: num = 0) {
+  gauge.Setting <- if t < 5 { 7 } else { 2 }
+  yield
+  main((t + 1) % 8)
+}`;
+  const packed = compile(levels);
+  expect(packed.lines).toBeLessThanOrEqual(5);
+  expect(packed.code).toMatch(/^ext sp \d+ sp \d$/m);
+  for (const seed of [1, 2, 104729]) {
+    expect(differentialTest(levels, packed.code, 600, seed, true)).toBeUndefined();
+  }
+  const long = compile(levels.replace("t < 5", "t < 50").replace("% 8", "% 80"));
+  expect(long.code).toContain("mod");
+});
+
+test("a threshold on a wrapping counter is scaled so the switch reads the counter itself", () => {
+  const source = `
+devices lamps: GrowLight
+fn main(t: num = 0) {
+  lamps.On <- t < 600
+  yield
+  main((t + 1) % 1200)
+}`;
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(5);
+  expect(code).not.toMatch(/^slt /m);
+  for (const seed of [1, 2, 104729]) {
+    expect(differentialTest(source, code, 2600, seed, true)).toBeUndefined();
+  }
+  for (const [on, period] of [[1, 3], [2, 3], [5, 8], [799, 800], [1, 1200]] as const) {
+    const variant = source.replace("600", String(on)).replace("1200", String(period));
+    expect(differentialTest(variant, compile(variant).code, 3 * period + 5, 7, true)).toBeUndefined();
+  }
+  const shown = source.replace("yield", "self.Setting <- t\n  yield");
+  expect(compile(shown).code).toMatch(/^slt /m);
+});
+
+test("a short cyclic counter that meets a second value before a switch steps through a table", () => {
+  const source = readFileSync("bench/programs/base.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(32);
+  expect(code).toMatch(/^ext (r\d+|sp) \d+ (r\d+|sp) \d$/m);
+  for (const seed of [1, 2, 104729]) {
+    expect(differentialTest(source, code, 600, seed, true)).toBeUndefined();
+  }
+  expect(differentialTest(source, code, 600, 15485863, true, true)).toBeUndefined();
+}, 240000);
+
+test("a constant choice is kept in a start register when the program has a line to spare for it", () => {
+  const source = readFileSync("bench/programs/tankdisplay.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(8);
+  expect(code.split("\n")[0]).toMatch(/^move r[01] \d$/);
+  expect(code).toMatch(/^s d1 Color rr\d+$/m);
+  for (const seed of [1, 2, 104729]) {
+    expect(differentialTest(source, code, 600, seed, true)).toBeUndefined();
+  }
+  expect(differentialTest(source, code, 600, 15485863, true, true)).toBeUndefined();
+});
+
+test("a truth value that is combined into a state is written through the state itself", () => {
+  const source = readFileSync("bench/programs/generator.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(7);
+  expect(code).toMatch(/^slt rr0 r\d+ 0\.2$/m);
+  for (const seed of [1, 2, 104729]) {
+    expect(differentialTest(source, code, 600, seed, true)).toBeUndefined();
+  }
+  expect(differentialTest(source, code, 600, 15485863, true, true)).toBeUndefined();
+  expect(differentialTest(source, code, 600, 32452843, true, true)).toBeUndefined();
+});
+
+test("a state that holds between two thresholds enters through its own register", () => {
+  const source = `
+enum Heat { Off, On }
+device sensor: GasSensor at d0
+device heater: WallHeater at d1
+fn main(state: Heat = Off) {
+  let t = sensor.Temperature
+  let next = match state {
+    Off if t < 288 => On,
+    On if t > 294 => Off,
+    s => s,
+  }
+  heater.On <- next == On
+  yield
+  main(next)
+}`;
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(7);
+  expect(code).toMatch(/^slt rr0 r\d+ 288$/m);
+  expect(code).not.toContain("seqz");
+  for (const seed of [1, 2, 104729]) {
+    expect(differentialTest(source, code, 600, seed, true)).toBeUndefined();
+  }
+  for (const seed of [15485863, 32452843]) {
+    expect(differentialTest(source, code, 600, seed, true, true)).toBeUndefined();
+  }
+  const touching = source.replace("t > 294", "t >= 288").replace("t < 288", "t <= 288");
+  const kept = compile(touching);
+  expect(differentialTest(touching, kept.code, 600, 5, true)).toBeUndefined();
+  expect(differentialTest(touching, kept.code, 600, 15485863, true, true)).toBeUndefined();
+});
+
+test("one of two holding states still enters through its register when the other needs an explicit or", () => {
+  const source = readFileSync("examples/rooms.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(15);
+  expect(code).toMatch(/^slt rr0 r\d+ 288$/m);
+  for (const seed of [1, 2, 104729]) {
+    expect(differentialTest(source, code, 600, seed, true)).toBeUndefined();
+  }
+  for (const seed of [15485863, 32452843]) {
+    expect(differentialTest(source, code, 600, seed, true, true)).toBeUndefined();
+  }
+});
+
+test("opposite writes under two conditions that exclude each other share one guarded write", () => {
+  const source = readFileSync("examples/counter.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(12);
+  expect(code).toMatch(/^beq r\d+ r\d+ \d+$/m);
+  for (const seed of [1, 2, 104729]) {
+    expect(differentialTest(source, code, 600, seed, true)).toBeUndefined();
+  }
+  for (const seed of [15485863, 32452843]) {
+    expect(differentialTest(source, code, 600, seed, true, true)).toBeUndefined();
+  }
+  const overlapping = source.replace("t > 300", "t > 270");
+  const kept = compile(overlapping);
+  expect(differentialTest(overlapping, kept.code, 600, 3, true)).toBeUndefined();
+});
+
+test("a state value that is only set in front of a jump is the line the jump links to", () => {
+  const source = readFileSync("examples/features.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(41);
+  expect(code).toMatch(/^jal \d+$/m);
+  for (const seed of [1, 2, 104729]) {
+    expect(differentialTest(source, code, 600, seed, true)).toBeUndefined();
+  }
+  for (const seed of [15485863, 32452843]) {
+    expect(differentialTest(source, code, 600, seed, true, true)).toBeUndefined();
+  }
+}, 120000);

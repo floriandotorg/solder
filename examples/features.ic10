@@ -1,4 +1,4 @@
-move r1 0
+move ra 0
 move r0 0
 l r2 d0 Pressure
 div r4 r2 100
@@ -18,26 +18,24 @@ lb r3 HASH("StructureVolumePump") Ratio Average
 mul r3 r3 100
 clamp r3 r3 0 100
 sb HASH("StructureVolumePump") Setting r3
-sne r3 r1 2
+sne r3 ra 36
 sbn HASH("StructureWallLight") HASH("Lobby") On r3
 sd 4242 Setting r0
 put db 3 r2
 ls r3 d3 0 Occupied
-select r3 r3 1 0
 s d3 Output r3
 add r0 r0 1
-bnez r1 33
+bnez ra 32
 s d1 On 1
-sgt r1 r2 4500
-select r0 r1 0 r0
+sgt ra r2 4500
+select r0 ra 0 r0
 j -2
-bne r1 1 38
+bne ra 1 36
 s d1 On 0
 sleep 1
-move r1 2
-j 2
+jal 2
 l r0 d0 Pressure
 blt r0 100 0
 get r0 db 3
 bltz r0 0
-j -38
+j -36

@@ -1,9 +1,9 @@
 import type { Func } from "../ir/ir";
 import { CompileError } from "../lang/ast";
-import { chainLayout, linearize, peephole, reachableBlocks, render } from "./emit";
+import { chainLayout, joinPauses, linearize, linkCounters, linkStates, peephole, physicalRegisters, reachableBlocks, render } from "./emit";
 import { selectInstructions, type Features } from "./isel";
 import { pureOps } from "../ic10/semantics";
-import { mSuccessors, type MFunc, type MInst } from "./mir";
+import { mSuccessors, SPARE, type MFunc, type MInst } from "./mir";
 import { rollLoops } from "./loops";
 import { allocateRegisters, tableRegisters } from "./regalloc";
 
@@ -13,7 +13,7 @@ const removeSelfMoves = (mfunc: MFunc, alloc: Map<number, number>): void => {
   for (const block of mfunc.blocks.values()) {
     block.insts = block.insts.filter((inst) => {
       const [dst, src] = inst.ops;
-      return !(inst.op === "move" && dst?.k === "r" && src?.k === "r" && alloc.get(dst.id) === alloc.get(src.id));
+      return inst.op !== SPARE && !(inst.op === "move" && dst?.k === "r" && src?.k === "r" && alloc.get(dst.id) === alloc.get(src.id));
     });
   }
 };
@@ -82,10 +82,11 @@ const emit = (mfunc: MFunc, optimize: boolean, preserveYieldOrder: boolean, inOr
   let best: Generated | undefined;
   const variants: [MFunc, Map<number, number>][] = [[mfunc, alloc], ...zeroInitVariants(mfunc, alloc)];
   for (const [variant, registers] of variants) {
-    for (const order of [chainLayout(variant, true), chainLayout(variant, false)]) {
+    const [preferred, alternative] = [chainLayout(variant, true), chainLayout(variant, false)];
+    for (const order of preferred.join() === alternative.join() ? [preferred] : [preferred, alternative]) {
       const code = peephole(linearize(variant, order), registers);
       const rolled = optimize ? rollLoops(code, registers) : undefined;
-      const lines = rolled ? render(rolled, new Map()) : render(code, registers);
+      const lines = render(linkStates(linkCounters(rolled ? joinPauses(rolled) : physicalRegisters(joinPauses(code), registers))), new Map());
       const candidate = { lines, rolled: !!rolled, chars: lines.reduce((acc, l) => acc + l.length + 1, 0) };
       if (!best || better(candidate, best)) {
         best = candidate;
@@ -97,6 +98,8 @@ const emit = (mfunc: MFunc, optimize: boolean, preserveYieldOrder: boolean, inOr
   }
   return best;
 };
+
+const UNROLLED_SIZE = 400;
 
 const attempt = (build: () => Generated): Generated | undefined => {
   try {
@@ -111,13 +114,24 @@ const attempt = (build: () => Generated): Generated | undefined => {
 
 export const generate = (func: Func, optimize = true, preserveYieldOrder = false, inOrder = false): Generated => {
   const select = (features: Features) => selectInstructions(func, optimize, features);
-  const full = select({ ladders: optimize, tables: optimize, lookups: optimize });
-  if (!full.applied.ladders && !full.applied.tables) {
+  const full = select({ ladders: optimize, tables: optimize, lookups: optimize, writes: optimize });
+  if (!full.applied.ladders && !full.applied.tables && !full.applied.writes) {
     return emit(full.mfunc, optimize, preserveYieldOrder, inOrder);
   }
+  const size = [...func.blocks.values()].reduce((sum, block) => sum + block.insts.length, 0);
+  const large = size > UNROLLED_SIZE;
+  const rolled = large ? attempt(() => emit(full.mfunc, optimize, preserveYieldOrder, inOrder)) : undefined;
+  if (rolled?.rolled) {
+    return rolled;
+  }
   let best = emit(select({ ladders: false, tables: false, lookups: false }).mfunc, optimize, preserveYieldOrder, inOrder);
-  const { ladders, tables, lookups } = full.applied;
+  if (large) {
+    return rolled && better(rolled, best) ? rolled : best;
+  }
+  const { ladders, tables, lookups, writes } = full.applied;
   const partial: Features[] = [
+    ...(writes && (ladders || tables || lookups) ? [{ ladders, tables, lookups, writes: false }] : []),
+    ...(writes && tables ? [{ ladders, tables: false, lookups, writes: true }] : []),
     ...(ladders && tables ? [{ ladders: true, tables: false, lookups: false }, { ladders: false, tables: true, lookups: false }] : []),
     ...(lookups ? [{ ladders: true, tables, lookups: false }] : []),
     ...(lookups && tables ? [{ ladders: true, tables: false, lookups: true }] : []),

@@ -1,9 +1,13 @@
 import { better, generate, type Generated } from "./backend/generate";
+import { game } from "./game";
 import { cloneFunc } from "./ir/clone";
 import { formatFunc, type Func } from "./ir/ir";
 import { CompileError } from "./lang/ast";
 import { carryComparison, mergeSignedThresholds, mergeThresholds, reuseBranchConditions, splitConditions, threadKnownBranches } from "./opt/conditions";
+import { blendScaledSums } from "./opt/blend";
 import { commonSubexpressions, hoistSharedOperations } from "./opt/cse";
+import { packCyclicCounters, scaleThresholdCounters } from "./opt/cycles";
+import { mergeExclusiveWrites } from "./opt/guards";
 import { eliminateDeadCode } from "./opt/dce";
 import { booleanVars, foldConstants, shareInvertedSelects } from "./opt/fold";
 import {
@@ -19,7 +23,7 @@ import {
   yieldDistributionCandidates,
   type SpeculationPolicy,
 } from "./opt/ifconvert";
-import { fuseMemoryPasses, reverseMemoryPasses } from "./opt/memory";
+import { delayOperations, fuseMemoryPasses, reverseMemoryPasses } from "./opt/memory";
 import { guardFilteredAverages } from "./opt/reductions";
 import { mergePeriodicOutputs } from "./opt/periodic";
 import { simplifyCfg } from "./opt/simplify";
@@ -40,6 +44,7 @@ export const optimizeIr = (func: Func, preserveIdentities = false): void => {
       rebaseCompares(func),
       carryComparison(func),
       superoptimizeFinite(func),
+      blendScaledSums(func),
     ].some(Boolean);
     if (!changed) {
       return;
@@ -75,6 +80,9 @@ export const transformations = (func: Func, policy: SpeculationPolicy, rolled = 
     }
     return apply;
   });
+  const blocks = [...func.blocks.values()];
+  const compact = blocks.reduce((sum, block) => sum + block.insts.length, 0) <= 400;
+  const carried = blocks.some((block) => block.params.length > 0);
   const result = [
     ...(func.blocks.size >= 7 ? [mergeSignedThresholds] : []),
     ...(func.blocks.size >= 4 ? [mergeThresholds] : []),
@@ -85,6 +93,8 @@ export const transformations = (func: Func, policy: SpeculationPolicy, rolled = 
     ...yieldDistributionCandidates(func).map((id): Transformation => (f) => distributeYield(f, id)),
     ...storeSinkCandidates(func).map((id): Transformation => (f) => sinkStore(f, id)),
     hoistSharedOperations,
+    ...(compact && carried ? [packCyclicCounters, scaleThresholdCounters] : []),
+    ...(compact && func.blocks.size >= 5 ? [mergeExclusiveWrites] : []),
   ];
   if (rolled) {
     result.push(fuseMemoryPasses, reverseMemoryPasses);
@@ -157,6 +167,21 @@ export const beamSearch = (start: Func, policy: SpeculationPolicy, options: Sear
       const result = generate(candidate);
       if (better(result, best.result)) {
         best = { func: candidate, result };
+      }
+    } catch (error) {
+      if (!(error instanceof CompileError)) {
+        throw error;
+      }
+    }
+  }
+  const delayed = cloneFunc(best.func);
+  const combines = best.result.lines.some((line) => line.startsWith("and ") || line.startsWith("or "));
+  if (!expired() && combines && best.result.lines.length <= game.limits.lines && delayOperations(delayed) && !seen.has(formatFunc(delayed))) {
+    ++explored;
+    try {
+      const result = generate(delayed);
+      if (better(result, best.result)) {
+        best = { func: delayed, result };
       }
     } catch (error) {
       if (!(error instanceof CompileError)) {

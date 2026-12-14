@@ -348,6 +348,33 @@ const foldCounterUse = (loop: Loop, body: LInst[], counter: Counter, primary: Co
   return false;
 };
 
+const followsPushes = (loop: Loop, body: LInst[], counter: Counter, primary: Counter): boolean => {
+  const { indexed, pushes } = loop;
+  if (!pushes?.size || loop.pops?.size || primary.register !== STACK_POINTER || primary.step !== pushes.size) {
+    return false;
+  }
+  const uses: MOperand[] = [];
+  let pushed = 0;
+  for (const inst of body) {
+    for (const o of inst.ops) {
+      if (indexed.get(o) !== counter) {
+        continue;
+      }
+      if (pushes.has(inst) || primary.initial + pushed !== counter.initial) {
+        return false;
+      }
+      uses.push(o);
+    }
+    pushed += Number(pushes.has(inst));
+  }
+  for (const o of uses) {
+    indexed.set(o, primary);
+  }
+  return uses.length > 0;
+};
+
+const used = (alloc: Map<number, number>, register: number): boolean => [...alloc.values()].includes(register);
+
 const emitLoop = (code: LInst[], loop: Loop, previous: Loop | undefined, freePointer: boolean): void => {
   const { start, width, count, counters, indexed } = loop;
   const body = code.slice(start, start + width);
@@ -404,7 +431,7 @@ const emitLoop = (code: LInst[], loop: Loop, previous: Loop | undefined, freePoi
         control = root;
       }
     } else if (base && base !== counter) {
-      if (base !== primary || !foldCounterUse(loop, body, counter, primary)) {
+      if (base !== primary || !(followsPushes(loop, body, counter, primary) || foldCounterUse(loop, body, counter, primary))) {
         offsets.push({ op: "add", ops: [dest, reg(base.register), num(counter.initial - base.initial)], labels: [] });
       }
     } else if (proportional && Number.isSafeInteger(scale)
@@ -712,8 +739,383 @@ const planLoops = (input: LInst[], alloc: Map<number, number>): LInst[] | undefi
 
 const movable = new Set(["add", "sub", "mul", "div", "max", "min", "abs", "clamp", "round", "lerp"]);
 
+const MAX_WRAPPED_SAMPLE = 16;
+
+const wrapFinalSample = (input: LInst[], alloc: Map<number, number>, planned: LInst[] | undefined): LInst[] | undefined => {
+  const limit = (planned ?? input).length;
+  const end = input.at(-1)?.op === "__end" ? input.length - 1 : input.length;
+  const restart = input[end - 1];
+  const entry = restart?.op === "j" && !restart.target?.yieldFirst ? restart.target?.label : undefined;
+  if (!restart || entry === undefined || !input[0]?.labels.includes(entry) || used(alloc, STACK_POINTER)
+    || input.some((inst, n) => n < end - 1 && (inst.target || (n > 0 && inst.labels.includes(entry))))) {
+    return undefined;
+  }
+  for (let width = 1; width <= MAX_WRAPPED_SAMPLE && 3 * width < end; ++width) {
+    const split = end - 1 - width;
+    const sample = input.slice(split, end - 1);
+    if (!sample.some(pausesTick) || sample.some((inst, n) => inst.op !== input[n]?.op || inst.ops.length !== input[n]?.ops.length)) {
+      continue;
+    }
+    const leftover = planned?.slice(-1 - width, -1) ?? [];
+    if (leftover.length !== width || leftover.some((inst, n) => inst.target || inst.op !== sample[n]?.op
+      || inst.ops.some((o, position) => {
+        const original = sample[n]?.ops[position];
+        return o.k === "n" && !(original?.k === "n" && Object.is(o.v, original.v));
+      }))) {
+      continue;
+    }
+    const label = -1 - input.length - width;
+    const rotated = [...sample, ...input.slice(0, split)].map((inst, n) => ({ ...inst, labels: n === 0 ? [label] : [] }));
+    const plan = planLoops([...rotated, { ...restart, labels: [], target: { label, yieldFirst: false } }], alloc);
+    if (!plan || plan.length > limit) {
+      continue;
+    }
+    const [setup, increment, branch, jump] = [plan[0], ...plan.slice(-3)];
+    const body = plan.slice(1, -3);
+    const [counter, zero] = setup?.ops ?? [];
+    const [, , step] = increment?.ops ?? [];
+    const [, bound] = branch?.ops ?? [];
+    const isCounter = (o: MOperand | undefined): boolean => o?.k === "r" && counter?.k === "r" && o.id === counter.id;
+    if (!setup || !increment || !branch || !jump || !body[0] || setup.op !== "move" || counter?.k !== "r" || zero?.k !== "n" || !Object.is(zero.v, 0)
+      || increment.op !== "add" || !isCounter(increment.ops[0]) || !isCounter(increment.ops[1]) || step?.k !== "n" || !(step.v > 0)
+      || branch.op !== "blt" || !isCounter(branch.ops[0]) || bound?.k !== "n" || !Number.isInteger(bound.v / step.v)
+      || !branch.target || branch.target.yieldFirst || !body[0].labels.includes(branch.target.label)
+      || jump.op !== "j" || !jump.target || jump.target.yieldFirst || !setup.labels.includes(jump.target.label)
+      || !body.some(pausesTick)
+      || body.some((inst) => inst.target || isCounter(inst.ops[0]) || inst.ops.some((o) => o.k === "x" || (o.k === "d" && /^dr/.test(o.text))))) {
+      continue;
+    }
+    const pointer = reg(STACK_POINTER);
+    return [
+      { op: "add", ops: [pointer, pointer, step], labels: [jump.target.label] },
+      { op: "mod", ops: [pointer, pointer, bound], labels: [] },
+      ...body.map((inst) => ({ ...inst, labels: [], ops: inst.ops.map((o) => (isCounter(o) ? pointer : o)) })),
+      jump,
+    ];
+  }
+  return undefined;
+};
+
+const wrapMirror = (plan: LInst[] | undefined, alloc: Map<number, number>): LInst[] | undefined => {
+  if (!plan || used(alloc, STACK_POINTER)) {
+    return undefined;
+  }
+  const [setup, magnitude, fold] = plan;
+  const [increment, branch, jump] = plan.slice(-3);
+  const body = plan.slice(3, -3);
+  const [counter, initial] = setup?.ops ?? [];
+  const [value, peak] = fold?.ops ?? [];
+  const [, , step] = increment?.ops ?? [];
+  const [, bound] = branch?.ops ?? [];
+  const is = (o: MOperand | undefined, register: MOperand | undefined): boolean => o?.k === "r" && register?.k === "r" && o.id === register.id;
+  if (!setup || !magnitude || !fold || !increment || !branch || !jump || !body.some(pausesTick)
+    || setup.op !== "move" || counter?.k !== "r" || initial?.k !== "n" || !(initial.v < 0)
+    || magnitude.op !== "abs" || value?.k !== "r" || !is(magnitude.ops[0], value) || !is(magnitude.ops[1], counter)
+    || fold.op !== "sub" || peak?.k !== "n" || !is(fold.ops[2], value)
+    || increment.op !== "add" || !is(increment.ops[0], counter) || !is(increment.ops[1], counter) || step?.k !== "n" || !(step.v > 0)
+    || branch.op !== "blt" || !is(branch.ops[0], counter) || bound?.k !== "n"
+    || !branch.target || branch.target.yieldFirst || !magnitude.labels.includes(branch.target.label)
+    || jump.op !== "j" || !jump.target || jump.target.yieldFirst || !setup.labels.includes(jump.target.label)
+    || body.some((inst) => inst.target || inst.ops.some((o) => is(o, counter) || o.k === "x" || (o.k === "d" && /^dr/.test(o.text))))) {
+    return undefined;
+  }
+  const turn = peak.v - initial.v + step.v;
+  let pointer = 0;
+  let count = 0;
+  for (let position = initial.v; position < bound.v; position += step.v) {
+    pointer += step.v;
+    if (++count > game.limits.stack || !Object.is(peak.v - Math.abs(position), Math.min(turn - pointer, pointer))) {
+      return undefined;
+    }
+  }
+  if (count < 2) {
+    return undefined;
+  }
+  const sp = reg(STACK_POINTER);
+  return [
+    { op: "add", ops: [sp, sp, step], labels: [jump.target.label] },
+    { op: "sub", ops: [value, num(turn), sp], labels: [] },
+    { op: "min", ops: [value, value, sp], labels: [] },
+    ...body.map((inst) => ({ ...inst, labels: [] })),
+    { op: "mod", ops: [sp, sp, num(pointer)], labels: [] },
+    jump,
+  ];
+};
+
+const WRITES = new Set(["s", "sb", "sbn", "sd", "ss", "sbs"]);
+const OBSERVABLE = new Set([...WRITES, "push", "pop", "put", "poke", "putd", "clr", "clrd", "sleep", "yield", "hcf", "jal"]);
+
+const wrapFinalWrites = (plan: LInst[] | undefined, alloc: Map<number, number>): LInst[] | undefined => {
+  if (!plan || used(alloc, STACK_POINTER)) {
+    return undefined;
+  }
+  const control = plan.findIndex((inst, n) => n > 1 && (inst.op === "blt" || inst.op === "bgt") && plan[n - 1]?.op === "add");
+  const [setup, increment, branch, jump] = [plan[0], plan[control - 1], plan[control], plan.at(-1)];
+  const body = plan.slice(1, control - 1);
+  const trail = plan.slice(control + 1, -1);
+  const [counter, initial] = setup?.ops ?? [];
+  const [, , step] = increment?.ops ?? [];
+  const [, bound] = branch?.ops ?? [];
+  const is = (o: MOperand | undefined, register: MOperand | undefined): boolean => o?.k === "r" && register?.k === "r" && o.id === register.id;
+  const pause = body.at(-1);
+  if (control < 3 || !setup || !increment || !branch || !jump || !pause || !pausesTick(pause) || trail.length < 2
+    || setup.op !== "move" || counter?.k !== "r" || initial?.k !== "n"
+    || !is(increment.ops[0], counter) || !is(increment.ops[1], counter) || step?.k !== "n" || !step.v
+    || !is(branch.ops[0], counter) || bound?.k !== "n" || (branch.op === "blt") !== (step.v > 0)
+    || !branch.target || branch.target.yieldFirst || !body[0]?.labels.includes(branch.target.label)
+    || jump.op !== "j" || !jump.target || jump.target.yieldFirst || !setup.labels.includes(jump.target.label)
+    || [...body, ...trail].some((inst) => inst.target || is(inst.ops[0], counter) || inst.ops.some((o) => o.k === "x" || (o.k === "d" && /^dr/.test(o.text))))) {
+    return undefined;
+  }
+  const stores = body.filter((inst) => WRITES.has(inst.op));
+  const finals = trail.slice(0, -1);
+  const last = trail.at(-1);
+  const sameTarget = (a: LInst, b: LInst): boolean => a.op === b.op && a.ops.length === b.ops.length && a.ops.slice(0, -1).every((o, n) => {
+    const other = b.ops[n];
+    return !!other && same(o, other);
+  });
+  if (!last || last.op !== pause.op || last.ops.length !== pause.ops.length || !last.ops.every((o, n) => pause.ops[n] && same(o, pause.ops[n]))
+    || body.filter((inst) => OBSERVABLE.has(inst.op)).length !== stores.length + 1 || stores.length !== finals.length || !stores.length
+    || stores.some((inst, n) => {
+      const final = finals[n];
+      return !final || !sameTarget(inst, final) || inst.ops.at(-1)?.k !== "r" || final.ops.at(-1)?.k !== "n";
+    })) {
+    return undefined;
+  }
+  const stride = Math.abs(step.v);
+  const base = step.v > 0 ? initial.v - stride : initial.v + stride;
+  let pointer = 0;
+  let count = 0;
+  for (let value = initial.v; step.v > 0 ? value < bound.v : value > bound.v; value += step.v) {
+    pointer += stride;
+    if (++count > game.limits.stack || !Object.is(value, step.v > 0 ? pointer + base : base - pointer)) {
+      return undefined;
+    }
+  }
+  const period = pointer + stride;
+  if (count < 2 || period % stride !== 0 || 3 + Number(base !== 0 || step.v < 0) + body.length + stores.length >= plan.length) {
+    return undefined;
+  }
+  const sp = reg(STACK_POINTER);
+  const direct = step.v > 0 && base === 0;
+  const offset: LInst[] = direct ? [] : [{ op: step.v > 0 ? "add" : "sub", ops: step.v > 0 ? [counter, sp, num(base)] : [counter, num(base), sp], labels: [] }];
+  return [
+    { op: "add", ops: [sp, sp, num(stride)], labels: [jump.target.label] },
+    { op: "mod", ops: [sp, sp, num(period)], labels: [] },
+    ...offset,
+    ...body.flatMap((inst): LInst[] => {
+      const renamed = { ...inst, labels: [], ops: inst.ops.map((o) => (direct && is(o, counter) ? sp : o)) };
+      const value = inst.ops.at(-1);
+      const final = finals[stores.indexOf(inst)]?.ops.at(-1);
+      return value && final ? [{ op: "select", ops: [value, sp, value, final], labels: [] }, renamed] : [renamed];
+    }),
+    jump,
+  ];
+};
+
+const drainPointer = (plan: LInst[] | undefined): LInst[] | undefined => {
+  const [reset, jump] = [plan?.[0], plan?.at(-1)];
+  const isPointer = (o: MOperand | undefined): boolean => o?.k === "r" && o.id === STACK_POINTER;
+  const zero = (o: MOperand | undefined): boolean => o?.k === "n" && Object.is(o.v, 0) && o.text === undefined;
+  if (!plan || !reset || !jump || reset.op !== "move" || !isPointer(reset.ops[0]) || !zero(reset.ops[1])
+    || jump.op !== "j" || !jump.target || jump.target.yieldFirst || !reset.labels.includes(jump.target.label)
+    || plan.some((inst) => inst !== jump && inst.target && reset.labels.includes(inst.target.label))) {
+    return undefined;
+  }
+  const fill = plan.findIndex((inst) => inst.op === "blt" && isPointer(inst.ops[0]));
+  const [filled, setup, step, drain] = [plan[fill], plan[fill + 1], plan.at(-3), plan.at(-2)];
+  const first = plan.slice(1, fill);
+  const second = plan.slice(fill + 2, -3);
+  const [counter, start] = setup?.ops ?? [];
+  const [, size] = filled?.ops ?? [];
+  const is = (o: MOperand | undefined): boolean => o?.k === "r" && counter?.k === "r" && o.id === counter.id;
+  const pushes = first.filter((inst) => inst.op === "push").length;
+  const touches = (inst: LInst): boolean => ["push", "pop", "peek"].includes(inst.op) || inst.ops.some((o) => isPointer(o) || o.k === "x" || (o.k === "d" && /^dr/.test(o.text)));
+  if (fill < 2 || !filled?.target || filled.target.yieldFirst || !first[0]?.labels.includes(filled.target.label) || size?.k !== "n"
+    || !pushes || !Number.isInteger(size.v / pushes) || first.some((inst) => inst.target || (inst.op !== "push" && touches(inst)))
+    || !setup || setup.op !== "move" || counter?.k !== "r" || isPointer(counter) || !zero(start)
+    || !step || step.op !== "add" || !is(step.ops[0]) || !is(step.ops[1]) || step.ops[2]?.k !== "n" || step.ops[2].v !== 1
+    || !drain || drain.op !== "blt" || !is(drain.ops[0]) || !drain.ops[1] || !same(drain.ops[1], size)
+    || !drain.target || drain.target.yieldFirst || !second[0]?.labels.includes(drain.target.label)
+    || second.some((inst) => inst.target || touches(inst) || is(inst.ops[0]))) {
+    return undefined;
+  }
+  const sp = reg(STACK_POINTER);
+  const [entry, ...rest] = first;
+  return [
+    { ...entry, labels: [...entry.labels, ...reset.labels] },
+    ...rest,
+    filled,
+    { op: "sub", ops: [counter, size, sp], labels: [...setup.labels, ...(second[0]?.labels ?? [])] },
+    ...second.map((inst, n) => (n === 0 ? { ...inst, labels: [] } : inst)),
+    { op: "sub", ops: [sp, sp, num(1)], labels: step.labels },
+    { ...drain, op: "bgtz", ops: [sp] },
+    jump,
+  ];
+};
+
+const doubleState = (plan: LInst[] | undefined): LInst[] | undefined => {
+  const isPointer = (o: MOperand | undefined): boolean => o?.k === "r" && o.id === STACK_POINTER;
+  const literal = (o: MOperand | undefined, value: number): boolean => o?.k === "n" && o.v === value && o.text === undefined;
+  const steps = (inst: LInst | undefined): boolean => inst?.op === "add" && isPointer(inst.ops[0]) && isPointer(inst.ops[1]) && literal(inst.ops[2], 1);
+  const jump = plan?.at(-1);
+  const wrap = plan?.at(-2);
+  const first = plan?.[0];
+  const period = wrap?.ops[2];
+  if (!plan || !first || !jump || jump.op !== "j" || !jump.target || jump.target.yieldFirst || !first.labels.includes(jump.target.label)
+    || wrap?.op !== "mod" || !isPointer(wrap.ops[0]) || !isPointer(wrap.ops[1]) || period?.k !== "n"
+    || !Number.isInteger(period.v) || period.v < 2 || period.v > 50) {
+    return undefined;
+  }
+  const leading = steps(first);
+  const body = leading ? plan.slice(1, -3) : plan.slice(0, -4);
+  if (plan.at(leading ? -3 : -4)?.op !== "yield" || (!leading && !steps(plan.at(-3)))) {
+    return undefined;
+  }
+  const touches = (inst: LInst): boolean => ["push", "pop", "peek"].includes(inst.op) || inst.ops.some((o) => isPointer(o) || o.k === "x" || (o.k === "d" && /^dr/.test(o.text)));
+  const at = body.findIndex(touches);
+  const power = body[at];
+  const [state, base, exponent] = power?.ops ?? [];
+  const mentions = (inst: LInst): boolean => inst.ops.some((o) => o.k === "r" && state?.k === "r" && o.id === state.id);
+  if (!power || state?.k !== "r" || isPointer(state) || !isPointer(exponent) || power.ops.length !== 3
+    || !((power.op === "sll" && literal(base, 1)) || (power.op === "pow" && literal(base, 2)))
+    || body.some((inst, n) => inst.target || pausesTick(inst) || (n !== at && touches(inst)) || (n < at && mentions(inst))
+      || (n > at && inst.ops[0]?.k === "r" && inst.ops[0].id === state.id && !["s", "sb", "sbn", "sd", "ss", "push", "put", "poke"].includes(inst.op)))) {
+    return undefined;
+  }
+  const label = jump.target.label;
+  const rest = body.filter((inst) => inst !== power).map((inst) => ({ ...inst, labels: inst.labels.filter((l) => l !== label) }));
+  const [entry, ...others] = rest;
+  if (!entry) {
+    return undefined;
+  }
+  const double: LInst = { op: "mul", ops: [state, state, num(2)], labels: [] };
+  const reduce: LInst = { op: "mod", ops: [state, state, num(leading ? 2 ** (period.v + 1) - 2 : 2 ** period.v - 1)], labels: [] };
+  const setup: LInst = { op: "move", ops: [state, num(1)], labels: [] };
+  const restart: LInst = { ...jump, target: { label, yieldFirst: true } };
+  return leading
+    ? [setup, { ...double, labels: [label] }, reduce, ...rest, restart]
+    : [setup, { ...entry, labels: [...entry.labels, label] }, ...others, double, reduce, restart];
+};
+
+const LOADS = new Set(["l", "lb", "lbn", "ls", "lbs", "lbns"]);
+
+const yieldOnWrap = (plan: LInst[] | undefined, alloc: Map<number, number>): LInst[] | undefined => {
+  if (!plan || plan.length < 6) {
+    return undefined;
+  }
+  const [branch, pause, jump] = plan.slice(-3);
+  const entry = plan[0];
+  const top = plan.findIndex((inst) => !!branch?.target && inst.labels.includes(branch.target.label));
+  const [control, bound] = branch?.ops ?? [];
+  if (!entry || !branch || !pause || !jump || branch.op !== "blt" || !branch.target || branch.target.yieldFirst || top < 1
+    || pause.op !== "yield" || jump.op !== "j" || !jump.target || jump.target.yieldFirst || !entry.labels.includes(jump.target.label)
+    || control?.k !== "r" || bound?.k !== "n" || bound.text !== undefined) {
+    return undefined;
+  }
+  const head = plan.slice(0, top);
+  const body = plan.slice(top, -3);
+  const inside = new Set(body.flatMap((inst) => inst.labels));
+  const sp = reg(STACK_POINTER);
+  const pointer = control.id === STACK_POINTER;
+  const is = (o: MOperand | undefined, id: number): boolean => o?.k === "r" && o.id === id;
+  const defines = (inst: LInst, id: number): boolean => is(inst.ops[0], id) && !WRITES.has(inst.op) && inst.op !== "push" && !inst.target;
+  const mentionsPointer = (inst: LInst): boolean => ["push", "pop", "peek"].includes(inst.op) || inst.ops.some((o) => is(o, STACK_POINTER) || (o.k === "d" && o.text === "dr16"));
+  const selects = (o: MOperand, id: number): boolean => o.k === "x" && (o.id === id || o.table.includes(id));
+  if ((!pointer && plan.some((inst) => inst.ops.some((o) => selects(o, control.id) || selects(o, STACK_POINTER))))
+    || body.some((inst) => pausesTick(inst) || (inst.target && (inst.target.yieldFirst || !inside.has(inst.target.label))))
+    || head.some((inst) => inst.target || pausesTick(inst))
+    || (!pointer && (used(alloc, STACK_POINTER) || plan.some(mentionsPointer)))) {
+    return undefined;
+  }
+  const setups = head.filter((inst) => inst.op === "move" && inst.ops[1]?.k === "n" && inst.ops[1].text === undefined);
+  const prefix = head.filter((inst) => !setups.includes(inst));
+  const written = new Set(body.filter((inst) => WRITES.has(inst.op)).flatMap((inst) => inst.ops.slice(0, -1).flatMap((o) => (o.k === "n" ? [o.text ?? String(o.v)] : []))));
+  if (prefix.some((inst) => !(LOADS.has(inst.op) || pureOps[inst.op]) || inst.ops[0]?.k !== "r"
+    || inst.ops.slice(1).some((o) => o.k === "n" && written.has(o.text ?? String(o.v)))
+    || body.some((other) => inst.ops[0]?.k === "r" && defines(other, inst.ops[0].id)))) {
+    return undefined;
+  }
+  const initialOf = (id: number): number | undefined => {
+    const found = setups.filter((inst) => is(inst.ops[0], id));
+    const [value] = found.map((inst) => inst.ops[1]);
+    return found.length === 1 && value?.k === "n" ? value.v : undefined;
+  };
+  const stepOf = (id: number): { inst?: LInst; step: number } | undefined => {
+    const writes = body.filter((inst) => defines(inst, id));
+    const [inst] = writes;
+    const amount = inst?.ops[2];
+    if (id === STACK_POINTER) {
+      const pushes = body.filter((other) => other.op === "push").length;
+      return writes.length || body.some((other) => other.op === "pop" || other.op === "peek") || !pushes ? undefined : { step: pushes };
+    }
+    return writes.length === 1 && inst?.op === "add" && is(inst.ops[1], id) && amount?.k === "n" && amount.text === undefined && amount.v > 0
+      ? { inst, step: amount.v } : undefined;
+  };
+  const start = initialOf(control.id);
+  const stride = stepOf(control.id);
+  if (start === undefined || !stride || (start !== 0 && (start !== stride.step || pointer))) {
+    return undefined;
+  }
+  const count = (bound.v - start) / stride.step;
+  const leading = start !== 0;
+  const others = setups.filter((inst) => !is(inst.ops[0], control.id));
+  const trailing = new Set<LInst>(stride.inst ? [stride.inst] : []);
+  const derived: LInst[] = [];
+  for (const setup of others) {
+    const [target, initial] = setup.ops;
+    const second = target?.k === "r" ? stepOf(target.id) : undefined;
+    if (leading || target?.k !== "r" || initial?.k !== "n" || !second?.inst || target.id === STACK_POINTER) {
+      return undefined;
+    }
+    const ratio = second.step / stride.step;
+    let expected = initial.v;
+    let position = 0;
+    for (let n = 0; n < count; ++n) {
+      if (!Object.is(expected, position * ratio + initial.v)) {
+        return undefined;
+      }
+      expected += second.step;
+      position += stride.step;
+    }
+    trailing.add(second.inst);
+    derived.push(...(ratio === 1 ? [] : [{ op: "mul", ops: [target, sp, num(ratio)], labels: [] }]),
+      { op: "add", ops: [target, ratio === 1 ? sp : target, initial], labels: [] });
+  }
+  const steps = body.slice(body.length - trailing.size);
+  const work = body.slice(0, body.length - trailing.size);
+  if (!Number.isInteger(count) || count < 2 || steps.some((inst) => !trailing.has(inst) || inst.labels.some((l) => inside.has(l) && body.some((other) => other.target?.label === l)))
+    || count * (prefix.length + derived.length + work.length + 4) > game.limits.instructionsPerTick) {
+    return undefined;
+  }
+  const rename = (inst: LInst): LInst => (pointer ? inst : {
+    ...inst,
+    ops: inst.ops.map((o) => (is(o, control.id) ? sp : o.k === "d" && o.text === `dr${control.id}` ? { k: "d", text: "dr16" } : o)),
+  });
+  const next = Math.min(0, ...plan.flatMap((inst) => inst.labels)) - 1;
+  const advance: LInst = { op: "add", ops: [sp, sp, num(stride.step)], labels: [] };
+  const last = start + (count - 1) * stride.step;
+  const loop = [
+    ...prefix,
+    ...(leading ? [advance] : []),
+    ...derived,
+    ...work.map(rename),
+    ...(leading || pointer ? [] : [advance]),
+    { op: "mod", ops: [sp, sp, num(leading ? last : bound.v)], labels: [] },
+    { op: "beqz", ops: [sp], labels: [], target: { label: next, yieldFirst: true } },
+    { ...jump, labels: [next] },
+  ].map((inst, n) => (n === 0 ? { ...inst, labels: [...new Set([...inst.labels, jump.target?.label ?? next])] } : inst));
+  return loop.length < plan.length ? loop : undefined;
+};
+
 export const rollLoops = (input: LInst[], alloc: Map<number, number>): LInst[] | undefined => {
-  const best = planLoops(input, alloc);
+  const counted = planLoops(input, alloc);
+  const planned = drainPointer(counted) ?? counted;
+  const sampled = wrapFinalSample(input, alloc, planned) ?? planned;
+  const wrapped = wrapFinalWrites(sampled, alloc) ?? sampled;
+  const mirrored = wrapMirror(wrapped, alloc) ?? wrapped;
+  const doubled = doubleState(mirrored) ?? mirrored;
+  const best = yieldOnWrap(doubled, alloc) ?? doubled;
   if (input.length > game.limits.lines || input.filter((i) => i.op === "yield").length < 2) {
     return best;
   }

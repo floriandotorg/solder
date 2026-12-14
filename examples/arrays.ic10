@@ -1,18 +1,17 @@
 move r6 0
 move r4 0
-mul r0 0 -1
-mul r1 0 -1
+mul r2 0 -1
+mul r3 0 -1
 move r5 0
-l r2 dr5 Pressure
-clamp r3 r2 1.0000000000000002 999.9999999999999
-seq r3 r2 r3
-add r0 r0 r3
-select r2 r3 r2 0
-add r1 r1 r2
+l r1 dr5 Pressure
+clamp r0 r1 1.0000000000000002 999.9999999999999
+seq r0 r1 r0
+add r2 r2 r0
+add r3 r3 rr0
 add r5 r5 1
 blt r5 3 5
-max r0 r0 1
-div r0 r1 r0
+max r1 r2 1
+div r0 r3 r1
 add r1 sp r6
 add r1 r1 r4
 add r1 r1 r0

@@ -1,6 +1,6 @@
 import { game } from "../game";
 import { pureOps } from "../ic10/semantics";
-import { instUses, konst, vref, type Func, type Inst, type Operand } from "../ir/ir";
+import { instUses, konst, termUses, useCounts, vref, type Func, type Inst, type Operand } from "../ir/ir";
 import { substitute } from "./util";
 
 export const localStackAccess = (i: Inst) => (i.k === "get" || i.k === "put") && i.dev.k === "self" && i.addr.k === "c"
@@ -152,6 +152,97 @@ export const foldStackAddresses = (func: Func): boolean => {
           inst.addr = konst(address);
           changed = true;
         }
+      }
+    }
+  }
+  return changed;
+};
+
+export const hoistStackWrites = (func: Func): boolean => {
+  let changed = false;
+  for (const block of func.blocks.values()) {
+    const insts = block.insts;
+    for (let n = 1; n < insts.length; ++n) {
+      const put = insts[n];
+      if (put?.k !== "put" || !localStackAccess(put)) {
+        continue;
+      }
+      const needed = new Set(instUses(put).flatMap((o) => (o.k === "v" ? [o.id] : [])));
+      let at = n;
+      for (let previous = insts[at - 1]; previous?.k === "op" && !needed.has(previous.dst); previous = insts[at - 1]) {
+        --at;
+      }
+      if (at < n) {
+        insts.splice(n, 1);
+        insts.splice(at, 0, put);
+        changed = true;
+      }
+    }
+  }
+  return changed;
+};
+
+export const negateConstantFactors = (func: Func): boolean => {
+  const uses = useCounts(func);
+  const negations = new Map<number, number>();
+  for (const block of func.blocks.values()) {
+    for (const inst of block.insts) {
+      const [zero, value] = inst.k === "op" && inst.op === "sub" ? inst.args : [];
+      if (inst.k === "op" && zero?.k === "c" && Object.is(zero.v, 0) && value?.k === "c" && uses.get(inst.dst) === 1) {
+        negations.set(inst.dst, value.v);
+      }
+    }
+  }
+  let changed = false;
+  for (const block of func.blocks.values()) {
+    for (const inst of block.insts) {
+      if (inst.k !== "op" || (inst.op !== "div" && inst.op !== "mul")) {
+        continue;
+      }
+      const [negated, factor] = inst.args;
+      const value = negated?.k === "v" ? negations.get(negated.id) : undefined;
+      const evaluate = pureOps[inst.op]?.eval;
+      if (value === undefined || factor?.k !== "c" || !evaluate
+        || !Object.is(evaluate([0 - value, factor.v]), evaluate([value, -factor.v]))) {
+        continue;
+      }
+      inst.args = [konst(value), konst(-factor.v)];
+      changed = true;
+    }
+  }
+  return changed;
+};
+
+export const delayOperations = (func: Func): boolean => {
+  const blocks = [...func.blocks.values()];
+  let changed = false;
+  for (const block of blocks) {
+    const escaping = new Set<number>();
+    const note = (o: Operand): void => {
+      if (o.k === "v") {
+        escaping.add(o.id);
+      }
+    };
+    termUses(block.term).forEach(note);
+    for (const other of blocks) {
+      if (other !== block) {
+        [...other.insts.flatMap(instUses), ...termUses(other.term)].forEach(note);
+      }
+    }
+    const insts = block.insts;
+    for (let n = insts.length - 2; n >= 0; --n) {
+      const inst = insts[n];
+      if (inst?.k !== "op" || escaping.has(inst.dst)) {
+        continue;
+      }
+      let at = n;
+      for (let next = insts[at + 1]; next && next.k !== "yield" && next.k !== "sleep" && !instUses(next).some((o) => o.k === "v" && o.id === inst.dst); next = insts[at + 1]) {
+        ++at;
+      }
+      if (at > n && insts[at + 1] && insts[at + 1]?.k !== "yield" && insts[at + 1]?.k !== "sleep") {
+        insts.splice(n, 1);
+        insts.splice(at, 0, inst);
+        changed = true;
       }
     }
   }

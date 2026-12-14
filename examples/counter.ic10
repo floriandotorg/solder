@@ -1,11 +1,10 @@
-l r1 d0 Temperature
-blt r1 280 7
-sgt r1 r1 300
-beqz r1 5
-s d1 On 0
-s d2 On r1
-j 8
-s d1 On 1
+l r2 d0 Temperature
+slt r1 r2 280
+sgt r2 r2 300
+beq r1 r2 5
+s d1 On r1
+bnez r1 7
+s d2 On r2
 add sp sp 1
 mod sp sp 10
 s db Setting sp

@@ -1,8 +1,7 @@
+move r0 0
 l r2 d0 Ratio
-slt r0 r2 0.2
-sgt r2 r2 0.9
-select sp r2 0 sp
-or sp r0 sp
-s d1 On sp
-yield
-j 0
+sgt r1 r2 0.9
+select r0 r1 0 r0
+slt rr0 r2 0.2
+s d1 On r0
+j -1

@@ -1,6 +1,5 @@
-add sp sp 1
-slt r1 sp 6
-s d0 On r1
-mod sp sp 8
-yield
-j 0
+move r0 1.125
+s d0 On r0
+add r0 r0 0.375
+mod r0 r0 3
+j -1

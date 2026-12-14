@@ -42,13 +42,16 @@ All rules below come from the decompiled game code (`Assets.Scripts.Objects.Elec
    * Compare rebasing for integer counters: `n > 1` with `n - 1` on the loop edge becomes `(n - 1) > 0`, and the copy disappears.
    * Superoptimizer for finite domains (`src/opt/superopt.ts`): if an expression depends only on at most two variables with a finite value set, its value table is computed and a shorter form is searched exhaustively: 0 instructions (an existing variable or constant), 1 instruction (all unary, binary and ternary operations with variables and program constants, `select`) and, for a single input variable, 2 instructions (with duplicate pruning over value vectors). For writes to `On`/`Open`/`Lock`/`Activate`, only the result after the clamp semantics counts. Results are cached across all search candidates. Example: `if count >= 9 { 0 } else { count + 1 }` becomes `add` + `mod`.
    * Value sets are computed pointwise when an expression depends on only one finite variable. This lets the analysis see that `count` in the example above only takes the values `0..9`.
-3. **Measurement-driven search** (`src/search.ts`): beam search (width 6, patience 3, deterministic budget) over if-conversion, arm hoisting, distributing `yield` onto jump edges store sinking (identical writes at the end of both branches become one write with a block parameter) and moving an operation that several branches below a common block compute above them. Every variant is translated all the way to finished IC10 and ranked by lines, then characters. This also finds combinations that do not help on their own.
+   * Two slot readings have a known value set: `Occupied` is 0 or 1 and `SortingClass` is a member of its enum. The game computes both, so they cannot be NaN. A program that writes one of them itself loses the assumption.
+   * Packed tables for finite domains: when the values are small non-negative integers, the superoptimizer also tries one `ext` that reads the result from a constant, directly at the variable or after one instruction that spreads the positions. `match class { Ores | Ices => 1, Food => 2, _ => 0 }` becomes `add r0 r0 r0` and `ext r0 1311232 r0 2`.
+3. **Measurement-driven search** (`src/search.ts`): beam search (width 6, patience 3, deterministic budget) over if-conversion, arm hoisting, distributing `yield` onto jump edges store sinking (identical writes at the end of both branches become one write with a block parameter), moving an operation that several branches below a common block compute above them and stepping a short cyclic counter through a packed table (`src/opt/cycles.ts`). A counter with at most eight states whose uses all depend on it alone keeps a bit position as its state: one `ext` reads the next position and one `ext` per use reads its value. The blinker needs `ext r1 17043521 sp 1` for the light and `ext sp 2925382411014 sp 6` for the step instead of `add`, `slt` and `mod`. Every variant is translated all the way to finished IC10 and ranked by lines, then characters. This also finds combinations that do not help on their own.
 4. **Enum encoding** (`src/compiler.ts`): the values of custom enums are unobservable. The compiler tries proposals from `match` tables (for example `Status` → LED color) and then hill-climbs over single changes and swaps. Built variants are cached.
 5. **Backend** (`src/backend`):
    * Instruction selection with fused compare and branch (`slt` + `bnez` → `blt`). The branch records whether it may be inverted. An ordered branch on a possibly NaN value is never inverted: the layout puts its false path next, or the branch is followed by a jump.
    * Register allocation with aggressive coalescing over all 18 registers, including `sp` and `ra`.
    * Layout by chain building in two variants, with halting chains at the end.
    * Peephole to a fixed point: jump to the next line, jump chains (two pauses in a row are never merged into one), dead code, branch over jump for invertible branches, folding `yield` into negative jump targets, tail merging of identical instruction sequences.
+   * Joining pauses after loop formation: a `yield` in front of register arithmetic and a loop branch moves into the branch as a negative target when the exit path pauses again and another line already holds a pausing jump to the same place. The exit then jumps to that line with a pause of its own.
    * `sp` trick: a register initialized with 0 is swapped with `sp` globally and the initialization disappears.
    * Short forms for comparisons with zero (`sgt r0 r1 0` → `sgtz r0 r1`).
    * Threshold ladders and table reads, described below. Each is measured against the layout without it and only kept when the result is shorter.
@@ -63,7 +66,43 @@ The backend checks every value in a finite progression before combining a derive
 
 Independent stack reductions can run backwards so adjacent reads become consecutive `pop` instructions. The compiler checks for overlapping writes and dependencies between records before reversing them. For consecutive pin reads it also measures a loop that filters and sums one reading at a time in source order. A filtered average can divide by `max(count, 1)` if every excluded reading contributes zero and the empty case returns zero.
 
+When a program is one cycle of samples and its last sample is what the loop body yields for a counter of zero, the compiler measures the rotated order as well. The counted loop it finds there becomes a circular one that increments and wraps the stack pointer in front of the body, so the program starts at the first sample and the last one needs no lines of its own: `add sp sp 0.125`, `mod sp sp 7.625`, `mul r0 sp sp` covers sixty squares and the final zero. A ramp that rises from one step and falls back the same way reads `min(sp, turn - sp)` from a wrapping pointer, which saves the counter setup. In loops that keep their arithmetic, a stack write moves ahead of the operations that do not feed it, and a negated literal folds its sign into a constant factor or divisor. An index that is one ahead of the pointer can then read the pointer after the push (`div r2 sp -60` for `-n / 60`).
+
 Two comparisons of one reading can become a clamp followed by equality. Strict bounds move inward by one representable value. This also holds when a third condition is joined to them, in any grouping of the `and`s. The compiler also shares common computations across branch arms and removes a redundant modulo when all incoming clock values are already wrapped.
+
+### Pauses, start values and wrapping counters
+
+Three properties of the chip save lines in most programs with a loop.
+
+* **A conditional pause.** A conditional branch with a negative target pauses only when it is taken. If the target is the next line, both paths continue there, so the branch is a pause with a condition. A loop that handles several devices or memory cells within one tick wraps its counter with `mod` and pauses when the counter is back at zero: `mod sp sp 6`, `beqz sp -11`, `j 0`. This replaces the counter setup, the loop branch and the `yield`. Loads in front of the loop move into it when the loop writes none of the properties they read. A second counter becomes a multiple of the first.
+* **A start value on line 0.** `j -1` pauses and continues on line 1, so line 0 runs once. A program whose state needs a start value other than zero pays for that line with the `yield` it no longer needs. `sll r1 1 sp` on a counter that wraps at 24 becomes a state that doubles, `mul r1 r1 2` and `mod r1 r1 16777215`, and `pow r1 2 sp` on a counter from 1 to 30 becomes the same pair with `2147483646`.
+* **Switches read at least 1 as on.** When a wrapping counter is only compared with a constant and the result only goes to `On`, `Open`, `Lock` or `Activate`, the counter is scaled so that it is at least 1 exactly in the ticks where the comparison holds. `lamps.On <- t < 600` with `t` wrapping at 1200 becomes `add r0 r0 0.001667022705078125`, `mod r0 r0 2.00042724609375` and a write of `r0`. The step is a multiple of a power of two, so every value is exact, and the compiler steps through the whole period with the game's arithmetic before it accepts the scale.
+
+A program that ends with one more tick of constant writes after a counted loop turns into a circular loop as well. The pointer wraps to zero in that tick, and a `select` on the pointer picks the constant: `select r0 sp r0 0`. When the second of two loops reads back what the first one pushed in the same order, it counts the pointer down again and computes the address as `size - sp`, so neither loop needs a reset.
+
+### `and` and `or` through indirect registers
+
+`a and b` is `b` when `a` is 1 and otherwise 0, which is the value of `a` itself. With `a` in `r0` and `b` in `r1`, `rr0` reads exactly that. `a or b` is `rr1` with `a` in `r1` and `b` in `r0`. The instruction that uses the result reads the indirect register and the `and` or `or` disappears:
+
+```
+slt r0 r3 290
+sgt r1 r2 10
+s d1 On rr0
+```
+
+The two registers are only held from the comparison to the read. After the beam search the compiler also measures the program with every operation moved down to its first use, which shortens these spans and lets two lookups follow each other.
+
+An indirect register also works as a destination. `x or c` with `x` in `r0` is the instruction that computes `c`, written to `rr0`: it lands in `r0` while `x` is 0 and in `r1`, which must be free, while `x` is 1. `x and c` uses `rr1` with `x` in `r1`. A state that turns on below one threshold, turns off above another and otherwise holds, also for NaN, becomes `sgt r1 r2 294`, `slt rr0 r2 288`, `select r0 r1 0 r0`.
+
+When a select picks between a constant and a value and the program has no other start values, the constant gets a register that line 0 sets once. The jump back becomes `j -1`, so the line costs nothing, and the select turns into an indirect read: `move r1 4` on line 0 and `s d1 Color rr2`.
+
+Two branches that write opposite constants to the same property under conditions that cannot hold together, as in `if cold { heater.On <- true } else if hot { heater.On <- false; ... }`, share one write of the first condition. It sits behind `beq cold hot`, which skips it when neither holds, and a second test of `cold` picks the path that follows (`src/opt/guards.ts`).
+
+`jal` and the linking branches such as `bltal` store the number of the following line in `ra` when they jump. The backend uses that value twice (`linkCounters` and `linkStates` in `src/backend/emit.ts`): as the start of a counter whose loop is only entered through one branch, with the loop bound shifted by the same amount, and as the value of a state that is assigned a constant right in front of a jump and otherwise only compared for equality.
+
+An offset plus a constant times a share between 0 and 1 is one `lerp` (`src/opt/blend.ts`). The end point must reproduce the factor exactly, so the instruction performs the same multiplication and addition as the source. A `max(0, x)` or `clamp(x, 0, 1)` around the share disappears into the clamp of the instruction when `x` cannot exceed 1.
+
+A short cyclic counter that meets a second value in one operation before a switch, such as `air == Toxic and tick % 4 < 2` with `air` encoded as 0, 1 or 3, searches table positions for the counter that make one `sub`, `div` or comparison of the two give the right switch state. The counter then steps with one `ext`.
 
 ### Threshold ladders
 
@@ -123,18 +162,18 @@ See the [assembly size arena](../bench/README.md) for the 76 programs (66 benchm
 | Program | first version | now | hand reference | lower bound |
 |---|---:|---:|---:|---|
 | airlock | 20 | 22 | 20 | 20 for finite readings, argument below |
-| blinker | 14 | 6 | 11 | |
-| generator | 9 | 8 | 7 | |
-| greenhouse | 30 | 18 | 18 | |
-| growlight | 7 | 6 | 6 | 6, proven |
+| blinker | 14 | 5 | 11 | |
+| generator | 9 | 7 | 7 | |
+| greenhouse | 30 | 17 | 18 | |
+| growlight | 7 | 5 | 6 | 5, see below |
 | overheat | 5 | 5 | 5 | 5, proven |
 | pump | 6 | 6 | 6 | 6, proven |
 | solar | 7 | 7 | 7 | 7, proven |
-| sorter | 11 | 7 | 7 | |
-| tankdisplay | 12 | 9 | 9 | |
+| sorter | 11 | 6 | 7 | |
+| tankdisplay | 12 | 8 | 9 | |
 | thermostat | 23 | 15 | 16 | |
 | vents | 5 | 5 | 5 | 5, proven |
-| base | | 33 | | |
+| base | | 32 | | |
 
 The compiled airlock and generator are longer than their hand references because they also follow the source when a reading is NaN. `wait chamber.Pressure < 1` has to keep waiting on NaN, and the generator has to keep its state. Both references invert a comparison instead (`bge` for "not below", `sle` for "not above") and behave differently in that case.
 
@@ -144,7 +183,7 @@ An IC10 instruction makes at most one device access. Every distinct read and wri
 
 * **vents**: read (1), write (1), loop (2). The value for `sb` must be 0 or 1, or clamp to ≥ 1, and `l` returns the pressure, so one arithmetic instruction is needed (1). Total 5.
 * **overheat**, **pump**, **solar**: the same calculation. pump needs two arithmetic instructions: `tools/prove.ts` shows that no single instruction (not even `clamp` or `lerp` with any constants from the program) computes `clamp(10 * x, 0, 100)`. solar needs `sub`.
-* **growlight**: write (1), loop (2); the counter `(t + 1) % 1200` needs at least 2 instructions according to `tools/prove.ts`, and the condition `t < 600` needs 1. Total 6.
+* **growlight**: the earlier bound of 6 gave the condition `t < 600` an instruction of its own and the loop two lines. The compiler now scales the counter so that it is at least 1 exactly while the light is on, and the switch reads the counter itself. The start value takes line 0, so the jump back carries the pause: start value (1), write (1), counter (2), jump (1). Total 5.
 * **airlock**: 11 writes, 4 reads, 4 wait jumps (each a single conditional negative jump) and the jump back to the start. Total 20 if no reading is ever NaN. The two pressure waits compare with `<` and `>`. No IC10 branch is taken exactly when such a comparison is false, so each of them needs a branch and a jump. The compiler emits 22 lines.
 
 ### Signed states

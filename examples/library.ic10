@@ -1,11 +1,9 @@
-move r1 0
+move r0 1.000213623046875
 l r2 d0 Temperature
 select sp sp 298.15000000000003 293.15
 slt sp r2 sp
 s d1 On sp
-add r1 r1 1
-slt r3 r1 1201
-sb HASH("StructureGrowLight") On r3
+sb HASH("StructureGrowLight") On r0
 sub r2 r2 273.15
 s d2 Setting r2
 div r2 r2 30
@@ -13,5 +11,6 @@ lerp r2 1.9999999999999998 6 r2
 sll r2 r2 2
 ext r2 35992642 r2 3
 s d2 Color r2
-mod r1 r1 1800
+add r0 r0 0.001667022705078125
+mod r0 r0 3.000640869140625
 j -1

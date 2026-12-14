@@ -1,12 +1,13 @@
 import { cloneFunc } from "./ir/clone";
 import { streamReductions } from "./opt/reductions";
-import { foldStackAddresses } from "./opt/memory";
+import { foldStackAddresses, hoistStackWrites, negateConstantFactors } from "./opt/memory";
 import { generate, type Generated } from "./backend/generate";
 import { formatFunc, instUses, termUses, type Func } from "./ir/ir";
 import { game, hashSource } from "./game";
 import { CompileError, type Expr, type Pattern, type Program } from "./lang/ast";
 import { parse } from "./lang/parser";
 import { lowerProgram, type EnumEncoding } from "./lower/lower";
+import { blendScaledSums } from "./opt/blend";
 import { commonSubexpressions } from "./opt/cse";
 import { eliminateDeadCode } from "./opt/dce";
 import { simplifyCfg } from "./opt/simplify";
@@ -80,9 +81,16 @@ const buildUncached = (program: Program, encoding: EnumEncoding | undefined, sea
     if (hasConstantOps) {
       const original = cloneFunc(func);
       const shared = commonSubexpressions(func);
+      blendScaledSums(func);
       eliminateDeadCode(func);
       measure(func, "source");
       measure(func, "scheduled");
+      const early = cloneFunc(func);
+      if ([negateConstantFactors(early), hoistStackWrites(early)].some(Boolean)) {
+        eliminateDeadCode(early);
+        measure(early, "source");
+        measure(early, "scheduled");
+      }
       if (shared) {
         eliminateDeadCode(original);
         measure(original, "source");

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { render, type LInst } from "../src/backend/emit";
+import { joinPauses, render, type LInst } from "../src/backend/emit";
 import { rollLoops } from "../src/backend/loops";
 import { num, reg } from "../src/backend/mir";
 import { compile } from "../src/compiler";
@@ -170,6 +170,147 @@ for (const [name, limit] of [
     expect(lines).toBeLessThanOrEqual(limit);
   });
 }
+
+test("a pause in front of a loop branch joins the branch and reuses a pausing jump", () => {
+  const source = benchmark("alarm");
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(13);
+  for (const seed of [1, 31337, 104729]) {
+    expect(differentialTest(source, code, 600, seed, true)).toBeUndefined();
+  }
+  expect(differentialTest(source, code, 600, 15485863, true, true)).toBeUndefined();
+});
+
+test("joining pauses keeps every path through the loop exit at two pauses", () => {
+  const jump = (label: number, yieldFirst: boolean, labels: number[] = []): LInst => ({ op: "j", ops: [], target: { label, yieldFirst }, labels });
+  const pause = (labels: number[] = []): LInst => ({ op: "yield", ops: [], labels });
+  const code: LInst[] = [
+    { op: "l", ops: [reg(0), { k: "d", text: "d0" }, { k: "d", text: "Pressure" }], labels: [1] },
+    { op: "blt", ops: [reg(0), num(50)], target: { label: 2, yieldFirst: false }, labels: [] },
+    jump(4, true),
+    { op: "s", ops: [{ k: "d", text: "d1" }, { k: "d", text: "On" }, num(1)], labels: [2] },
+    pause(),
+    { op: "add", ops: [reg(1), reg(1), num(1)], labels: [] },
+    { op: "blt", ops: [reg(1), num(6)], target: { label: 2, yieldFirst: false }, labels: [] },
+    pause(),
+    jump(1, false, [4]),
+  ];
+  expect(render(joinPauses(code), new Map())).toEqual([
+    "l r0 d0 Pressure", "blt r0 50 3", "j -7", "s d1 On 1", "add r1 r1 1", "blt r1 6 -3", "j -2", "j 0",
+  ]);
+  const referenced = code.map((inst, n) => n === 7 ? pause([9]) : inst);
+  expect(joinPauses([...referenced, jump(9, false)])).toHaveLength(10);
+  const stored = code.map((inst, n): LInst => n === 5 ? { op: "push", ops: [reg(1)], labels: [] } : inst);
+  expect(joinPauses(stored)).toHaveLength(9);
+});
+
+test("a final sample at the wrapped counter value joins a circular loop", () => {
+  const source = readFileSync("bench/sequences/softstart.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(6);
+  expect(code.split("\n").slice(0, 2)).toEqual(["add sp sp 0.125", "mod sp sp 7.625"]);
+  for (const seed of [1, 31337, 104729]) {
+    expect(differentialTest(source, code, 600, seed, true)).toBeUndefined();
+  }
+  const other = source.replace("pump.Setting <- 0", "pump.Setting <- 1");
+  const kept = compile(other);
+  expect(kept.code).toMatch(/^select r\d+ sp r\d+ 1$/m);
+  expect(differentialTest(other, kept.code, 600, 7, true)).toBeUndefined();
+});
+
+test("a ramp that rises from one step and falls back wraps the pointer and takes a minimum", () => {
+  const source = readFileSync("bench/sequences/dimmer.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(9);
+  expect(code).toMatch(/^sub r\d+ 0.96875 sp\nmin r\d+ r\d+ sp$/m);
+  for (const seed of [1, 31337, 104729]) {
+    expect(differentialTest(source, code, 600, seed, true)).toBeUndefined();
+  }
+  expect(differentialTest(source, code, 600, 15485863, true, true)).toBeUndefined();
+  const offset = source.replaceAll("n / 32", "(n + 1) / 32");
+  const kept = compile(offset);
+  expect(kept.code).toContain("abs");
+  expect(differentialTest(offset, kept.code, 600, 7, true)).toBeUndefined();
+});
+
+test("a final tick of constant writes becomes the wrapped pass of a circular loop", () => {
+  const source = readFileSync("bench/sequences/thermal.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(9);
+  expect(code).toMatch(/^select r\d+ sp r\d+ 0$/m);
+  for (const seed of [1, 31337, 104729]) {
+    expect(differentialTest(source, code, 600, seed, true)).toBeUndefined();
+  }
+  expect(differentialTest(source, code, 600, 15485863, true, true)).toBeUndefined();
+  const partial = readFileSync("bench/sequences/valves.solder", "utf8");
+  const kept = compile(partial);
+  expect(kept.code).not.toContain("mod");
+  expect(differentialTest(partial, kept.code, 600, 7, true)).toBeUndefined();
+});
+
+test("a second loop counts the filled pointer back down instead of using its own counter", () => {
+  const source = benchmark("playback");
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(12);
+  expect(code).toMatch(/^sub r\d+ 12 sp$/m);
+  expect(code).not.toContain("move");
+  for (const seed of [1, 31337, 104729]) {
+    expect(differentialTest(source, code, 600, seed, true)).toBeUndefined();
+  }
+  const shorter = source.replace("samples.forEach(fn(n) => {\n    display", "[0, 1, 2, 3, 4, 5].forEach(fn(n) => {\n    display");
+  expect(shorter).not.toBe(source);
+  expect(differentialTest(shorter, compile(shorter).code, 600, 7, true)).toBeUndefined();
+});
+
+test("a power of two of a wrapping counter is kept as a doubling state", () => {
+  for (const [name, limit, modulus] of [["bitwalk", 8, "16777215"], ["gain", 7, "2147483646"]] as const) {
+    const source = readFileSync(`bench/sequences/${name}.solder`, "utf8");
+    const { code, lines } = compile(source);
+    expect(lines).toBeLessThanOrEqual(limit);
+    expect(code).toMatch(new RegExp(`^mod r\\d+ r\\d+ ${modulus}$`, "m"));
+    expect(code.split("\n").at(-1)).toBe("j -1");
+    for (const seed of [1, 31337, 104729]) {
+      expect(differentialTest(source, code, 600, seed, true)).toBeUndefined();
+    }
+    expect(differentialTest(source, code, 600, 15485863, true, true)).toBeUndefined();
+  }
+});
+
+test("a loop that fills one tick wraps its counter and pauses with a branch to the next line", () => {
+  for (const [path, limit] of [
+    ["arena/atmosphere", 12], ["arena/battery", 10], ["arena/conveyors", 12], ["arena/dashboard", 13], ["arena/irrigation", 14],
+    ["controllers/telemetry", 12], ["controllers/zones", 13], ["controllers/levels", 9],
+  ] as const) {
+    const source = readFileSync(`bench/${path}.solder`, "utf8");
+    const { code, lines } = compile(source);
+    const assembly = code.split("\n");
+    expect(lines).toBeLessThanOrEqual(limit);
+    expect(assembly.at(-2)).toBe(`beqz sp -${lines - 1}`);
+    expect(assembly.at(-1)).toBe("j 0");
+    for (const seed of [1, 31337, 104729]) {
+      expect(differentialTest(source, code, 300, seed, true)).toBeUndefined();
+    }
+    expect(differentialTest(source, code, 300, 15485863, true, true)).toBeUndefined();
+  }
+}, 60000);
+
+test("a loop too long to repeat within one tick keeps its own pause", () => {
+  const source = workload("irrigation").replace("[a, b, c, d, e, f].forEach(update)", "[a, b, c, d, e, f, a, b, c, d, e, f].forEach(update)");
+  const { code } = compile(source);
+  expect(differentialTest(source, code, 300, 5, true)).toBeUndefined();
+});
+
+test("a loop that is only entered by a branch takes its counter start from the link register", () => {
+  const source = benchmark("alarm");
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(12);
+  expect(code).toMatch(/^bltal r\d+ 50 \d+$/m);
+  expect(code).toMatch(/^add ra ra 1$/m);
+  for (const seed of [1, 31337, 104729]) {
+    expect(differentialTest(source, code, 600, seed, true)).toBeUndefined();
+  }
+  expect(differentialTest(source, code, 600, 15485863, true, true)).toBeUndefined();
+});
 
 test("the tick budget counts paths between pauses and rejects cycles that can skip them", () => {
   const jump: LInst = { op: "j", ops: [], target: { label: 1, yieldFirst: false }, labels: [] };

@@ -1,3 +1,4 @@
+import { game } from "../game";
 import { pureOps } from "../ic10/semantics";
 import { konst, termEdges, useCounts, vref, type Block, type Func, type Inst, type Operand } from "../ir/ir";
 import { localStackAccess } from "./memory";
@@ -5,6 +6,24 @@ import { nanFreeOperand, nanFreeVars } from "./ranges";
 import { substitute } from "./util";
 
 export const BOOL_OPS = new Set(Object.entries(pureOps).filter(([, op]) => op.boolResult).map(([name]) => name));
+
+const SLOT_VALUES = new Map<number | undefined, number[]>([
+  [game.logicSlotTypes.Occupied, [0, 1]],
+  [game.logicSlotTypes.SortingClass, Object.values(game.enums.SortingClass ?? {})],
+]);
+
+const typedSlotValues = (func: Func): (inst: Inst) => number[] | undefined => {
+  let written: Operand[] | undefined;
+  return (inst) => {
+    const values = inst.k === "loadSlot" && inst.prop.k === "c" ? SLOT_VALUES.get(inst.prop.v) : undefined;
+    if (inst.k !== "loadSlot" || !values?.length) {
+      return undefined;
+    }
+    written ??= [...func.blocks.values()].flatMap((block) =>
+      block.insts.flatMap((i) => (i.k === "storeSlot" || i.k === "storeBatchSlot" ? [i.prop] : [])));
+    return written.some((prop) => prop.k !== "c" || (inst.prop.k === "c" && prop.v === inst.prop.v)) ? undefined : values;
+  };
+};
 
 export const booleanVars = (func: Func): Set<number> => {
   const bools = new Set<number>();
@@ -37,9 +56,10 @@ export const booleanVars = (func: Func): Set<number> => {
   for (const id of sourcesById.keys()) {
     bools.add(id);
   }
+  const slots = typedSlotValues(func);
   for (const block of func.blocks.values()) {
     for (const inst of block.insts) {
-      if (inst.k === "op" || inst.k === "devSet") {
+      if (inst.k === "op" || inst.k === "devSet" || (inst.k === "loadSlot" && slots(inst)?.every((v) => v === 0 || v === 1))) {
         bools.add(inst.dst);
       }
     }
@@ -98,6 +118,7 @@ export const valueSets = (func: Func, limit = 12): Map<number, Set<number> | nul
   };
   const incoming = new Map<number, Operand[]>();
   const defs: Extract<Inst, { k: "op" }>[] = [];
+  const slots = typedSlotValues(func);
   for (const block of func.blocks.values()) {
     for (const edge of termEdges(block.term)) {
       func.blocks.get(edge.block)?.params.forEach((p, n) => {
@@ -111,7 +132,8 @@ export const valueSets = (func: Func, limit = 12): Map<number, Set<number> | nul
       if (inst.k === "op") {
         defs.push(inst);
       } else if ("dst" in inst) {
-        sets.set(inst.dst, inst.k === "devSet" ? new Set([0, 1]) : null);
+        const typed = slots(inst);
+        sets.set(inst.dst, inst.k === "devSet" ? new Set([0, 1]) : typed ? new Set(typed) : null);
       }
     }
   }

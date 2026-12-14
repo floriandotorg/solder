@@ -115,6 +115,16 @@ const unsatisfiable = (): CompileError => new CompileError("indirect register ta
 export const tableRegisters = (func: MFunc): Map<number, number> => {
   const pins = new Map<number, number>();
   for (const block of func.blocks.values()) {
+    for (const inst of block.insts) {
+      const [target] = inst.ops;
+      const slot = target?.k === "x" && inst.keeps !== undefined ? target.table.indexOf(inst.keeps) : -1;
+      if (inst.def !== undefined && slot >= 0) {
+        if ((pins.get(inst.def) ?? slot) !== slot) {
+          throw unsatisfiable();
+        }
+        pins.set(inst.def, slot);
+      }
+    }
     for (const o of [...block.insts.flatMap((i) => i.ops), ...(block.term.k === "branch" ? block.term.ops : [])]) {
       if (o.k !== "x") {
         continue;
@@ -216,7 +226,7 @@ export const allocateRegisters = (func: MFunc, preferZero: Set<number> = new Set
     }
     color.set(root, choice);
   }
-  if (alignRepeated && !inOrder) {
+  if (alignRepeated) {
     for (const block of func.blocks.values()) {
       const previous = new Map<string, number>();
       for (const inst of block.insts) {

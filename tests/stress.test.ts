@@ -114,11 +114,22 @@ test("the last sensor read keeps the same register when loop inputs expire", () 
   expect(differentialTest(source, code, 600, 139, true)).toBeUndefined();
 });
 
-test("negating a one-based sample folds the index offset into subtraction", () => {
+test("an earlier push lets a negated one-based sample divide the pointer by the negated divisor", () => {
   const source = readFileSync("bench/curves/leak.solder", "utf8");
   const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(15);
+  expect(code).toMatch(/div r\d+ sp -60/);
+  for (const seed of [483, 104729]) {
+    expect(differentialTest(source, code, 600, seed, true)).toBeUndefined();
+  }
+  expect(differentialTest(source, code, 600, 15485863, true, true)).toBeUndefined();
+});
+
+test("negating a one-based sample folds the index offset into subtraction", () => {
+  const source = readFileSync("bench/curves/leak.solder", "utf8").replace("exp(-n / 60)", "exp(-n / start)");
+  const { code, lines } = compile(source);
   expect(lines).toBeLessThanOrEqual(16);
-  expect(code).toMatch(/sub r\d+ -1 sp/);
+  expect(code).toMatch(/sub r\d+ 0 sp|sub r\d+ -1 sp/);
   expect(differentialTest(source, code, 600, 483, true)).toBeUndefined();
 });
 
@@ -127,3 +138,15 @@ test("validation detects an early halt even if no further writes were expected",
   expect(differentialTest(source, "yield", 4, 33, true)?.tick).toBe(2);
   expect(differentialTest(source, compile(source).code, 4, 33, true)).toBeUndefined();
 });
+
+test("a scaled share between zero and one is interpolated in one instruction", () => {
+  const source = readFileSync("bench/profiles/greenhouse.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(26);
+  expect(code).toMatch(/^lerp r\d+ 288 300 r\d+$/m);
+  expect(code).not.toMatch(/^max /m);
+  for (const seed of [966, 104729]) {
+    expect(differentialTest(source, code, 1100, seed, true)).toBeUndefined();
+  }
+  expect(differentialTest(source, code, 1100, 15485863, true, true)).toBeUndefined();
+}, 60000);

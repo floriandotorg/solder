@@ -1,3 +1,4 @@
+import { pureOps } from "../ic10/semantics";
 import { INVERSE, num, mSuccessors, type MFunc, type MOperand } from "./mir";
 
 export const END = -1;
@@ -329,6 +330,198 @@ const repairZeroYieldTargets = (code: LInst[]): void => {
   for (const inst of broken) {
     inst.target = { label, yieldFirst: false };
   }
+};
+
+const crossesPause = (inst: LInst | undefined): inst is LInst =>
+  !!inst && !inst.target && inst.labels.length === 0 && (inst.op === "move" || (inst.op !== "ext" && !!pureOps[inst.op]))
+  && inst.ops.every((o) => o.k === "r" || o.k === "n");
+
+const joinPause = (code: LInst[]): LInst[] | undefined => {
+  const refs = referenced(code);
+  const unreferenced = (inst: LInst): boolean => !inst.labels.some((l) => refs.has(l));
+  for (let n = 0; n < code.length; ++n) {
+    if (code[n]?.op !== "yield") {
+      continue;
+    }
+    let m = n + 1;
+    while (crossesPause(code[m])) {
+      ++m;
+    }
+    const branch = code[m];
+    const second = code[m + 1];
+    const exit = code[m + 2];
+    if (!branch?.target || branch.op === "j" || branch.target.yieldFirst || !unreferenced(branch)
+      || second?.op !== "yield" || !unreferenced(second) || exit?.op !== "j" || !exit.target || exit.target.yieldFirst) {
+      continue;
+    }
+    const trampoline = code.findIndex((inst) => inst.op === "j" && !!inst.target?.yieldFirst && exit.labels.includes(inst.target.label));
+    if (trampoline < 0) {
+      continue;
+    }
+    const result = code.map((inst) => ({ ...inst, labels: [...inst.labels], target: inst.target ? { ...inst.target } : undefined }));
+    const label = ensureLabel(result, trampoline);
+    const joined = result[m];
+    if (joined?.target) {
+      joined.target.yieldFirst = true;
+    }
+    result[m + 1] = { op: "j", ops: [], target: { label, yieldFirst: true }, labels: [...second.labels] };
+    removeAt(result, n);
+    const positions = labelPositions(result);
+    if (result.every((inst) => !inst.target?.yieldFirst || resolveLine(result, positions, inst.target.label) >= 1)) {
+      return result;
+    }
+  }
+  return undefined;
+};
+
+export const joinPauses = (input: LInst[]): LInst[] => {
+  let code = input;
+  for (let guard = 0; guard < 100; ++guard) {
+    const joined = joinPause(code);
+    if (!joined) {
+      break;
+    }
+    code = joined;
+  }
+  return code;
+};
+
+const RETURN_ADDRESS = 17;
+const LINKING = /^(j|b(lt|gt|le|ge|eq|ne|ltz|gtz|lez|gez|eqz|nez))$/;
+const COUNTED: Record<string, (a: number, b: number) => boolean> = {
+  blt: (a, b) => a < b,
+  bgt: (a, b) => a > b,
+  ble: (a, b) => a <= b,
+  bge: (a, b) => a >= b,
+  bne: (a, b) => a !== b,
+};
+
+export const linkCounters = (input: LInst[]): LInst[] => {
+  const code = input.map((i) => ({ ...i, labels: [...i.labels], target: i.target ? { ...i.target } : undefined }));
+  const mentions = (inst: LInst, id: number): boolean => inst.ops.some((o) => (o.k === "r" && o.id === id) || (o.k === "x" && (o.id === id || o.table.includes(id)))
+    || (o.k === "d" && o.text === `dr${id}`));
+  if (code.some((inst) => mentions(inst, RETURN_ADDRESS))) {
+    return input;
+  }
+  for (const [at, setup] of code.entries()) {
+    const [counter, start] = setup.ops;
+    const entries = code.filter((inst) => inst.target && setup.labels.includes(inst.target.label));
+    const [entry] = entries;
+    if (setup.op !== "move" || counter?.k !== "r" || start?.k !== "n" || start.text !== undefined || at === 0 || code[at - 1]?.op !== "j"
+      || entries.length !== 1 || !entry || !LINKING.test(entry.op)) {
+      continue;
+    }
+    const users = code.filter((inst) => inst !== setup && mentions(inst, counter.id));
+    const step = users.find((inst) => inst.op === "add");
+    const test = users.find((inst) => inst !== step);
+    const amount = step?.ops[2];
+    const bound = test?.ops[1];
+    const holds = COUNTED[test?.op ?? ""];
+    const own = (o: MOperand | undefined): boolean => o?.k === "r" && o.id === counter.id;
+    if (users.length !== 2 || !step || !test || !holds || !own(step.ops[0]) || !own(step.ops[1]) || amount?.k !== "n" || amount.text !== undefined
+      || test.ops.length !== 2 || !own(test.ops[0]) || bound?.k !== "n" || bound.text !== undefined || test === entry) {
+      continue;
+    }
+    const from = code.indexOf(entry);
+    const linked = (from > at ? from - 1 : from) + 1;
+    const shifted = bound.v + linked - start.v;
+    let before = start.v;
+    let after = linked;
+    let agree = Number.isFinite(shifted);
+    for (let n = 0; agree && n < 100000; ++n) {
+      before += amount.v;
+      after += amount.v;
+      agree = holds(before, bound.v) === holds(after, shifted) && after - linked === before - start.v;
+      if (!holds(before, bound.v)) {
+        break;
+      }
+    }
+    if (!agree || holds(before, bound.v)) {
+      continue;
+    }
+    const link: MOperand = { k: "r", id: RETURN_ADDRESS };
+    entry.op = entry.op === "j" ? "jal" : `${entry.op}al`;
+    step.ops = [link, link, amount];
+    test.ops = [link, { k: "n", v: shifted }];
+    removeAt(code, at);
+    return code;
+  }
+  return input;
+};
+
+const STATE_TESTS = new Set(["seq", "sne", "beq", "bne"]);
+const ZERO_TESTS = new Set(["seqz", "snez", "beqz", "bnez"]);
+
+export const physicalRegisters = (code: LInst[], alloc: Map<number, number>): LInst[] => code.map((inst) => ({
+  ...inst,
+  labels: [...inst.labels],
+  target: inst.target ? { ...inst.target } : undefined,
+  ops: inst.ops.map((o): MOperand => (o.k === "r" ? { k: "r", id: alloc.get(o.id) ?? o.id }
+    : o.k === "x" ? { k: "x", id: alloc.get(o.id) ?? o.id, table: o.table.map((id) => alloc.get(id) ?? id) } : o)),
+}));
+
+export const linkStates = (input: LInst[]): LInst[] => {
+  const code = input.map((i) => ({ ...i, labels: [...i.labels], target: i.target ? { ...i.target } : undefined }));
+  const uses = (inst: LInst, id: number): boolean => inst.ops.some((o) => (o.k === "r" && o.id === id) || (o.k === "x" && (o.id === id || o.table.includes(id)))
+    || (o.k === "d" && o.text === `dr${id}`));
+  if (code.some((inst) => uses(inst, RETURN_ADDRESS))) {
+    return input;
+  }
+  const refs = referenced(code);
+  for (const [at, setup] of code.entries()) {
+    const [state, value] = setup.ops;
+    const jump = code[at + 1];
+    if (setup.op !== "move" || state?.k !== "r" || state.id === 16 || value?.k !== "n" || value.text !== undefined
+      || jump?.op !== "j" || !jump.target || jump.labels.some((l) => refs.has(l))) {
+      continue;
+    }
+    const own = (o: MOperand | undefined): boolean => o?.k === "r" && o.id === state.id;
+    const literal = (o: MOperand | undefined): number | undefined => (o?.k === "n" && o.text === undefined ? o.v : undefined);
+    const others = code.filter((inst) => inst !== setup && uses(inst, state.id));
+    const written: number[] = [];
+    const compared: LInst[] = [];
+    const sound = others.every((inst) => {
+      const sources = inst.ops.slice(1);
+      if (inst.op === "move" && own(inst.ops[0]) && literal(inst.ops[1]) !== undefined && literal(inst.ops[1]) !== value.v) {
+        written.push(literal(inst.ops[1]) ?? NaN);
+        return true;
+      }
+      if (pureOps[inst.op]?.boolResult && own(inst.ops[0]) && !sources.some(own)) {
+        written.push(0, 1);
+        return true;
+      }
+      const tested = inst.target ? inst.ops : sources;
+      if (ZERO_TESTS.has(inst.op) && tested.length === 1 && own(tested[0]) && (inst.target || !own(inst.ops[0]))) {
+        return true;
+      }
+      if (inst.op === "select" && own(inst.ops[1]) && inst.ops.filter(own).length === 1) {
+        return true;
+      }
+      if (STATE_TESTS.has(inst.op) && !(inst.target ? false : own(inst.ops[0])) && tested.length === 2 && own(tested[0]) && literal(tested[1]) !== undefined) {
+        compared.push(inst);
+        return true;
+      }
+      return false;
+    });
+    const linked = at + 1;
+    if (!sound || written.includes(linked) || !Number.isFinite(value.v)) {
+      continue;
+    }
+    const link: MOperand = { k: "r", id: RETURN_ADDRESS };
+    for (const inst of others) {
+      inst.ops = inst.ops.map((o) => (own(o) ? link : o));
+    }
+    for (const inst of compared) {
+      const position = inst.ops.length - 1;
+      if (literal(inst.ops[position]) === value.v) {
+        inst.ops[position] = { k: "n", v: linked };
+      }
+    }
+    jump.op = "jal";
+    removeAt(code, at);
+    return code;
+  }
+  return input;
 };
 
 const ZERO_FORMS = new Set(["lt", "gt", "le", "ge", "eq", "ne"]);
