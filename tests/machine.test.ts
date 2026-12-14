@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { Ic10Machine, makeDevice, World } from "../src/ic10/machine";
-import { game } from "../src/game";
+import { setReagent } from "../src/ic10/world";
+import { game, prefabHash } from "../src/game";
 
 const env = () => {
   const sensor = makeDevice("StructureGasSensor", { Temperature: 280 });
@@ -56,4 +57,14 @@ test("boolean properties clamp through float32 like Mathf.Clamp", () => {
   m.tick();
   expect(light.values.get(game.logicTypes["On"] ?? -1)).toBe(1);
   expect(light.values.get(game.logicTypes["Lock"] ?? -1)).toBe(0);
+});
+
+test("lr reads the reagents of a device by mode and hash", () => {
+  const furnace = makeDevice("StructureFurnace");
+  setReagent(furnace, "Contents", prefabHash("Iron"), 4);
+  setReagent(furnace, "Recipe", prefabHash("Gold"), 2);
+  const m = new Ic10Machine('lr r0 d0 Contents HASH("Iron")\nlr r1 d0 2 HASH("Gold")\nlr r2 d0 Required HASH("Iron")', new World([furnace], [], makeDevice("StructureCircuitHousing")));
+  m.tick();
+  expect(m.error).toBeUndefined();
+  expect([m.registers[0], m.registers[1], m.registers[2]]).toEqual([4, 2, 0]);
 });

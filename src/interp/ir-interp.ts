@@ -118,6 +118,9 @@ export class IrInterpreter {
       case "loadSlot":
         this.values.set(inst.dst, w.slotRead(this.device(inst.dev), this.int(inst.slot), this.value(inst.prop)));
         return;
+      case "loadReagent":
+        this.values.set(inst.dst, w.reagentRead(this.device(inst.dev), this.value(inst.mode), this.int(inst.hash)));
+        return;
       case "loadBatch":
         this.values.set(inst.dst, w.batchRead(this.int(inst.batch.hash), this.batchName(inst.batch), this.value(inst.prop), this.value(inst.mode)));
         return;

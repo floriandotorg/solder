@@ -219,6 +219,10 @@ export class Ic10Machine {
     return this.typed(text, game.logicSlotTypes);
   }
 
+  private reagentMode(text: Operand | undefined): number {
+    return this.typed(text, game.reagentModes);
+  }
+
   private intValue(text: Operand | undefined): number {
     const v = this.value(text);
     return Number.isNaN(v) ? -2147483648 : Math.trunc(v);
@@ -358,6 +362,9 @@ export class Ic10Machine {
       }
       case "ls":
         this.store(a[0], this.world.slotRead(this.device(a[1]), this.intValue(a[2]), this.slotType(a[3])));
+        return index + 1;
+      case "lr":
+        this.store(a[0], this.world.reagentRead(this.device(a[1]), this.reagentMode(a[2]), this.intValue(a[3])));
         return index + 1;
       case "ss":
         this.world.slotWrite(this.device(a[0]), this.intValue(a[1]), this.slotType(a[2]), this.value(a[3]));

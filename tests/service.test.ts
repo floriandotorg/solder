@@ -66,6 +66,13 @@ describe("completions", () => {
     expect(names).toContain("OccupantHash");
   });
 
+  test("reagents of devices that have them", () => {
+    const source = `${program}device furnace: Furnace at d2\n`;
+    expect(labels(`${source}fn main() { furnace.| }`)).toContain("reagent");
+    expect(labels(`${source}fn main() { room.| }`)).not.toContain("reagent");
+    expect(labels(`${source}fn main() { furnace.reagent("Iron").| }`)).toEqual(["Contents", "Required", "Recipe", "TotalContents"]);
+  });
+
   test("self is the circuit housing", () => {
     const names = labels(`${program}fn main() { self.| }`);
     expect(names).toContain("Setting");

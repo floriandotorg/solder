@@ -106,6 +106,7 @@ The type determines what may be read and written. `light.Temperature` on a `Wall
 | `panels.Horizontal <- h` | batch write | `sb` |
 | `sorter.slot(0).OccupantHash` | read a slot | `ls` |
 | `pumps.slot(0).Quantity.sum` | batch slot read | `lbs` |
+| `furnace.reagent("Iron").Contents` (`.Required`, `.Recipe`, `.TotalContents`) | read a reagent | `lr` |
 | `self.mem(3) <- x`, `self.mem(3)` | memory (the IC's stack) | `put`, `get` |
 | `sensor.present` | is the device connected? | `sdse` |
 | `WallLight.hash`, `hash("ItemIronOre")` | prefab hash as a constant | |

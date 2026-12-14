@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { compile } from "../src/compiler";
 import { differentialTest } from "../src/interp/harness";
 import { Ic10Machine } from "../src/ic10/machine";
-import { makeDevice, World } from "../src/ic10/world";
-import { game } from "../src/game";
+import { makeDevice, setReagent, World } from "../src/ic10/world";
+import { game, prefabHash } from "../src/game";
 
 const verified = (source: string): string => {
   const { code } = compile(source, { effort: 30 });
@@ -240,4 +240,33 @@ fn main(running: bool = false) {
 }`);
   expect(code.split("\n").length).toBe(6);
   expect(code).toContain("select");
+});
+
+test("reagent reads compile to lr and run in the emulator", () => {
+  const source = `device furnace: Furnace at d0
+fn main() {
+  self.Setting <- furnace.reagent("Iron").Contents + furnace.reagent("Egg").Required * 1000 + furnace.reagent(furnace.Setting).TotalContents
+  yield
+  main()
+}`;
+  const code = verified(source);
+  expect(code).toMatch(/^lr r\d+ d0 Contents HASH\("Iron"\)$/m);
+  expect(code).toMatch(/^lr r\d+ d0 Required HASH\("Egg"\)$/m);
+  expect(code).toMatch(/^lr r\d+ d0 TotalContents r\d+$/m);
+  const furnace = makeDevice("StructureFurnace", { Setting: 7 });
+  setReagent(furnace, "Contents", prefabHash("Iron"), 3);
+  setReagent(furnace, "Required", prefabHash("Egg"), 2);
+  setReagent(furnace, "TotalContents", 7, 0.5);
+  const housing = makeDevice("StructureCircuitHousing");
+  const machine = new Ic10Machine(code, new World([furnace], [], housing));
+  machine.tick();
+  expect(machine.error).toBeUndefined();
+  expect(housing.values.get(game.logicTypes["Setting"] ?? -1)).toBe(2003.5);
+});
+
+test("reagent reads need a single device with reagents and a reagent mode", () => {
+  expect(() => compile(`device light: WallLight at d0\nfn main() { self.Setting <- light.reagent("Iron").Contents }`)).toThrow(/WallLight \(Wall Light\) has no reagents/);
+  expect(() => compile(`devices furnaces: Furnace\nfn main() { self.Setting <- furnaces.reagent("Iron").Contents }`)).toThrow(/single device/);
+  expect(() => compile(`device furnace: Furnace at d0\nfn main() { self.Setting <- furnace.reagent("Iron").Quantity }`)).toThrow(/'Quantity' is not a reagent mode \(Contents, Required, Recipe, TotalContents\)/);
+  expect(() => compile(`device furnace: Furnace at d0\nfn main() { furnace.reagent("Iron").Contents <- 1 }`)).toThrow(/reagents are read-only/);
 });

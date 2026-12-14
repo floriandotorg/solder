@@ -21,6 +21,8 @@ const loadKey = (inst: Inst): { key: string; device: string } | undefined => {
       return { key: `l:${devKey(inst.dev)}:${operandKey(inst.prop)}`, device: devKey(inst.dev) };
     case "loadSlot":
       return { key: `ls:${devKey(inst.dev)}:${operandKey(inst.slot)}:${operandKey(inst.prop)}`, device: devKey(inst.dev) };
+    case "loadReagent":
+      return { key: `lr:${devKey(inst.dev)}:${operandKey(inst.mode)}:${operandKey(inst.hash)}`, device: devKey(inst.dev) };
     case "loadBatch":
       return { key: `lb:${batchKey(inst.batch)}:${operandKey(inst.prop)}:${operandKey(inst.mode)}`, device: "*batch" };
     case "loadBatchSlot":

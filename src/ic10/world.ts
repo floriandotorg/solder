@@ -8,6 +8,7 @@ export type SimDevice = {
   nameHash: number;
   values: Map<number, number>;
   slots: Map<number, number>[];
+  reagents: Map<number, Map<number, number>>;
   memory?: Float64Array;
   info?: DeviceInfo;
 };
@@ -146,6 +147,13 @@ export class World {
     return device.slots[slot]?.get(slotType) ?? 0;
   }
 
+  reagentRead(device: SimDevice | undefined, mode: number, hash: number): number {
+    if (!device) {
+      throw new IcError("DeviceNotFound");
+    }
+    return device.reagents.get(mode)?.get(hash) ?? 0;
+  }
+
   slotWrite(device: SimDevice | undefined, slot: number, slotType: number, value: number): void {
     if (!device) {
       throw new IcError("DeviceNotFound");
@@ -196,6 +204,7 @@ export const makeDevice = (prefab: string, values: Record<string, number> = {}, 
     nameHash: prefabHash(options.name ?? info?.name ?? prefab),
     values: new Map(),
     slots: Array.from({ length: options.slots ?? info?.slots ?? 0 }, () => new Map<number, number>()),
+    reagents: new Map(),
     info,
   };
   for (const [key, value] of Object.entries(values)) {
@@ -206,4 +215,14 @@ export const makeDevice = (prefab: string, values: Record<string, number> = {}, 
     device.values.set(logicType, value);
   }
   return device;
+};
+
+export const setReagent = (device: SimDevice, mode: string | number, hash: number, value: number): void => {
+  const id = typeof mode === "number" ? mode : game.reagentModes[mode];
+  if (id === undefined) {
+    throw new Error(`unknown reagent mode ${mode}`);
+  }
+  const byHash = device.reagents.get(id) ?? new Map<number, number>();
+  byHash.set(hash, value);
+  device.reagents.set(id, byHash);
 };

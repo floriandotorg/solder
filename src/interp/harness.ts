@@ -1,6 +1,6 @@
 import { game } from "../game";
 import { Ic10Machine } from "../ic10/machine";
-import { makeDevice, World, type SimDevice } from "../ic10/world";
+import { makeDevice, setReagent, World, type SimDevice } from "../ic10/world";
 import { instUses, termUses, type Func } from "../ir/ir";
 import { parse } from "../lang/parser";
 import { lowerProgram } from "../lower/lower";
@@ -103,11 +103,25 @@ const buildWorlds = (devices: DeviceVal[]): Setup => {
   return { worlds: [a.world, b.world], inputs: { pairs: a.devices.map((d, n): [SimDevice, SimDevice] => [d, b.devices[n] ?? d]) } };
 };
 
-const randomizeInputs = (pairs: [SimDevice, SimDevice][], rng: Rng, constants: number[], special = false): void => {
+const reagentReads = (func: Func): [number, number][] =>
+  [...func.blocks.values()].flatMap((block) =>
+    block.insts.flatMap((i): [number, number][] => (i.k === "loadReagent" && i.mode.k === "c" && i.hash.k === "c" ? [[i.mode.v, i.hash.v]] : [])),
+  );
+
+const randomizeInputs = (pairs: [SimDevice, SimDevice][], rng: Rng, constants: number[], reagents: [number, number][], special = false): void => {
   for (const [a, b] of pairs) {
     const info = a.info;
     if (!info) {
       continue;
+    }
+    if (info.read.includes("Reagents")) {
+      for (const [mode, hash] of reagents) {
+        if (rng() < 0.5) {
+          const v = randomValue(rng, constants, special);
+          setReagent(a, mode, hash, v);
+          setReagent(b, mode, hash, v);
+        }
+      }
     }
     for (const name of info.read) {
       if (info.write.includes(name) || name === "PrefabHash" || name === "ReferenceId" || name === "NameHash") {
@@ -178,6 +192,7 @@ export const differentialTest = (source: string, code: string, ticks: number, se
   simplifyCfg(lowered.func);
   const rng = seededRng(seed);
   const constants = programConstants(lowered.func);
+  const reagents = reagentReads(lowered.func);
   const setup = buildWorlds(lowered.devices);
   const [reference, target] = setup.worlds;
   const blocks = [...lowered.func.blocks.values()];
@@ -204,7 +219,7 @@ export const differentialTest = (source: string, code: string, ticks: number, se
     }
   }
   for (let tick = 1; tick <= ticks; ++tick) {
-    randomizeInputs(setup.inputs.pairs, rng, constants, special);
+    randomizeInputs(setup.inputs.pairs, rng, constants, reagents, special);
     if (arena) {
       randomizeControls(setup.inputs.pairs, rng, constants, hashes, special);
       if (housingInput && setting !== undefined) {
@@ -265,12 +280,13 @@ export const differentialIr = (source: string, candidate: Func, ticks: number, s
   simplifyCfg(lowered.func);
   const rng = seededRng(seed);
   const constants = programConstants(lowered.func);
+  const reagents = reagentReads(lowered.func);
   const setup = buildWorlds(lowered.devices);
   const [reference, target] = setup.worlds;
   const a = new IrInterpreter(lowered.func, reference);
   const b = new IrInterpreter(candidate, target);
   for (let tick = 1; tick <= ticks; ++tick) {
-    randomizeInputs(setup.inputs.pairs, rng, constants);
+    randomizeInputs(setup.inputs.pairs, rng, constants, reagents);
     reference.tick = tick;
     target.tick = tick;
     a.tick();

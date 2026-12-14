@@ -47,6 +47,7 @@ export type CVal =
   | { k: "unit" }
   | { k: "never" }
   | { k: "slotRef"; dev: DeviceVal; slot: Operand }
+  | { k: "reagentRef"; dev: DeviceVal; hash: Operand }
   | { k: "batchProp"; dev: DeviceVal; prop: string; slot?: Operand }
   | { k: "enumType"; name: string }
   | { k: "deviceType"; info: DeviceInfo; typeName: string }
@@ -85,6 +86,8 @@ export const describeValue = (v: CVal): string => {
       return "never";
     case "slotRef":
       return `slot of ${v.dev.typeName}`;
+    case "reagentRef":
+      return `reagent of ${v.dev.typeName}`;
     case "batchProp":
       return `batch property ${v.prop} (use .avg, .sum, .min or .max)`;
     case "enumType":

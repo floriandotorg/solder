@@ -26,6 +26,7 @@ devices lobby: WallLight named "Lobby"   // every device of this type with this 
 - \`panels.Charge.avg\` reads every device of a \`devices\` group at once. \`.sum\`, \`.avg\`, \`.min\` and \`.max\` choose how the values are combined, and \`panels.count\` is the number of devices.
 - \`panels.Horizontal <- 90\` writes to every device of the group.
 - \`sorter.slot(0).OccupantHash\` reads a slot, \`pumps.slot(0).Quantity.sum\` reads it on every device of a group.
+- \`furnace.reagent("Iron").Contents\` reads a reagent of a device (\`lr\`). The field is the game's \`ReagentMode\`: \`Contents\`, \`Required\`, \`Recipe\` or \`TotalContents\`. A reagent name is hashed as written, so \`"Iron"\` means the reagent, not an item; a number works too, for example a hash read at runtime. Only single devices whose type reads \`Reagents\` (furnaces, printers, the centrifuge, ...) have reagents.
 - \`self.mem(3) <- x\` and \`self.mem(3)\` write and read the chip's own memory.
 - \`sensor.present\` tells whether a device is connected to the pin.
 - \`WallLight.hash\` and \`hash("ItemIronOre")\` are prefab hashes, computed at compile time.

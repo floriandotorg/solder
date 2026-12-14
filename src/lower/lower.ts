@@ -701,6 +701,8 @@ class Lowerer {
         return this.deviceField(target, name, span);
       case "slotRef":
         return this.slotField(target.dev, target.slot, name, span);
+      case "reagentRef":
+        return this.reagentField(target.dev, target.hash, name, span);
       case "batchProp":
         return this.batchRead(target, name, span);
       case "tuple": {
@@ -802,6 +804,31 @@ class Lowerer {
     return { k: "scalar", ty: this.slotPropType(name), op: vref(dst) };
   }
 
+  private reagentField(dev: DeviceVal, hash: Operand, name: string, span: Span): CVal {
+    const mode = game.reagentModes[name];
+    if (mode === undefined) {
+      throw new CompileError(`'${name}' is not a reagent mode (${Object.keys(game.reagentModes).join(", ")})`, span);
+    }
+    const dst = this.fresh();
+    this.emit({ k: "loadReagent", dst, dev: this.deviceRef(dev), mode: konst(mode), hash });
+    return { k: "scalar", ty: NUM, op: vref(dst) };
+  }
+
+  private reagent(dev: DeviceVal, args: Expr[], env: Env, span: Span): CVal {
+    const [arg] = args;
+    if (!arg || args.length !== 1) {
+      throw new CompileError(`.reagent(...) takes one reagent name like "Iron" or a reagent hash`, span);
+    }
+    if (dev.binding.k === "batch") {
+      throw new CompileError(`reagents can only be read from a single device, not from the group '${dev.label}'`, span);
+    }
+    if (!dev.info.read.includes("Reagents")) {
+      throw new CompileError(`${dev.typeName} (${dev.info.name}) has no reagents`, span);
+    }
+    const hash = arg.k === "str" ? konst(textHash(arg.value)) : this.numeric(arg, env, "reagent hash");
+    return { k: "reagentRef", dev, hash };
+  }
+
   private batchRead(target: { dev: DeviceVal; prop: string; slot?: Operand }, modeName: string, span: Span): CVal {
     const mode = BATCH_MODES[modeName];
     if (mode === undefined) {
@@ -819,6 +846,12 @@ class Lowerer {
   }
 
   private call(expr: Extract<Expr, { k: "call" }>, env: Env, tail: Cont | undefined): CVal {
+    if (expr.callee.k === "field" && expr.callee.name === "reagent") {
+      const target = this.value(expr.callee.target, env);
+      if (target.k === "device") {
+        return this.reagent(target, expr.args, env, expr.span);
+      }
+    }
     if (expr.callee.k === "field" && (expr.callee.name === "slot" || expr.callee.name === "mem")) {
       const target = this.value(expr.callee.target, env);
       if (target.k === "device") {
@@ -1747,6 +1780,9 @@ class Lowerer {
       throw new CompileError("can only assign to device properties like light.On <- true", target.span);
     }
     const owner = this.value(target.target, env);
+    if (owner.k === "reagentRef") {
+      throw new CompileError("reagents are read-only", target.span);
+    }
     if (owner.k === "slotRef") {
       const prop = game.logicSlotTypes[target.name];
       if (prop === undefined) {

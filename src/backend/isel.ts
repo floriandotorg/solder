@@ -40,6 +40,7 @@ const named = (o: Operand, table: Record<string, number>): MOperand => {
 const lt = (o: Operand): MOperand => named(o, game.logicTypes);
 const st = (o: Operand): MOperand => named(o, game.logicSlotTypes);
 const bm = (o: Operand): MOperand => named(o, game.batchModes);
+const rm = (o: Operand): MOperand => named(o, game.reagentModes);
 
 const device = (dev: DeviceRef): MOperand => {
   switch (dev.k) {
@@ -62,6 +63,8 @@ const selectInst = (inst: Inst): MInst => {
       return { op: inst.dev.k === "ref" ? "ld" : "l", ops: [reg(inst.dst), device(inst.dev), lt(inst.prop)], def: inst.dst };
     case "loadSlot":
       return { op: "ls", ops: [reg(inst.dst), device(inst.dev), operand(inst.slot), st(inst.prop)], def: inst.dst };
+    case "loadReagent":
+      return { op: "lr", ops: [reg(inst.dst), device(inst.dev), rm(inst.mode), operand(inst.hash)], def: inst.dst };
     case "loadBatch":
       return inst.batch.name
         ? { op: "lbn", ops: [reg(inst.dst), operand(inst.batch.hash), operand(inst.batch.name), lt(inst.prop), bm(inst.mode)], def: inst.dst }

@@ -11,6 +11,7 @@ export type Inst =
   | { k: "rand"; dst: number }
   | { k: "load"; dst: number; dev: DeviceRef; prop: Operand }
   | { k: "loadSlot"; dst: number; dev: DeviceRef; slot: Operand; prop: Operand }
+  | { k: "loadReagent"; dst: number; dev: DeviceRef; mode: Operand; hash: Operand }
   | { k: "loadBatch"; dst: number; batch: BatchRef; prop: Operand; mode: Operand }
   | { k: "loadBatchSlot"; dst: number; batch: BatchRef; slot: Operand; prop: Operand; mode: Operand }
   | { k: "devSet"; dst: number; dev: DeviceRef }
@@ -75,6 +76,8 @@ export const instUses = (inst: Inst): Operand[] => {
       return [...devOperands(inst.dev), inst.prop];
     case "loadSlot":
       return [...devOperands(inst.dev), inst.slot, inst.prop];
+    case "loadReagent":
+      return [...devOperands(inst.dev), inst.mode, inst.hash];
     case "loadBatch":
       return [...batchOperands(inst.batch), inst.prop, inst.mode];
     case "loadBatchSlot":
@@ -112,6 +115,8 @@ export const mapInstUses = (inst: Inst, f: (o: Operand) => Operand): Inst => {
       return { ...inst, dev: mapDev(inst.dev, f), prop: f(inst.prop) };
     case "loadSlot":
       return { ...inst, dev: mapDev(inst.dev, f), slot: f(inst.slot), prop: f(inst.prop) };
+    case "loadReagent":
+      return { ...inst, dev: mapDev(inst.dev, f), mode: f(inst.mode), hash: f(inst.hash) };
     case "loadBatch":
       return { ...inst, batch: mapBatch(inst.batch, f), prop: f(inst.prop), mode: f(inst.mode) };
     case "loadBatchSlot":
@@ -174,7 +179,7 @@ export const mapTermUses = (term: Term, f: (o: Operand) => Operand): Term => {
 
 export const isPure = (inst: Inst): boolean => inst.k === "op";
 
-export const isLoad = (inst: Inst): boolean => inst.k === "load" || inst.k === "loadSlot" || inst.k === "loadBatch" || inst.k === "loadBatchSlot" || inst.k === "devSet" || inst.k === "get";
+export const isLoad = (inst: Inst): boolean => inst.k === "load" || inst.k === "loadSlot" || inst.k === "loadReagent" || inst.k === "loadBatch" || inst.k === "loadBatchSlot" || inst.k === "devSet" || inst.k === "get";
 
 export const hasSideEffect = (inst: Inst): boolean => !isPure(inst) && !isLoad(inst) && inst.k !== "rand";
 

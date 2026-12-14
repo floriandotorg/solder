@@ -45,7 +45,7 @@ fn main(mode: Mode = Idle) {
 - \`devices xs: Type\` addresses all devices of that type on the network (batch); \`devices xs: Type named "Lobby"\` only those with that name.
 - Type names are prefab names without the Structure/Item prefix: \`GasSensor\`, \`WallLight\`, \`SolarPanel\`, \`DaylightSensor\`, \`VolumePump\`, \`ActiveVent\`, \`WallHeater\`, \`WallCooler\`, \`Battery\`, \`ConsoleLED5\`, \`Sorter\`, \`Furnace\`, ... Use find_devices to find types and device_info to see which properties a type can read and write; using a property the type cannot read or write is a compile error.
 - Read: \`room.Temperature\`. Write: \`heater.On <- true\`. Batch read needs a mode: \`panels.Charge.sum\` (\`.avg\`, \`.min\`, \`.max\`), \`panels.count\` counts devices. Batch write: \`lights.On <- true\`.
-- Slots: \`sorter.slot(0).OccupantHash\`. IC memory: \`self.mem(3) <- x\` and \`self.mem(3)\`. \`sensor.present\` tells whether something is plugged into a pin.
+- Slots: \`sorter.slot(0).OccupantHash\`. Reagents (\`lr\`): \`furnace.reagent("Iron").Contents\` (\`.Required\`, \`.Recipe\`, \`.TotalContents\`), the name is the reagent, not an item. IC memory: \`self.mem(3) <- x\` and \`self.mem(3)\`. \`sensor.present\` tells whether something is plugged into a pin.
 - \`On\`, \`Open\`, \`Lock\`, \`Activate\`, \`Power\`, \`Error\` are bool, \`Color\` is the game enum \`Color\`, everything else is num. Units: temperature K, pressure kPa, ratios 0..1.
 - \`WallLight.hash\` and \`hash("ItemIronOre")\` give prefab hashes at compile time. \`str("HELLO\")\` packs up to six characters for text displays.
 

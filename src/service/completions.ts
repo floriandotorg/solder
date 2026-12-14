@@ -270,11 +270,16 @@ const deviceMembers = (device: DeviceDecl, writing: boolean): Completion[] => {
   } else {
     extras.push({ label: "mem", kind: "function", detail: "mem(i), memory", apply: "mem(" });
   }
+  if (!device.batch && device.info.read.includes("Reagents")) {
+    extras.push({ label: "reagent", kind: "function", detail: 'reagent("Iron"), lr', apply: "reagent(" });
+  }
   if (device.pin) {
     extras.push({ label: "present", kind: "property", detail: "is the device connected?" });
   }
   return [...props, ...extras];
 };
+
+const reagentMembers = (): Completion[] => Object.keys(game.reagentModes).map((label) => ({ label, kind: "property", detail: "reagent" }));
 
 const slotMembers = (): Completion[] => Object.keys(game.logicSlotTypes).map((label) => ({ label, kind: "property", detail: "slot" }));
 
@@ -355,7 +360,7 @@ const expressionKind = (before: string, decls: Declarations): ValueKind | undefi
   return struct ? { k: "struct", name: struct } : undefined;
 };
 
-const memberChain = /([A-Za-z_]\w*)((?:\s*\.\s*(?:slot\s*\([^()]*\)|[A-Za-z_]\w*))*)\s*\.\s*$/;
+const memberChain = /([A-Za-z_]\w*)((?:\s*\.\s*(?:(?:slot|reagent)\s*\([^()]*\)|[A-Za-z_]\w*))*)\s*\.\s*$/;
 
 const members = (before: string, after: string, decls: Declarations): Completion[] | undefined => {
   const kind = expressionKind(before, decls);
@@ -374,7 +379,7 @@ const members = (before: string, after: string, decls: Declarations): Completion
     return undefined;
   }
   const root = m[1];
-  const steps = [...(m[2] ?? "").matchAll(/\.\s*(slot\s*\([^()]*\)|[A-Za-z_]\w*)/g)].map((s) => (s[1]?.startsWith("slot") ? "slot()" : s[1] ?? ""));
+  const steps = [...(m[2] ?? "").matchAll(/\.\s*(?:(slot|reagent)\s*\([^()]*\)|([A-Za-z_]\w*))/g)].map((s) => (s[1] ? `${s[1]}()` : s[2] ?? ""));
   const module = decls.modules.get(root);
   if (module && steps.length === 0) {
     return moduleCompletions(module);
@@ -397,6 +402,9 @@ const members = (before: string, after: string, decls: Declarations): Completion
   }
   if (steps.length === 1 && steps[0] === "slot()") {
     return slotMembers();
+  }
+  if (steps.length === 1 && steps[0] === "reagent()") {
+    return reagentMembers();
   }
   if (device.batch && (steps.length === 1 || (steps.length === 2 && steps[0] === "slot()")) && !writing) {
     return batchModes();
