@@ -141,7 +141,7 @@ if (save) {
   writeFileSync(save, JSON.stringify(current, null, 2) + "\n", { flag: "wx" });
   console.log(`Validated snapshot saved to ${save}`);
 }
-const exceeded = version === 0 ? after > 192 : version === 7 ? original62.after > 897 || after > 956 : version >= 4
+const exceeded = version === 0 ? after > 191 : version === 7 ? original62.after > 896 || after > 955 : version >= 4
   ? existing.after > 608 || (version >= 5 && after * 20 > before) || (version >= 6 && prior.after > 739)
   : after * 10 > before * 7;
 if (record) {

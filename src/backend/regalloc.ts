@@ -110,6 +110,26 @@ export const interference = (func: MFunc, live: Liveness): Interference => {
 
 export type Allocation = Map<number, number>;
 
+const unsatisfiable = (): CompileError => new CompileError("indirect register tables cannot be placed");
+
+export const tableRegisters = (func: MFunc): Map<number, number> => {
+  const pins = new Map<number, number>();
+  for (const block of func.blocks.values()) {
+    for (const o of [...block.insts.flatMap((i) => i.ops), ...(block.term.k === "branch" ? block.term.ops : [])]) {
+      if (o.k !== "x") {
+        continue;
+      }
+      for (const [slot, id] of o.table.entries()) {
+        if ((pins.get(id) ?? slot) !== slot) {
+          throw unsatisfiable();
+        }
+        pins.set(id, slot);
+      }
+    }
+  }
+  return pins;
+};
+
 export const allocateRegisters = (func: MFunc, preferZero: Set<number> = new Set(), alignRepeated = false, inOrder = false): Allocation => {
   const live = liveness(func);
   const graph = interference(func, live);
@@ -139,21 +159,32 @@ export const allocateRegisters = (func: MFunc, preferZero: Set<number> = new Set
       }
     }
   }
+  const pinned = tableRegisters(func);
   for (let changed = true; changed; ) {
     changed = false;
     for (const [a, b] of moves) {
       const ra = find(a);
       const rb = find(b);
-      if (ra === rb || neighbors(ra).has(rb)) {
+      const pa = pinned.get(ra);
+      const pb = pinned.get(rb);
+      if (ra === rb || neighbors(ra).has(rb) || (pa !== undefined && pb !== undefined && pa !== pb)) {
+        continue;
+      }
+      const register = pa ?? pb;
+      if (register !== undefined && [...neighbors(ra), ...neighbors(rb)].some((n) => pinned.get(n) === register)) {
         continue;
       }
       parent.set(rb, ra);
       merged.set(ra, new Set([...(merged.get(ra) ?? [ra]), ...(merged.get(rb) ?? [rb])]));
       merged.delete(rb);
+      if (pb !== undefined) {
+        pinned.set(ra, pb);
+      }
       changed = true;
     }
   }
   const roots = [...new Set([...graph.keys()].map(find))];
+  const fixed = new Map([...pinned].filter(([v]) => find(v) === v));
   if (inOrder) {
     const rank = new Map<number, number>();
     for (const block of func.blocks.values()) {
@@ -168,8 +199,14 @@ export const allocateRegisters = (func: MFunc, preferZero: Set<number> = new Set
     roots.sort((x, y) => neighbors(y).size - neighbors(x).size);
   }
   const color = new Map<number, number>();
-  const zeroPreferred = roots.find((r) => [...(merged.get(r) ?? [r])].some((m) => preferZero.has(m)));
-  const order = zeroPreferred === undefined ? roots : [zeroPreferred, ...roots.filter((r) => r !== zeroPreferred)];
+  for (const [root, register] of fixed) {
+    if ([...neighbors(root)].some((n) => color.get(n) === register)) {
+      throw unsatisfiable();
+    }
+    color.set(root, register);
+  }
+  const zeroPreferred = roots.find((r) => !fixed.has(r) && [...(merged.get(r) ?? [r])].some((m) => preferZero.has(m)));
+  const order = (zeroPreferred === undefined ? roots : [zeroPreferred, ...roots.filter((r) => r !== zeroPreferred)]).filter((r) => !fixed.has(r));
   for (const root of order) {
     const taken = new Set([...neighbors(root)].map((n) => color.get(n)).filter((c): c is number => c !== undefined));
     const preferred = root === zeroPreferred ? [16, ...range(REGISTER_COUNT)] : range(REGISTER_COUNT);
@@ -192,7 +229,7 @@ export const allocateRegisters = (func: MFunc, preferZero: Set<number> = new Set
         const earlier = previous.get(key);
         previous.set(key, root);
         const preferred = earlier === undefined ? undefined : color.get(earlier);
-        if (preferred !== undefined && root !== zeroPreferred && !merged.has(root) && ![...neighbors(root)].some((r) => color.get(r) === preferred)) {
+        if (preferred !== undefined && root !== zeroPreferred && !fixed.has(root) && !merged.has(root) && ![...neighbors(root)].some((r) => color.get(r) === preferred)) {
           color.set(root, preferred);
         }
       }

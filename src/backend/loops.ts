@@ -1,7 +1,7 @@
 import { game } from "../game";
 import { pureOps } from "../ic10/semantics";
 import type { LInst } from "./emit";
-import { num, reg, type MOperand } from "./mir";
+import { indirect, num, reg, type MOperand } from "./mir";
 
 const COUNTER_SCALE = 2 ** 20;
 const MAX_COUNTER = 2 ** 31;
@@ -33,6 +33,8 @@ const same = (a: MOperand, b: MOperand): boolean => {
       return b.k === "d" && a.text === b.text;
     case "n":
       return b.k === "n" && Object.is(a.v, b.v) && a.text === b.text;
+    case "x":
+      return b.k === "x" && a.id === b.id && a.table.length === b.table.length && a.table.every((r, n) => r === b.table[n]);
   }
 };
 
@@ -559,13 +561,14 @@ const planLoops = (input: LInst[], alloc: Map<number, number>): LInst[] | undefi
     return undefined;
   }
   const used = new Set(alloc.values());
+  const physical = (id: number): number => alloc.get(id) ?? id;
   const available = Array.from({ length: 16 }, (_, n) => n).filter((r) => !used.has(r));
   if (available.length === 0) {
     return undefined;
   }
   const code = input.map((i) => ({
     ...i,
-    ops: i.ops.map((o) => o.k === "r" ? reg(alloc.get(o.id) ?? o.id) : { ...o }),
+    ops: i.ops.map((o) => o.k === "r" ? reg(physical(o.id)) : o.k === "x" ? indirect(physical(o.id), o.table.map(physical)) : { ...o }),
   }));
   const oversized = input.length > game.limits.lines;
   const candidates: Loop[][] = [];

@@ -6,7 +6,9 @@ Run `bun run arena` from the repository root. Add `--show` to print the generate
 
 The default arena measures 66 programs. Each source hash and its line count from compiler `c012786` are pinned in `baseline-v7.json`. Every baseline program fits on a chip. The original 62 fell from 905 to 890 lines. Four additional programs in `curves/` fell from 414 to 59. In total 14 programs shrank, none grew, and 370 of 1,319 lines were saved (28.05%).
 
-Iteration 31 fixed behavior instead of size. An ordered comparison such as `x > 5` is no longer replaced by an inverted one when an operand can be NaN, because both `x > 5` and `x <= 5` are false for NaN. Two pauses in a row are no longer merged into one. Five programs grew by 7 lines in total: airlock and generator by 2 each, atmosphere, base and alarm by 1 each. The original 62 are now at 897 lines and the full set at 956 (363 lines saved, 27.52%). The size checks use these two numbers as caps.
+Iteration 31 fixed behavior instead of size. An ordered comparison such as `x > 5` is no longer replaced by an inverted one when an operand can be NaN, because both `x > 5` and `x <= 5` are false for NaN. Two pauses in a row are no longer merged into one. Five programs grew by 7 lines in total: airlock and generator by 2 each, atmosphere, base and alarm by 1 each. The original 62 were then at 897 lines and the full set at 956 (363 lines saved, 27.52%).
+
+Iteration 32 rebuilds threshold ladders as a binary search and reads selects through indirect registers. `base` shrank by one line and none grew. The original 62 are now at 896 lines and the full set at 955 (364 lines saved, 27.60%). The size checks use these two numbers as caps.
 
 | New program | Behavior | Before | Now |
 | --- | --- | ---: | ---: |
@@ -38,12 +40,13 @@ Iteration 31 fixed behavior instead of size. An ordered comparison such as `x > 
 | 28 | Check a pressure range with a clamp and equality | 890 | 59 | 1 |
 | 30 | Repeat with stricter halt validation | 890 | 59 | 0 |
 | 31 | Follow the source for NaN readings and keep consecutive pauses | 897 | 59 | -7 |
+| 32 | Bisect threshold ladders and read selects through indirect registers | 896 | 59 | 1 |
 
 The four curves entered the arena before iteration 8. Both the original compiler and the compiler after iteration 7 emitted 414 lines for them.
 
 ### Repository examples
 
-`bun run arena --examples` measures ten programs separately. Their baseline in `baseline-examples.json` was recorded after iteration 15. Four examples shrank and none grew. Iteration 31 then added 4 lines to `rooms`, whose hysteresis has to keep its state when the temperature is NaN. The check caps the total at 192 lines, down from 206 (6.80%). Iteration numbers here and above follow the entire experiment. The CLI numbers snapshots independently for each suite.
+`bun run arena --examples` measures ten programs separately. Their baseline in `baseline-examples.json` was recorded after iteration 15. Four examples shrank and none grew. Iteration 31 then added 4 lines to `rooms`, whose hysteresis has to keep its state when the temperature is NaN. Iteration 32 took one line off `library` by bisecting its color ladder. The check caps the total at 191 lines, down from 206 (7.28%). Iteration numbers here and above follow the entire experiment. The CLI numbers snapshots independently for each suite.
 
 | Iteration | Change | Lines | Saved |
 | ---: | --- | ---: | ---: |
@@ -58,6 +61,7 @@ The four curves entered the arena before iteration 8. Both the original compiler
 | 27 | Check pressure ranges with clamp and equality | 188 | 2 |
 | 29 | Repeat with stricter halt validation | 188 | 0 |
 | 31 | Follow the source for NaN readings and keep consecutive pauses | 192 | -4 |
+| 32 | Bisect threshold ladders | 191 | 1 |
 
 ### Running another iteration
 

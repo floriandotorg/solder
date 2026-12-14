@@ -40,6 +40,8 @@ export const formatOperand = (o: MOperand, alloc: Map<number, number>): string =
       return o.text ?? formatNumber(o.v);
     case "d":
       return o.text;
+    case "x":
+      return `rr${alloc.get(o.id) ?? o.id}`;
   }
 };
 

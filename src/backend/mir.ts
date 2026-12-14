@@ -1,4 +1,4 @@
-export type MOperand = { k: "r"; id: number } | { k: "n"; v: number; text?: string } | { k: "d"; text: string };
+export type MOperand = { k: "r"; id: number } | { k: "n"; v: number; text?: string } | { k: "d"; text: string } | { k: "x"; id: number; table: number[] };
 
 export type MInst = { op: string; ops: MOperand[]; def?: number };
 
@@ -11,9 +11,13 @@ export type MFunc = { entry: number; blocks: Map<number, MBlock>; nextReg: numbe
 export const reg = (id: number): MOperand => ({ k: "r", id });
 export const num = (v: number): MOperand => ({ k: "n", v });
 
-export const instUsesRegs = (inst: MInst): number[] => inst.ops.flatMap((o, n) => (o.k === "r" && !(n === 0 && inst.def !== undefined) ? [o.id] : []));
+export const indirect = (id: number, table: number[]): MOperand => ({ k: "x", id, table });
 
-export const termUsesRegs = (term: MTerm): number[] => (term.k === "branch" ? term.ops.flatMap((o) => (o.k === "r" ? [o.id] : [])) : []);
+const operandRegs = (o: MOperand): number[] => (o.k === "r" ? [o.id] : o.k === "x" ? [o.id, ...o.table] : []);
+
+export const instUsesRegs = (inst: MInst): number[] => inst.ops.flatMap((o, n) => (n === 0 && inst.def !== undefined ? [] : operandRegs(o)));
+
+export const termUsesRegs = (term: MTerm): number[] => (term.k === "branch" ? term.ops.flatMap(operandRegs) : []);
 
 export const mSuccessors = (term: MTerm): number[] => (term.k === "jump" ? [term.target] : term.k === "branch" ? [term.then, term.else] : []);
 

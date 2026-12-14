@@ -1,9 +1,10 @@
 import { pureOps } from "../ic10/semantics";
-import { konst, operandKey, useCounts, vref, type DeviceRef, type Edge, type Func, type Inst, type Operand } from "../ir/ir";
-import { comparisonBound } from "../opt/fold";
+import { Func, konst, operandKey, useCounts, vref, type DeviceRef, type Edge, type Inst, type Operand } from "../ir/ir";
 import { nanFreeVars } from "../opt/ranges";
 import { game } from "../game";
-import { NAN_SENSITIVE, num, reg, type MFunc, type MInst, type MOperand, type MTerm } from "./mir";
+import { tableReads, type TableRead } from "./indirect";
+import { adjacent, bisectLadders, thresholdTest } from "./ladder";
+import { indirect, NAN_SENSITIVE, num, reg, type MFunc, type MInst, type MOperand, type MTerm } from "./mir";
 
 const COMPARE_TO_BRANCH: Record<string, string> = {
   slt: "lt",
@@ -53,10 +54,10 @@ const device = (dev: DeviceRef): MOperand => {
   }
 };
 
-const selectInst = (inst: Inst): MInst => {
+const selectInst = (inst: Inst, value: (o: Operand) => MOperand): MInst => {
   switch (inst.k) {
     case "op":
-      return { op: inst.op, ops: [reg(inst.dst), ...inst.args.map(operand)], def: inst.dst };
+      return { op: inst.op, ops: [reg(inst.dst), ...inst.args.map(value)], def: inst.dst };
     case "rand":
       return { op: "rand", ops: [reg(inst.dst)], def: inst.dst };
     case "load":
@@ -78,21 +79,21 @@ const selectInst = (inst: Inst): MInst => {
     case "get":
       return { op: "get", ops: [reg(inst.dst), device(inst.dev), operand(inst.addr)], def: inst.dst };
     case "store":
-      return { op: inst.dev.k === "ref" ? "sd" : "s", ops: [device(inst.dev), lt(inst.prop), operand(inst.value)] };
+      return { op: inst.dev.k === "ref" ? "sd" : "s", ops: [device(inst.dev), lt(inst.prop), value(inst.value)] };
     case "storeSlot":
-      return { op: "ss", ops: [device(inst.dev), operand(inst.slot), st(inst.prop), operand(inst.value)] };
+      return { op: "ss", ops: [device(inst.dev), operand(inst.slot), st(inst.prop), value(inst.value)] };
     case "storeBatch":
       return inst.batch.name
-        ? { op: "sbn", ops: [operand(inst.batch.hash), operand(inst.batch.name), lt(inst.prop), operand(inst.value)] }
-        : { op: "sb", ops: [operand(inst.batch.hash), lt(inst.prop), operand(inst.value)] };
+        ? { op: "sbn", ops: [operand(inst.batch.hash), operand(inst.batch.name), lt(inst.prop), value(inst.value)] }
+        : { op: "sb", ops: [operand(inst.batch.hash), lt(inst.prop), value(inst.value)] };
     case "storeBatchSlot":
-      return { op: "sbs", ops: [operand(inst.batch.hash), operand(inst.slot), st(inst.prop), operand(inst.value)] };
+      return { op: "sbs", ops: [operand(inst.batch.hash), operand(inst.slot), st(inst.prop), value(inst.value)] };
     case "put":
-      return { op: "put", ops: [device(inst.dev), operand(inst.addr), operand(inst.value)] };
+      return { op: "put", ops: [device(inst.dev), operand(inst.addr), value(inst.value)] };
     case "yield":
       return { op: "yield", ops: [] };
     case "sleep":
-      return { op: "sleep", ops: [operand(inst.seconds)] };
+      return { op: "sleep", ops: [value(inst.seconds)] };
   }
 };
 
@@ -184,22 +185,8 @@ const shareEqualityTests = (instructions: Inst[], uses: Map<number, number>): In
 };
 
 const comparison = (i: Inst | undefined) => {
-  if (i?.k !== "op") {
-    return undefined;
-  }
-  const bound = comparisonBound(i);
-  if (bound?.value.k !== "v" || !Number.isFinite(bound.limit) || Math.abs(bound.limit) > 1e12
-    || (bound.limit !== 0 && Math.abs(bound.limit) < 1e-12)) {
-    return undefined;
-  }
-  return { inst: i, x: bound.value, limit: bound.limit, below: bound.upper, strict: bound.strict };
-};
-
-const adjacent = (value: number, increase: boolean): number => {
-  const view = new DataView(new ArrayBuffer(8));
-  view.setFloat64(0, value);
-  view.setBigUint64(0, view.getBigUint64(0) + ((value > 0) === increase ? 1n : -1n));
-  return view.getFloat64(0);
+  const test = thresholdTest(i);
+  return test ? { inst: test.inst, x: { k: "v" as const, id: test.x }, limit: test.limit, below: test.below, strict: test.strict } : undefined;
 };
 
 const selectThresholds = (instructions: Inst[], uses: Map<number, number>): Inst[] => {
@@ -247,7 +234,9 @@ const selectThresholds = (instructions: Inst[], uses: Map<number, number>): Inst
   return result.filter((i) => !removed.has(i));
 };
 
-export const selectInstructions = (func: Func, optimize = true): MFunc => {
+export type Features = { ladders: boolean; tables: boolean };
+
+export const selectInstructions = (func: Func, optimize = true, features: Features = { ladders: false, tables: false }): { mfunc: MFunc; applied: Features } => {
   const uses = useCounts(func);
   const nanFree = nanFreeVars(func);
   let nextReg = Math.max(0, ...[...func.blocks.values()].flatMap((b) => [...b.params, ...b.insts.flatMap((i) => ("dst" in i ? [i.dst] : []))])) + 1;
@@ -265,8 +254,34 @@ export const selectInstructions = (func: Func, optimize = true): MFunc => {
       fresh,
     );
   };
+  const applied: Features = { ladders: false, tables: false };
+  const lowered = new Map<number, Inst[]>();
   for (const block of func.blocks.values()) {
-    const insts = (optimize ? selectThresholds(shareEqualityTests(block.insts, uses), uses) : block.insts).map(selectInst);
+    const shared = optimize ? shareEqualityTests(block.insts, uses) : block.insts;
+    const bisected = optimize && features.ladders ? bisectLadders(shared, uses, fresh) : shared;
+    applied.ladders ||= bisected !== shared;
+    lowered.set(block.id, optimize ? selectThresholds(bisected, uses) : bisected);
+  }
+  let reads = new Map<number, TableRead>();
+  if (optimize && features.tables) {
+    const shadow = new Func();
+    shadow.entry = func.entry;
+    for (const block of func.blocks.values()) {
+      shadow.blocks.set(block.id, { ...block, insts: lowered.get(block.id) ?? block.insts });
+    }
+    const found = tableReads(shadow);
+    reads = found.reads;
+    applied.tables = reads.size > 0;
+    for (const [id, insts] of lowered) {
+      lowered.set(id, insts.filter((i) => !found.removed.has(i)));
+    }
+  }
+  const value = (o: Operand): MOperand => {
+    const read = o.k === "v" ? reads.get(o.id) : undefined;
+    return read ? indirect(read.index, read.table) : operand(o);
+  };
+  for (const block of func.blocks.values()) {
+    const insts = (lowered.get(block.id) ?? block.insts).map((inst) => selectInst(inst, value));
     let term: MTerm;
     const t = block.term;
     if (t.k === "halt") {
@@ -293,7 +308,7 @@ export const selectInstructions = (func: Func, optimize = true): MFunc => {
   }
   mfunc.nextReg = nextReg;
   mfunc.nextBlock = nextBlock;
-  return mfunc;
+  return { mfunc, applied };
 };
 
 const fuseBranch = (cond: Operand, insts: MInst[], uses: Map<number, number>, nanFree: Set<number>, then: number, otherwise: number): MTerm => {

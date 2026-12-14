@@ -21,6 +21,7 @@ All rules below come from the decompiled game code (`Assets.Scripts.Objects.Elec
 | `round` rounds half to even, `mod` is never negative, `lerp` clamps `t` | `Math.Round`, `_MOD_Operation`, `RocketMath.Lerp` | Exact constant folding |
 | `Maximum` is both LogicType 23 and BatchMode 3 | `EnumValuedVariable<T>` resolves by type | The emulator resolves operands by type |
 | The hash is CRC32 (`Animator.StringToHash`) | Verified against `StructureSolarPanel` | Hashes are computed at compile time |
+| `rr5` reads the register whose number is stored in `r5` | Indirect register operands, as emulated in `src/ic10/machine.ts` | A choice between two registers needs no instruction of its own |
 
 ## Pipeline
 
@@ -48,6 +49,7 @@ All rules below come from the decompiled game code (`Assets.Scripts.Objects.Elec
    * Peephole to a fixed point: jump to the next line, jump chains (two pauses in a row are never merged into one), dead code, branch over jump for invertible branches, folding `yield` into negative jump targets, tail merging of identical instruction sequences.
    * `sp` trick: a register initialized with 0 is swapped with `sp` globally and the initialization disappears.
    * Short forms for comparisons with zero (`sgt r0 r1 0` → `sgtz r0 r1`).
+   * Threshold ladders and table reads, described below. Each is measured against the layout without it and only kept when the result is shorter.
 
 A second layout can move yields ahead of arithmetic to expose repetitions. Loop formation can use `push` and `pop` as counter updates, fold symmetric ramps with `abs`, and derive scales and squares after matching every sample. When simplifying identities such as multiplication by one breaks a repetition, the compiler also measures a candidate that keeps them.
 
@@ -60,6 +62,29 @@ The backend checks every value in a finite progression before combining a derive
 Independent stack reductions can run backwards so adjacent reads become consecutive `pop` instructions. The compiler checks for overlapping writes and dependencies between records before reversing them. For consecutive pin reads it also measures a loop that filters and sums one reading at a time in source order. A filtered average can divide by `max(count, 1)` if every excluded reading contributes zero and the empty case returns zero.
 
 Two comparisons of one reading can become a clamp followed by equality. Strict bounds move inward by one representable value. The compiler also shares common computations across branch arms and removes a redundant modulo when all incoming clock values are already wrapped.
+
+### Threshold ladders
+
+A tree of selects that compares one value with constants and returns constants is a step function. The backend (`src/backend/ladder.ts`) evaluates the tree below, at and above every threshold, merges equal neighbors and rebuilds the function from the thresholds that remain. With three thresholds it tests the middle one first, selects the next threshold from the result and tests again. That takes three instructions for two bits instead of three comparisons. An exhaustive search then looks for at most two instructions that turn the two bits into the four values. `color.level` goes from six instructions to five:
+
+```
+slt r2 r3 0.5
+select r4 r2 0.25 0.75
+slt r3 r3 r4
+select r3 r3 5 2
+xor r2 r2 r3
+```
+
+All tests point toward the step that a NaN reading selects in the source, so NaN ends up in the same step. Inclusive and exclusive bounds are unified by moving a literal to the neighboring double. Ladders with one or two thresholds go through the same search. A ladder is only rebuilt when the new form has fewer instructions.
+
+### Table reads through indirect registers
+
+If a select on a flag that is 0 or 1 has a single use, the using instruction can read `rr<flag>` instead (`src/backend/indirect.ts`). The register allocator pins the value for a false flag to `r0` and the value for a true flag to `r1`, and both stay alive until the read. A constant alternative needs a register that already holds it:
+
+* The flag itself, if the constant is the value the flag has in that case. `if low { dial.Setting } else { 0 }` keeps `low` in `r0` and becomes `rr0`.
+* For writes to `On`, `Open`, `Lock` and `Activate`, any register whose value range provably stores the same bit and is never NaN. `lamp.On <- not on` can read a color in `r0` (always at least 1) and a threshold in `r1` (always below 1), which saves the `seqz`.
+
+The `sp` swap leaves `r0` and `r1` alone when a table uses them. If two tables need different values in the same register at the same time, the allocator rejects the layout and the compiler keeps the selects.
 
 See the [assembly size arena](../bench/README.md) for the 66 programs, ten examples, iteration results and validation details.
 
@@ -89,7 +114,7 @@ See the [assembly size arena](../bench/README.md) for the 66 programs, ten examp
 | tankdisplay | 12 | 9 | 9 | |
 | thermostat | 23 | 15 | 16 | |
 | vents | 5 | 5 | 5 | 5, proven |
-| base | | 35 | | |
+| base | | 34 | | |
 
 The compiled airlock and generator are longer than their hand references because they also follow the source when a reading is NaN. `wait chamber.Pressure < 1` has to keep waiting on NaN, and the generator has to keep its state. Both references invert a comparison instead (`bge` for "not below", `sle` for "not above") and behave differently in that case.
 

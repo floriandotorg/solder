@@ -130,7 +130,7 @@ export const ic10 = StreamLanguage.define<{ start: boolean }>({
     if (start && stream.match(/^[a-z]+/)) {
       return "keyword";
     }
-    if (stream.match(/^(r(1[0-7]|[0-9])|sp|ra)(?!\w)/)) {
+    if (stream.match(/^(r+(1[0-7]|[0-9])|sp|ra)(?!\w)/)) {
       return "atom";
     }
     if (stream.match(/^(d[0-5]|db)(?!\w)/)) {

@@ -4,13 +4,13 @@ import { instUses, konst, termUses, vref, type Func, type Inst, type Operand } f
 import { valueSets } from "./fold";
 import { substitute } from "./util";
 
-const CLAMPED_PROPS = new Set(["On", "Open", "Lock", "Activate"].map((n) => game.logicTypes[n]));
+export const CLAMPED_PROPS = new Set(["On", "Open", "Lock", "Activate"].map((n) => game.logicTypes[n]));
 
 export const storeBool = (v: number): number => (Number.isNaN(v) ? NaN : Math.trunc(Math.min(Math.max(Math.fround(v), 0), 1)));
 
-const UNARY = ["abs", "sgn", "seqz", "snez", "sltz", "sgtz", "slez", "sgez", "floor", "ceil", "round", "trunc", "sqrt", "not"];
-const BINARY = ["add", "sub", "mul", "div", "mod", "max", "min", "slt", "sgt", "sle", "sge", "seq", "sne", "and", "or", "xor", "pow", "sll", "sra"];
-const TERNARY = ["clamp", "lerp"];
+export const UNARY = ["abs", "sgn", "seqz", "snez", "sltz", "sgtz", "slez", "sgez", "floor", "ceil", "round", "trunc", "sqrt", "not"];
+export const BINARY = ["add", "sub", "mul", "div", "mod", "max", "min", "slt", "sgt", "sle", "sge", "seq", "sne", "and", "or", "xor", "pow", "sll", "sra"];
+export const TERNARY = ["clamp", "lerp"];
 const MAX_ASSIGNMENTS = 64;
 
 const evaluate = (op: string, args: number[]): number | undefined => {

@@ -1,7 +1,7 @@
 import { pureOps } from "../ic10/semantics";
 import { termEdges, type Func, type Inst, type Operand } from "../ir/ir";
 
-type Range = { lo: number; hi: number; nan: boolean };
+export type Range = { lo: number; hi: number; nan: boolean };
 
 const TOP: Range = { lo: -Infinity, hi: Infinity, nan: true };
 const UNREACHED: Range = { lo: Infinity, hi: -Infinity, nan: false };
@@ -155,7 +155,7 @@ const defined = (inst: Inst, of: (o: Operand | undefined) => Range): Range => {
   }
 };
 
-export const nanFreeVars = (func: Func): Set<number> => {
+export const valueRanges = (func: Func): Map<number, Range> => {
   const ranges = new Map<number, Range>();
   const of = (o: Operand | undefined): Range => (o === undefined ? TOP : o.k === "c" ? constant(o.v) : (ranges.get(o.id) ?? UNREACHED));
   for (let round = 0; ; ++round) {
@@ -186,8 +186,10 @@ export const nanFreeVars = (func: Func): Set<number> => {
       break;
     }
   }
-  return new Set([...ranges].filter(([, r]) => !r.nan).map(([id]) => id));
+  return ranges;
 };
+
+export const nanFreeVars = (func: Func): Set<number> => new Set([...valueRanges(func)].filter(([, r]) => !r.nan).map(([id]) => id));
 
 export const nanFreeOperand = (o: Operand | undefined, nanFree: Set<number>): boolean =>
   o !== undefined && (o.k === "c" ? !Number.isNaN(o.v) : nanFree.has(o.id));
