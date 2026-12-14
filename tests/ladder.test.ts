@@ -181,3 +181,142 @@ test("random ladders keep their value at every boundary, for NaN and for infinit
   }
   expect(rewritten).toBeGreaterThan(60);
 });
+
+test("a four-step ladder on evenly spaced thresholds reads a packed table", () => {
+  const source = `
+import std.color
+device battery: Battery at d0
+device led: ConsoleLED5 at d1
+fn main() {
+  led.Color <- color.level(battery.Ratio)
+  yield
+  main()
+}`;
+  const { code } = compile(source, { effort: 30 });
+  faithful(source, code);
+  const reference = (r: number): number => (r < 0.25 ? 4 : r < 0.5 ? 3 : r < 0.75 ? 5 : 2);
+  for (const ratio of around([0.25, 0.5, 0.75])) {
+    expect(`${ratio}: ${output(source, code, ratio, "Color")}`).toBe(`${ratio}: ${reference(ratio)}`);
+  }
+  expect(code).toContain("ext ");
+  expect(code.split("\n").length).toBeLessThanOrEqual(7);
+});
+
+test("a ladder that sends NaN to its lowest step scales and clamps in one instruction", () => {
+  const code = checkLadder(
+    "if x >= 0.75 { 2 } else if x >= 0.5 { 5 } else if x >= 0.25 { 3 } else { 4 }",
+    [0.25, 0.5, 0.75],
+    (x) => (x >= 0.75 ? 2 : x >= 0.5 ? 5 : x >= 0.25 ? 3 : 4),
+  );
+  expect(code).toContain("lerp ");
+  expect(code.split("\n").length).toBeLessThanOrEqual(7);
+});
+
+test("a ladder inside the unit interval keeps a table cell free for NaN without a clamp", () => {
+  const code = checkLadder(
+    "if x < 0.2 { 4 } else if x < 0.4 { 3 } else if x < 0.6 { 5 } else if x < 0.8 { 2 } else { 6 }",
+    [0.2, 0.4, 0.6, 0.8],
+    (x) => (x < 0.2 ? 4 : x < 0.4 ? 3 : x < 0.6 ? 5 : x < 0.8 ? 2 : 6),
+  );
+  expect(code).toContain("ext ");
+  expect(code).not.toContain("clamp ");
+  expect(code.split("\n").length).toBeLessThanOrEqual(7);
+});
+
+test("a ladder without an exact interpolation scales and clamps before the table", () => {
+  const code = checkLadder(
+    "if x < 0.3 { 4 } else if x < 0.5 { 3 } else if x < 0.7 { 5 } else if x < 0.9 { 2 } else { 6 }",
+    [0.3, 0.5, 0.7, 0.9],
+    (x) => (x < 0.3 ? 4 : x < 0.5 ? 3 : x < 0.7 ? 5 : x < 0.9 ? 2 : 6),
+  );
+  expect(code).toContain("ext ");
+  expect(code.split("\n").length).toBeLessThanOrEqual(9);
+});
+
+test("a long ladder with a common step subtracts the offset before the table", () => {
+  const code = checkLadder(
+    "if x < 280 { 4 } else if x < 290 { 3 } else if x < 300 { 5 } else if x < 310 { 2 } else if x < 320 { 7 } else { 1 }",
+    [280, 290, 300, 310, 320],
+    (x) => (x < 280 ? 4 : x < 290 ? 3 : x < 300 ? 5 : x < 310 ? 2 : x < 320 ? 7 : 1),
+  );
+  expect(code).toContain("ext ");
+  expect(code.split("\n").length).toBeLessThanOrEqual(9);
+});
+
+test("a long ladder on integer thresholds needs no scaling", () => {
+  const code = checkLadder(
+    "if x < 2 { 1 } else if x < 3 { 0 } else if x < 4 { 1 } else if x < 6 { 0 } else if x < 7 { 1 } else { 0 }",
+    [2, 3, 4, 6, 7],
+    (x) => (x < 2 ? 1 : x < 3 ? 0 : x < 4 ? 1 : x < 6 ? 0 : x < 7 ? 1 : 0),
+  );
+  expect(code).toContain("ext ");
+  expect(code).not.toContain("mul ");
+  expect(code.split("\n").length).toBeLessThanOrEqual(7);
+});
+
+test("ladders that fit no table keep their comparisons", () => {
+  const uneven = checkLadder(
+    "if x < 0.3 { 4 } else if x < 0.55 { 3 } else if x < 0.93 { 5 } else if x < 1.7 { 2 } else { 6 }",
+    [0.3, 0.55, 0.93, 1.7],
+    (x) => (x < 0.3 ? 4 : x < 0.55 ? 3 : x < 0.93 ? 5 : x < 1.7 ? 2 : 6),
+  );
+  expect(uneven).not.toContain("ext ");
+  const fractional = checkLadder(
+    "if x < 1 { 0.5 } else if x < 2 { 3 } else if x < 3 { -5 } else if x < 4 { 2 } else { 6 }",
+    [1, 2, 3, 4],
+    (x) => (x < 1 ? 0.5 : x < 2 ? 3 : x < 3 ? -5 : x < 4 ? 2 : 6),
+  );
+  expect(fractional).not.toContain("ext ");
+  checkLadder(
+    "if x <= 1 { 4 } else if x < 2 { 3 } else if x <= 3 { 5 } else if x < 4 { 2 } else { 6 }",
+    [1, 2, 3, 4],
+    (x) => (x <= 1 ? 4 : x < 2 ? 3 : x <= 3 ? 5 : x < 4 ? 2 : 6),
+  );
+  checkLadder(
+    "if x < -2 { 4 } else if x < -1 { 3 } else if x < 0 { 5 } else if x < 1 { 2 } else { 6 }",
+    [-2, -1, 0, 1],
+    (x) => (x < -2 ? 4 : x < -1 ? 3 : x < 0 ? 5 : x < 1 ? 2 : 6),
+  );
+});
+
+test("random ladders on a grid keep their value in every table form", () => {
+  const rng = seededRng(4711);
+  const pick = <T>(first: T, ...rest: T[]): T => [first, ...rest][Math.floor(rng() * (rest.length + 1))] ?? first;
+  let tables = 0;
+  let ramps = 0;
+  for (let round = 0; round < 400; ++round) {
+    const grid = pick([0.25, 0.5, 0.75, 1, 1.25, 1.5], [10, 20, 30, 40, 50, 60], [1, 2, 3, 4, 5, 6], [0.1, 0.2, 0.3, 0.4, 0.5, 0.6], [280, 285, 290, 295, 300], [-2, -1, 1, 2, 3], [0.2, 0.4, 0.6, 0.8, 1], [0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875], [-1, 0, 1, 2]);
+    const limits = [...grid].sort(() => rng() - 0.5).slice(0, 2 + Math.floor(rng() * 4));
+    let next = 0;
+    const insts: Op[] = [];
+    const emit = (op: string, args: Operand[]): Operand => {
+      insts.push({ k: "op", op, dst: ++next, args });
+      return vref(next);
+    };
+    const value = (): Operand => konst(pick(0, 1, 2, 3, 4, 5, 7, 12));
+    const below = rng() < 0.5;
+    const strict = rng() < 0.8;
+    const tests = limits.map((limit) => emit(below ? (strict ? "slt" : "sle") : (strict ? "sge" : "sgt"), [vref(0), konst(limit)]));
+    const tree = tests.reduceRight((rest, flag) => emit("select", [flag, value(), rest]), value());
+    if (tree.k !== "v") {
+      continue;
+    }
+    const uses = new Map(insts.map((i) => [i.dst, 1]));
+    let fresh = 1000;
+    const lookup = { nanFree: new Set<number>(round % 5 === 0 ? [0] : []), used: false };
+    const result = bisectLadders(insts, uses, () => ++fresh, lookup);
+    tables += Number(lookup.used);
+    ramps += Number(result.some((i) => i.k === "op" && i.op === "lerp"));
+    if (result !== insts) {
+      expect(result.length).toBeLessThan(insts.length);
+    }
+    const inputs = around(limits).filter((x) => !lookup.nanFree.has(0) || !Number.isNaN(x));
+    for (const x of [...inputs, ...limits.flatMap((l) => [l / 2, l * 1.5, l + 2.5, l - 2.5])]) {
+      const expected = run(insts, x, tree.id);
+      const actual = run(result, x, tree.id);
+      expect(Object.is(actual, expected) ? "" : `round ${round}, x = ${x}: expected ${expected} but got ${actual}\n${JSON.stringify(result)}`).toBe("");
+    }
+  }
+  expect(tables).toBeGreaterThan(80);
+  expect(ramps).toBeGreaterThan(25);
+});

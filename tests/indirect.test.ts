@@ -120,7 +120,11 @@ fn main(cooling: bool = false) {
   expect(code).toContain("seqz");
 });
 
-test("generator, display and lamp fit in sixteen lines", () => {
+test("generator, display and lamp fit in fourteen lines", () => {
   const code = faithful(GOAL);
-  expect(code.split("\n").length).toBeLessThanOrEqual(16);
+  expect(code).not.toContain("seqz");
+  expect(code.split("\n").length).toBeLessThanOrEqual(14);
+  for (let seed = 1; seed <= 12; ++seed) {
+    expect(differentialTest(GOAL, code, 600, seed * 7919, seed % 2 === 0 ? "cold" : true, seed % 3 !== 0)).toBeUndefined();
+  }
 });

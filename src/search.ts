@@ -48,6 +48,21 @@ export const optimizeIr = (func: Func, preserveIdentities = false): void => {
 
 type Transformation = (func: Func) => boolean;
 
+const MAX_CHAINED_CONVERSIONS = 16;
+
+const convertEverything = (func: Func, policy: SpeculationPolicy): boolean => {
+  let converted = 0;
+  while (converted < MAX_CHAINED_CONVERSIONS) {
+    const [id] = ifConversionCandidates(func, policy);
+    if (id === undefined || !ifConvert(func, id, policy)) {
+      break;
+    }
+    optimizeIr(func);
+    ++converted;
+  }
+  return converted > 1;
+};
+
 export const transformations = (func: Func, policy: SpeculationPolicy, rolled = false): Transformation[] => {
   const conversions = ifConversionCandidates(func, policy).map((id): Transformation => (f) => ifConvert(f, id, policy));
   const terminal: Transformation[] = [];
@@ -127,6 +142,24 @@ export const beamSearch = (start: Func, policy: SpeculationPolicy, options: Sear
       stale = 0;
     } else if (++stale >= options.patience) {
       break;
+    }
+  }
+  for (const origin of [best.func, start]) {
+    const candidate = cloneFunc(origin);
+    if (expired() || !convertEverything(candidate, policy) || seen.has(formatFunc(candidate))) {
+      continue;
+    }
+    seen.add(formatFunc(candidate));
+    ++explored;
+    try {
+      const result = generate(candidate);
+      if (better(result, best.result)) {
+        best = { func: candidate, result };
+      }
+    } catch (error) {
+      if (!(error instanceof CompileError)) {
+        throw error;
+      }
     }
   }
   return { ...best, explored };

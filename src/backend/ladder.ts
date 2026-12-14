@@ -118,6 +118,10 @@ const searchCombinerUncached = (sources: number[][], target: number[]): Step[] |
   return undefined;
 };
 
+const leaves = (tree: Tree): number[] => ("value" in tree ? [tree.value] : [...leaves(tree.then), ...leaves(tree.else)]);
+
+const COMBINING = new Set(["select", "or", "and"]);
+
 const buildTree = (o: Operand | undefined, defs: Map<number, Op>, uses: Map<number, number>, root: boolean): Tree | undefined => {
   if (!o) {
     return undefined;
@@ -127,6 +131,17 @@ const buildTree = (o: Operand | undefined, defs: Map<number, Op>, uses: Map<numb
   }
   const def = defs.get(o.id);
   if (!def || (!root && uses.get(def.dst) !== 1)) {
+    return undefined;
+  }
+  if (def.op === "or" || def.op === "and") {
+    const [left, right] = def.args;
+    for (const [flag, rest] of [[left, right], [right, left]]) {
+      const test = flag?.k === "v" ? thresholdTest(defs.get(flag.id)) : undefined;
+      const tail = test ? buildTree(rest, defs, uses, false) : undefined;
+      if (test && tail && leaves(tail).every((v) => v === 0 || v === 1)) {
+        return def.op === "or" ? { test, select: def, then: { value: 1 }, else: tail } : { test, select: def, then: tail, else: { value: 0 } };
+      }
+    }
     return undefined;
   }
   if (def.op !== "select") {
@@ -188,8 +203,7 @@ const unify = (first: Probe, second: Probe, below: boolean): { op: string; limit
   return undefined;
 };
 
-const rebuild = (tree: Tree, x: number, dst: number, fresh: () => number, budget: number): Op[] | undefined => {
-  const shape = shapeOf(tree);
+const rebuild = (shape: Shape, x: number, dst: number, fresh: () => number, budget: number): Op[] | undefined => {
   const top = shape.values[shape.values.length - 1];
   const below = Object.is(shape.unordered, top);
   if (!below && !Object.is(shape.unordered, shape.values[0])) {
@@ -244,8 +258,178 @@ const rebuild = (tree: Tree, x: number, dst: number, fresh: () => number, budget
   return result.map((inst) => ({ ...inst, args: inst.args.map((a) => (a.k === "v" && a.id === renamed ? vref(dst) : a)) }));
 };
 
-export const bisectLadders = (instructions: Inst[], uses: Map<number, number>, fresh: () => number): Inst[] => {
-  if (instructions.filter((i) => i.k === "op" && i.op === "select").length === 0) {
+const FIELD_BITS = 53;
+const MAX_FIELD_WIDTH = 8;
+
+type Projection = { offset: number; scale: number; marks: number[] };
+
+type Ramp = { from: number; to: number; marks: number[]; cells: number };
+
+const above = (value: number): number => (value === 0 ? Number.MIN_VALUE : adjacent(value, true));
+
+const below = (value: number): number => (value === 0 ? -Number.MIN_VALUE : adjacent(value, false));
+
+const nudged = (value: number, reach = 1): number[] => {
+  const result = [value];
+  let up = value;
+  let down = value;
+  for (let n = 0; n < reach && value !== 0; ++n) {
+    up = above(up);
+    down = below(down);
+    result.push(up, down);
+  }
+  return result.filter((v) => Number.isFinite(v));
+};
+
+const project = (x: number, offset: number, scale: number): number => {
+  const shifted = offset === 0 ? x : x - offset;
+  return scale === 1 ? shifted : shifted * scale;
+};
+
+const landsOn = (bounds: number[], marks: number[], offset: number, scale: number, first: number, last: number): boolean =>
+  scale > 0 && bounds.every((bound, n) => {
+    const mark = marks[n] ?? NaN;
+    return Number.isInteger(mark) && mark >= first && mark <= last && mark > (marks[n - 1] ?? -Infinity)
+      && project(below(bound), offset, scale) < mark && project(bound, offset, scale) >= mark;
+  });
+
+const scaledGrid = (bounds: number[], first: number, last: number): Projection | undefined => {
+  const [lowest] = bounds;
+  if (lowest === undefined || lowest <= 0) {
+    return undefined;
+  }
+  for (let mark = first; mark <= last; ++mark) {
+    for (const scale of mark === lowest ? [1] : nudged(mark / lowest)) {
+      const marks = bounds.map((bound) => Math.round(bound * scale));
+      if (landsOn(bounds, marks, 0, scale, first, last)) {
+        return { offset: 0, scale, marks };
+      }
+    }
+  }
+  return undefined;
+};
+
+const shiftedGrid = (bounds: number[], first: number, last: number): Projection | undefined => {
+  const [lowest, second] = bounds;
+  if (lowest === undefined || second === undefined) {
+    return undefined;
+  }
+  for (let parts = 1; first + parts <= last; ++parts) {
+    const step = (second - lowest) / parts;
+    for (const scale of step === 1 ? [1] : nudged(1 / step)) {
+      const marks = bounds.map((bound) => first + Math.round((bound - lowest) * scale));
+      for (const offset of nudged(lowest - first / scale)) {
+        if (offset !== 0 && landsOn(bounds, marks, offset, scale, first, last)) {
+          return { offset, scale, marks };
+        }
+      }
+    }
+  }
+  return undefined;
+};
+
+const interpolate = (from: number, to: number, t: number): number => pureOps.lerp?.eval([from, to, t]) ?? NaN;
+
+const RAMP_REACH = 6;
+const RAMP_LEADS = 3;
+const rampCache = new Map<string, Ramp | null>();
+
+const rampOn = (bounds: number[], from: number, to: number, base: number, last: number): Ramp | undefined => {
+  const marks = bounds.map((bound) => Math.floor(interpolate(from, to, bound)));
+  const cells = Math.floor(interpolate(from, to, 1));
+  const lands = Math.floor(from) >= base && cells <= last && bounds.every((bound, n) => {
+    const mark = marks[n] ?? NaN;
+    return mark > (marks[n - 1] ?? Math.floor(from)) && interpolate(from, to, below(bound)) < mark && interpolate(from, to, bound) >= mark;
+  });
+  return lands ? { from, to, marks, cells } : undefined;
+};
+
+const searchRamp = (bounds: number[], base: number, last: number): Ramp | undefined => {
+  const [lowest, second] = bounds;
+  const highest = bounds[bounds.length - 1];
+  if (lowest === undefined || second === undefined || highest === undefined || lowest <= 0 || highest > 1) {
+    return undefined;
+  }
+  for (let parts = 1; base + parts <= last; ++parts) {
+    const rate = parts / (second - lowest);
+    const lead = lowest * rate;
+    for (let extra = 0; extra < RAMP_LEADS; ++extra) {
+      const start = base + extra + Math.ceil(lead) - lead;
+      for (const from of nudged(start, RAMP_REACH)) {
+        for (const to of nudged(start + rate, RAMP_REACH)) {
+          const ramp = rampOn(bounds, from, to, base, last);
+          if (ramp) {
+            return ramp;
+          }
+        }
+      }
+    }
+  }
+  return undefined;
+};
+
+const rampFor = (bounds: number[], base: number, last: number): Ramp | undefined => {
+  const key = `${bounds.join(",")}|${base}|${last}`;
+  const cached = rampCache.get(key);
+  if (cached !== undefined) {
+    return cached ?? undefined;
+  }
+  const found = searchRamp(bounds, base, last);
+  if (rampCache.size > 2000) {
+    rampCache.clear();
+  }
+  rampCache.set(key, found ?? null);
+  return found;
+};
+
+const tabulate = (shape: Shape, x: number, dst: number, fresh: () => number, nanFree: boolean): Op[] | undefined => {
+  const separate = !nanFree && !Object.is(shape.unordered, shape.values[0]);
+  const stored = separate ? [...shape.values, shape.unordered] : shape.values;
+  if (shape.cuts.length === 0 || stored.some((v) => !Number.isInteger(v) || v < 0 || Object.is(v, -0) || v >= 2 ** MAX_FIELD_WIDTH)) {
+    return undefined;
+  }
+  const width = Math.max(1, ...stored.map((v) => Math.floor(Math.log2(Math.max(v, 1))) + 1));
+  const shift = Math.ceil(Math.log2(width));
+  const last = Math.floor((FIELD_BITS - width) / 2 ** shift);
+  const first = separate ? 2 : 1;
+  const bounds = shape.cuts.map((cut) => (cut.inclusive ? above(cut.limit) : cut.limit));
+  const ramp = rampFor(bounds, first - 1, last);
+  const grid = ramp ? undefined : (scaledGrid(bounds, first, last) ?? shiftedGrid(bounds, first, last));
+  const marks = ramp?.marks ?? grid?.marks;
+  if (!marks) {
+    return undefined;
+  }
+  const top = marks[marks.length - 1] ?? first;
+  const result: Op[] = [];
+  const emit = (op: string, args: Operand[]): Operand => {
+    const inst: Op = { k: "op", op, dst: fresh(), args };
+    result.push(inst);
+    return vref(inst.dst);
+  };
+  let position: Operand = vref(x);
+  if (ramp) {
+    position = emit("lerp", [konst(ramp.from), konst(ramp.to), position]);
+  } else if (grid) {
+    position = grid.offset === 0 ? position : emit("sub", [position, konst(grid.offset)]);
+    position = grid.scale === 1 ? position : emit("mul", [position, konst(grid.scale)]);
+    position = emit("clamp", [position, konst(first - 1), konst(top)]);
+  }
+  if (shift > 0 || !nanFree) {
+    position = emit("sll", [position, konst(shift)]);
+  }
+  let packed = 0n;
+  for (let cell = 0; cell <= (ramp?.cells ?? top); ++cell) {
+    const value = separate && cell === 0 ? shape.unordered : (shape.values[marks.filter((mark) => mark <= cell).length] ?? 0);
+    packed |= BigInt(value) << BigInt(cell * 2 ** shift);
+  }
+  result.push({ k: "op", op: "ext", dst, args: [konst(Number(packed)), position, konst(width)] });
+  return result;
+};
+
+export type Lookup = { nanFree: Set<number>; used: boolean };
+
+export const bisectLadders = (instructions: Inst[], uses: Map<number, number>, fresh: () => number, lookup?: Lookup): Inst[] => {
+  if (!instructions.some((i) => i.k === "op" && COMBINING.has(i.op))) {
     return instructions;
   }
   const defs = new Map<number, Op>();
@@ -258,7 +442,7 @@ export const bisectLadders = (instructions: Inst[], uses: Map<number, number>, f
   const replacements = new Map<Inst, Op[]>();
   for (let n = instructions.length - 1; n >= 0; --n) {
     const root = instructions[n];
-    if (root?.k !== "op" || root.op !== "select" || removed.has(root)) {
+    if (root?.k !== "op" || !COMBINING.has(root.op) || removed.has(root)) {
       continue;
     }
     const tree = buildTree(vref(root.dst), defs, uses, true);
@@ -270,9 +454,17 @@ export const bisectLadders = (instructions: Inst[], uses: Map<number, number>, f
     const tests = [...new Set(inner.map((node) => node.test.inst))];
     const dropped = tests.filter((test) => test.dst === root.dst || inner.filter((node) => node.test.inst === test).length === uses.get(test.dst));
     const selects = inner.flatMap((node) => (node.select ? [node.select] : []));
-    const rebuilt = rebuild(tree, x, root.dst, fresh, selects.length + dropped.length);
+    const budget = selects.length + dropped.length;
+    const shape = shapeOf(tree);
+    const bisected = rebuild(shape, x, root.dst, fresh, budget);
+    const table = lookup ? tabulate(shape, x, root.dst, fresh, lookup.nanFree.has(x)) : undefined;
+    const tabled = table !== undefined && table.length < Math.min(budget, bisected?.length ?? Infinity);
+    const rebuilt = tabled ? table : bisected;
     if (!rebuilt) {
       continue;
+    }
+    if (lookup && tabled) {
+      lookup.used = true;
     }
     for (const inst of [...selects, ...dropped]) {
       removed.add(inst);

@@ -3,7 +3,7 @@ import { Func, konst, operandKey, useCounts, vref, type DeviceRef, type Edge, ty
 import { nanFreeVars } from "../opt/ranges";
 import { game } from "../game";
 import { tableReads, type TableRead } from "./indirect";
-import { adjacent, bisectLadders, thresholdTest } from "./ladder";
+import { adjacent, bisectLadders, thresholdTest, type Lookup } from "./ladder";
 import { indirect, NAN_SENSITIVE, num, reg, type MFunc, type MInst, type MOperand, type MTerm } from "./mir";
 
 const COMPARE_TO_BRANCH: Record<string, string> = {
@@ -234,9 +234,9 @@ const selectThresholds = (instructions: Inst[], uses: Map<number, number>): Inst
   return result.filter((i) => !removed.has(i));
 };
 
-export type Features = { ladders: boolean; tables: boolean };
+export type Features = { ladders: boolean; tables: boolean; lookups: boolean };
 
-export const selectInstructions = (func: Func, optimize = true, features: Features = { ladders: false, tables: false }): { mfunc: MFunc; applied: Features } => {
+export const selectInstructions = (func: Func, optimize = true, features: Features = { ladders: false, tables: false, lookups: false }): { mfunc: MFunc; applied: Features } => {
   const uses = useCounts(func);
   const nanFree = nanFreeVars(func);
   let nextReg = Math.max(0, ...[...func.blocks.values()].flatMap((b) => [...b.params, ...b.insts.flatMap((i) => ("dst" in i ? [i.dst] : []))])) + 1;
@@ -254,12 +254,14 @@ export const selectInstructions = (func: Func, optimize = true, features: Featur
       fresh,
     );
   };
-  const applied: Features = { ladders: false, tables: false };
+  const applied: Features = { ladders: false, tables: false, lookups: false };
   const lowered = new Map<number, Inst[]>();
+  const lookup: Lookup | undefined = features.lookups ? { nanFree, used: false } : undefined;
   for (const block of func.blocks.values()) {
     const shared = optimize ? shareEqualityTests(block.insts, uses) : block.insts;
-    const bisected = optimize && features.ladders ? bisectLadders(shared, uses, fresh) : shared;
+    const bisected = optimize && features.ladders ? bisectLadders(shared, uses, fresh, lookup) : shared;
     applied.ladders ||= bisected !== shared;
+    applied.lookups ||= lookup?.used ?? false;
     lowered.set(block.id, optimize ? selectThresholds(bisected, uses) : bisected);
   }
   let reads = new Map<number, TableRead>();

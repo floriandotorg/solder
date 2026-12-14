@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { compile } from "../src/compiler";
 import { Func, konst, vref, type Inst, type Operand } from "../src/ir/ir";
-import { nanFreeVars } from "../src/opt/ranges";
+import { nanFreeVars, valueRanges } from "../src/opt/ranges";
 
 const loop = (body: (func: Func, counter: Operand, reading: Operand) => Record<string, Inst>, next: string): { names: Map<string, number>; free: Set<number> } => {
   const func = new Func();
@@ -85,4 +85,20 @@ test("a comparison is inverted for a counter but not for a reading", () => {
   }`).code;
   expect(measured).not.toMatch(/^bge /m);
   expect(measured).toMatch(/^blt \S+ 5 /m);
+});
+
+test("a packed table read is bounded by the fields it can reach", () => {
+  const func = new Func();
+  const entry = func.newBlock();
+  func.entry = entry.id;
+  const reading = func.newVar();
+  const cell = op(func, "clamp", vref(reading), konst(1), konst(6));
+  const start = op(func, "sll", vref("dst" in cell ? cell.dst : -1), konst(2));
+  const field = op(func, "ext", konst(39138114), vref("dst" in start ? start.dst : -1), konst(3));
+  const loose = op(func, "ext", konst(39138114), vref(reading), konst(3));
+  entry.insts = [{ k: "load", dst: reading, dev: { k: "pin", pin: 0 }, prop: konst(1) }, cell, start, field, loose];
+  entry.term = { k: "halt" };
+  const ranges = valueRanges(func);
+  expect(ranges.get("dst" in field ? field.dst : -1)).toEqual({ lo: 2, hi: 5, nan: false });
+  expect(ranges.get("dst" in loose ? loose.dst : -1)?.lo).toBeLessThan(0);
 });

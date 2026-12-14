@@ -8,12 +8,10 @@ slt r3 r1 1201
 sb HASH("StructureGrowLight") On r3
 sub r2 r2 273.15
 s d2 Setting r2
-div r3 r2 30
-slt r2 r3 0.5
-select r4 r2 0.25 0.75
-slt r3 r3 r4
-select r3 r3 5 2
-xor r2 r2 r3
+div r2 r2 30
+lerp r2 1.9999999999999998 6 r2
+sll r2 r2 2
+ext r2 35992642 r2 3
 s d2 Color r2
 mod r1 r1 1800
 j -1

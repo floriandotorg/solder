@@ -10,6 +10,8 @@ Iteration 31 fixed behavior instead of size. An ordered comparison such as `x > 
 
 Iteration 32 rebuilds threshold ladders as a binary search and reads selects through indirect registers. `base` shrank by one line and none grew. The original 62 are now at 896 lines and the full set at 955 (364 lines saved, 27.60%). The size checks use these two numbers as caps.
 
+Iteration 33 reads ladders with evenly spaced thresholds from a packed table. No arena program has such a ladder, so the totals stay the same.
+
 | New program | Behavior | Before | Now |
 | --- | --- | ---: | ---: |
 | dosing | Increase pump rate with a square root and sample pressure | 116 | 16 |
@@ -41,12 +43,13 @@ Iteration 32 rebuilds threshold ladders as a binary search and reads selects thr
 | 30 | Repeat with stricter halt validation | 890 | 59 | 0 |
 | 31 | Follow the source for NaN readings and keep consecutive pauses | 897 | 59 | -7 |
 | 32 | Bisect threshold ladders and read selects through indirect registers | 896 | 59 | 1 |
+| 33 | Read evenly spaced ladders from a packed table | 896 | 59 | 0 |
 
 The four curves entered the arena before iteration 8. Both the original compiler and the compiler after iteration 7 emitted 414 lines for them.
 
 ### Repository examples
 
-`bun run arena --examples` measures ten programs separately. Their baseline in `baseline-examples.json` was recorded after iteration 15. Four examples shrank and none grew. Iteration 31 then added 4 lines to `rooms`, whose hysteresis has to keep its state when the temperature is NaN. Iteration 32 took one line off `library` by bisecting its color ladder. The check caps the total at 191 lines, down from 206 (7.28%). Iteration numbers here and above follow the entire experiment. The CLI numbers snapshots independently for each suite.
+`bun run arena --examples` measures ten programs separately. Their baseline in `baseline-examples.json` was recorded after iteration 15. Four examples shrank and none grew. Iteration 31 then added 4 lines to `rooms`, whose hysteresis has to keep its state when the temperature is NaN. Iteration 32 took one line off `library` by bisecting its color ladder. Iteration 33 took two more off by reading that ladder from a packed table with `lerp`, `sll` and `ext`. The check caps the total at 189 lines, down from 206 (8.25%). Iteration numbers here and above follow the entire experiment. The CLI numbers snapshots independently for each suite.
 
 | Iteration | Change | Lines | Saved |
 | ---: | --- | ---: | ---: |
@@ -62,6 +65,7 @@ The four curves entered the arena before iteration 8. Both the original compiler
 | 29 | Repeat with stricter halt validation | 188 | 0 |
 | 31 | Follow the source for NaN readings and keep consecutive pauses | 192 | -4 |
 | 32 | Bisect threshold ladders | 191 | 1 |
+| 33 | Read evenly spaced ladders from a packed table | 189 | 2 |
 
 ### Running another iteration
 

@@ -111,12 +111,17 @@ const attempt = (build: () => Generated): Generated | undefined => {
 
 export const generate = (func: Func, optimize = true, preserveYieldOrder = false, inOrder = false): Generated => {
   const select = (features: Features) => selectInstructions(func, optimize, features);
-  const full = select({ ladders: optimize, tables: optimize });
+  const full = select({ ladders: optimize, tables: optimize, lookups: optimize });
   if (!full.applied.ladders && !full.applied.tables) {
     return emit(full.mfunc, optimize, preserveYieldOrder, inOrder);
   }
-  let best = emit(select({ ladders: false, tables: false }).mfunc, optimize, preserveYieldOrder, inOrder);
-  const partial: Features[] = full.applied.ladders && full.applied.tables ? [{ ladders: true, tables: false }, { ladders: false, tables: true }] : [];
+  let best = emit(select({ ladders: false, tables: false, lookups: false }).mfunc, optimize, preserveYieldOrder, inOrder);
+  const { ladders, tables, lookups } = full.applied;
+  const partial: Features[] = [
+    ...(ladders && tables ? [{ ladders: true, tables: false, lookups: false }, { ladders: false, tables: true, lookups: false }] : []),
+    ...(lookups ? [{ ladders: true, tables, lookups: false }] : []),
+    ...(lookups && tables ? [{ ladders: true, tables: false, lookups: true }] : []),
+  ];
   const candidates = [...partial.map((features) => () => emit(select(features).mfunc, optimize, preserveYieldOrder, inOrder)), () => emit(full.mfunc, optimize, preserveYieldOrder, inOrder)];
   for (const build of candidates) {
     const candidate = attempt(build);

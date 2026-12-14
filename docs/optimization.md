@@ -77,12 +77,30 @@ xor r2 r2 r3
 
 All tests point toward the step that a NaN reading selects in the source, so NaN ends up in the same step. Inclusive and exclusive bounds are unified by moving a literal to the neighboring double. Ladders with one or two thresholds go through the same search. A ladder is only rebuilt when the new form has fewer instructions.
 
+### Packed tables
+
+A ladder whose thresholds share a common step and whose values are small non-negative integers is a table lookup. The backend packs one value per step into a constant and reads it with `ext`. `color.level` goes from five instructions to three:
+
+```
+lerp r0 1.9999999999999998 6 r0
+sll r0 r0 2
+ext r0 35992642 r0 3
+```
+
+`lerp` scales the reading and clamps it in one instruction, so every finite or infinite reading lands on a cell from 1 to 6. `sll` truncates the position, multiplies it by the field stride and turns NaN into 0. Cell 0 therefore belongs to NaN alone and holds the value the source ladder returns for NaN. `ext` reads the field.
+
+The table only replaces the ladder when it is exact for every double. The position is a non-decreasing function of the reading, so it is enough to check both neighbours of every threshold: the largest double below the threshold must land below the cell boundary and the threshold itself on or above it. The compiler evaluates the candidate instructions with the game's arithmetic for these doubles and searches a few neighbouring constants for an interpolation that passes. `1.9999999999999998` instead of `2` is such a constant: with `2`, the double just below `0.25` would round up into the next cell.
+
+When no interpolation is exact, or the thresholds lie outside 0 to 1, the position comes from `mul` and `clamp`, with a `sub` in front when the thresholds do not start at a multiple of the step. The clamp starts at cell 1 when NaN needs its own cell. An inclusive bound is treated as the next double, which rarely lies on a grid, so such ladders usually keep their comparisons. Values wider than 8 bits, negative values and fractions keep them too.
+
+The cost does not grow with the number of steps, up to 53 bits of table. Comparisons of one reading that are combined with `or`, `and` and selects are step functions as well and go through the same rewrite. After the beam search the compiler also measures the program with every branch converted to a select, because a long ladder only pays off once all of its branches are gone.
+
 ### Table reads through indirect registers
 
 If a select on a flag that is 0 or 1 has a single use, the using instruction can read `rr<flag>` instead (`src/backend/indirect.ts`). The register allocator pins the value for a false flag to `r0` and the value for a true flag to `r1`, and both stay alive until the read. A constant alternative needs a register that already holds it:
 
 * The flag itself, if the constant is the value the flag has in that case. `if low { dial.Setting } else { 0 }` keeps `low` in `r0` and becomes `rr0`.
-* For writes to `On`, `Open`, `Lock` and `Activate`, any register whose value range provably stores the same bit and is never NaN. `lamp.On <- not on` can read a color in `r0` (always at least 1) and a threshold in `r1` (always below 1), which saves the `seqz`.
+* For writes to `On`, `Open`, `Lock` and `Activate`, any register whose value range provably stores the same bit and is never NaN. `lamp.On <- not on` can read a color in `r0` (always at least 1) and a threshold in `r1` (always below 1), which saves the `seqz`. The range of a packed table read is the smallest and largest field its position can reach.
 
 The `sp` swap leaves `r0` and `r1` alone when a table uses them. If two tables need different values in the same register at the same time, the allocator rejects the layout and the compiler keeps the selects.
 

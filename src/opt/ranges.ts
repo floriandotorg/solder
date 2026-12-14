@@ -143,10 +143,39 @@ const transfer = (op: string, args: Range[]): Range => {
   return TOP;
 };
 
-const defined = (inst: Inst, of: (o: Operand | undefined) => Range): Range => {
+type Op = Extract<Inst, { k: "op" }>;
+
+const MAX_TABLE_CELLS = 64;
+
+const tableRead = (inst: Op, defs: Map<number, Op>, of: (o: Operand | undefined) => Range): Range | undefined => {
+  const [source, start, length] = inst.args;
+  if (inst.op !== "ext" || source?.k !== "c" || start?.k !== "v" || length?.k !== "c") {
+    return undefined;
+  }
+  const shifted = defs.get(start.id);
+  const [cell, shift] = shifted?.op === "sll" ? shifted.args : [];
+  const scaled = cell !== undefined && shift?.k === "c";
+  const index = of(scaled ? cell : start);
+  if (unreached(index)) {
+    return UNREACHED;
+  }
+  const stride = scaled ? 2 ** shift.v : 1;
+  if (!hasNumbers(index) || index.lo < 0 || index.hi - index.lo >= MAX_TABLE_CELLS || (index.nan && !scaled)) {
+    return undefined;
+  }
+  const positions = [...(index.nan ? [0] : []), ...Array.from({ length: Math.trunc(index.hi) - Math.trunc(index.lo) + 1 }, (_, n) => (Math.trunc(index.lo) + n) * stride)];
+  try {
+    const fields = positions.map((position) => pureOps.ext?.eval([source.v, position, length.v]) ?? NaN);
+    return { lo: Math.min(...fields), hi: Math.max(...fields), nan: fields.some(Number.isNaN) };
+  } catch {
+    return undefined;
+  }
+};
+
+const defined = (inst: Inst, of: (o: Operand | undefined) => Range, defs: Map<number, Op>): Range => {
   switch (inst.k) {
     case "op":
-      return transfer(inst.op, inst.args.map(of));
+      return tableRead(inst, defs, of) ?? transfer(inst.op, inst.args.map(of));
     case "rand":
     case "devSet":
       return BOOLEAN;
@@ -158,6 +187,7 @@ const defined = (inst: Inst, of: (o: Operand | undefined) => Range): Range => {
 export const valueRanges = (func: Func): Map<number, Range> => {
   const ranges = new Map<number, Range>();
   const of = (o: Operand | undefined): Range => (o === undefined ? TOP : o.k === "c" ? constant(o.v) : (ranges.get(o.id) ?? UNREACHED));
+  const defs = new Map([...func.blocks.values()].flatMap((block) => block.insts.flatMap((inst): [number, Op][] => (inst.k === "op" ? [[inst.dst, inst]] : []))));
   for (let round = 0; ; ++round) {
     let changed = false;
     const update = (id: number, next: Range): void => {
@@ -175,7 +205,7 @@ export const valueRanges = (func: Func): Map<number, Range> => {
     for (const block of func.blocks.values()) {
       for (const inst of block.insts) {
         if ("dst" in inst) {
-          update(inst.dst, defined(inst, of));
+          update(inst.dst, defined(inst, of, defs));
         }
       }
       for (const edge of termEdges(block.term)) {
