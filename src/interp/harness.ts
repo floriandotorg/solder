@@ -36,7 +36,12 @@ const programConstants = (func: Func): number[] => {
 
 const pick = <T>(rng: Rng, items: T[]): T | undefined => items[Math.floor(rng() * items.length)];
 
-const randomValue = (rng: Rng, constants: number[]): number => {
+const SPECIAL_VALUES = [NaN, NaN, Infinity, -Infinity];
+
+const randomValue = (rng: Rng, constants: number[], special = false): number => {
+  if (special && rng() < 0.1) {
+    return pick(rng, SPECIAL_VALUES) ?? NaN;
+  }
   const r = rng();
   if (r < 0.45 && constants.length > 0) {
     const c = pick(rng, constants) ?? 0;
@@ -98,7 +103,7 @@ const buildWorlds = (devices: DeviceVal[]): Setup => {
   return { worlds: [a.world, b.world], inputs: { pairs: a.devices.map((d, n): [SimDevice, SimDevice] => [d, b.devices[n] ?? d]) } };
 };
 
-const randomizeInputs = (pairs: [SimDevice, SimDevice][], rng: Rng, constants: number[]): void => {
+const randomizeInputs = (pairs: [SimDevice, SimDevice][], rng: Rng, constants: number[], special = false): void => {
   for (const [a, b] of pairs) {
     const info = a.info;
     if (!info) {
@@ -115,7 +120,7 @@ const randomizeInputs = (pairs: [SimDevice, SimDevice][], rng: Rng, constants: n
       if (id === undefined) {
         continue;
       }
-      const v = randomValue(rng, constants);
+      const v = randomValue(rng, constants, special);
       a.values.set(id, v);
       b.values.set(id, v);
     }
@@ -124,12 +129,12 @@ const randomizeInputs = (pairs: [SimDevice, SimDevice][], rng: Rng, constants: n
 
 const sortingClasses = Object.values(game.enums.SortingClass ?? {});
 
-const randomizeControls = (pairs: Setup["inputs"]["pairs"], rng: Rng, constants: number[], hashes: number[]): void => {
+const randomizeControls = (pairs: Setup["inputs"]["pairs"], rng: Rng, constants: number[], hashes: number[], special = false): void => {
   for (const [a, b] of pairs) {
     for (const name of ["Open", "Setting"]) {
       const id = game.logicTypes[name];
       if (id !== undefined && ["StructureLogicSwitch", "StructureLogicDial"].includes(a.prefab) && a.info?.read.includes(name)) {
-        const value = name === "Open" ? Math.round(rng()) : randomValue(rng, constants);
+        const value = name === "Open" ? Math.round(rng()) : randomValue(rng, constants, special);
         a.values.set(id, value);
         b.values.set(id, value);
       }
@@ -168,7 +173,7 @@ const slotState = (world: World): string =>
 
 export type Divergence = { tick: number; expected: string; actual: string };
 
-export const differentialTest = (source: string, code: string, ticks: number, seed: number, arena: boolean | "cold" = false): Divergence | undefined => {
+export const differentialTest = (source: string, code: string, ticks: number, seed: number, arena: boolean | "cold" = false, special = false): Divergence | undefined => {
   const lowered = lowerProgram(parse(source));
   simplifyCfg(lowered.func);
   const rng = seededRng(seed);
@@ -199,11 +204,11 @@ export const differentialTest = (source: string, code: string, ticks: number, se
     }
   }
   for (let tick = 1; tick <= ticks; ++tick) {
-    randomizeInputs(setup.inputs.pairs, rng, constants);
+    randomizeInputs(setup.inputs.pairs, rng, constants, special);
     if (arena) {
-      randomizeControls(setup.inputs.pairs, rng, constants, hashes);
+      randomizeControls(setup.inputs.pairs, rng, constants, hashes, special);
       if (housingInput && setting !== undefined) {
-        const value = randomValue(rng, constants);
+        const value = randomValue(rng, constants, special);
         reference.housing.values.set(setting, value);
         target.housing.values.set(setting, value);
       }
@@ -217,7 +222,7 @@ export const differentialTest = (source: string, code: string, ticks: number, se
         return { tick, expected: `stack[${n}]=${reference.stack[n]}`, actual: `stack[${n}]=${target.stack[n]}` };
       }
     }
-    if (arena && (interpreter.error || machine.error)) {
+    if (arena && !special && (interpreter.error || machine.error)) {
       return { tick, expected: "successful execution", actual: interpreter.error ?? machine.error?.kind ?? "" };
     }
     const remaining = Number.isNaN(machine.sleepRemaining) ? undefined : machine.sleepRemaining;

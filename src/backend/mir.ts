@@ -2,7 +2,7 @@ export type MOperand = { k: "r"; id: number } | { k: "n"; v: number; text?: stri
 
 export type MInst = { op: string; ops: MOperand[]; def?: number };
 
-export type MTerm = { k: "jump"; target: number } | { k: "branch"; cond: string; ops: MOperand[]; then: number; else: number } | { k: "halt" };
+export type MTerm = { k: "jump"; target: number } | { k: "branch"; cond: string; ops: MOperand[]; then: number; else: number; invertible: boolean } | { k: "halt" };
 
 export type MBlock = { id: number; insts: MInst[]; term: MTerm };
 
@@ -16,6 +16,8 @@ export const instUsesRegs = (inst: MInst): number[] => inst.ops.flatMap((o, n) =
 export const termUsesRegs = (term: MTerm): number[] => (term.k === "branch" ? term.ops.flatMap((o) => (o.k === "r" ? [o.id] : [])) : []);
 
 export const mSuccessors = (term: MTerm): number[] => (term.k === "jump" ? [term.target] : term.k === "branch" ? [term.then, term.else] : []);
+
+export const NAN_SENSITIVE = new Set(["lt", "ge", "gt", "le", "ltz", "gez", "gtz", "lez"]);
 
 export const INVERSE: Record<string, string> = {
   lt: "ge",

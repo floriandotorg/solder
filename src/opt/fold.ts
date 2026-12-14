@@ -1,6 +1,7 @@
 import { pureOps } from "../ic10/semantics";
 import { konst, termEdges, useCounts, vref, type Block, type Func, type Inst, type Operand } from "../ir/ir";
 import { localStackAccess } from "./memory";
+import { nanFreeOperand, nanFreeVars } from "./ranges";
 import { substitute } from "./util";
 
 export const BOOL_OPS = new Set(Object.entries(pureOps).filter(([, op]) => op.boolResult).map(([name]) => name));
@@ -245,7 +246,12 @@ const INVERTED: Record<string, string> = { slt: "sge", sge: "slt", sgt: "sle", s
 
 type Rewrite = { replace: Operand } | { inst: Inst } | { insts: Inst[] } | undefined;
 
-type FoldContext = { uses: Map<number, number>; bools: Set<number>; sets: Map<number, Set<number> | null>; defs: Map<number, Extract<Inst, { k: "op" }>>; fresh: () => number };
+type FoldContext = { uses: Map<number, number>; bools: Set<number>; sets: Map<number, Set<number> | null>; defs: Map<number, Extract<Inst, { k: "op" }>>; fresh: () => number; nanFree: () => Set<number> };
+
+const ORDERED = new Set(["slt", "sge", "sgt", "sle", "sltz", "sgez", "sgtz", "slez"]);
+
+const hasExactInverse = (def: Extract<Inst, { k: "op" }>, nanFree: () => Set<number>): boolean =>
+  !ORDERED.has(def.op) || def.args.every((o) => nanFreeOperand(o, nanFree()));
 
 const distributeOverSelect = (inst: Extract<Inst, { k: "op" }>, ctx: FoldContext): Rewrite => {
   const pure = pureOps[inst.op];
@@ -438,7 +444,7 @@ const simplifyOp = (inst: Extract<Inst, { k: "op" }>, ctx: FoldContext): Rewrite
   if (inst.op === "select" && a?.k === "v" && isConst(b, 0) && c && isBool(c)) {
     const def = ctx.defs.get(a.id);
     const inverse = def ? INVERTED[def.op] : undefined;
-    if (def && inverse && (ctx.uses.get(a.id) === 1 || def.op === "seq" || def.op === "sne")) {
+    if (def && inverse && (ctx.uses.get(a.id) === 1 || def.op === "seq" || def.op === "sne") && hasExactInverse(def, ctx.nanFree)) {
       const negated = ctx.fresh();
       return { insts: [{ k: "op", op: inverse, dst: negated, args: def.args }, { k: "op", op: "and", dst: inst.dst, args: [{ k: "v", id: negated }, c] }] };
     }
@@ -636,7 +642,8 @@ export const foldConstants = (func: Func, preserveIdentities = false): boolean =
     const hasFloor = [...func.blocks.values()].some((block) => block.insts.some((i) => i.k === "op" && i.op === "floor"));
     const sets = valueSets(func, hasFloor ? 32 : 12);
     const uses = useCounts(func);
-    const ctx: FoldContext = { uses, bools, sets, defs, fresh: () => func.newVar() };
+    let nanFree: Set<number> | undefined;
+    const ctx: FoldContext = { uses, bools, sets, defs, fresh: () => func.newVar(), nanFree: () => (nanFree ??= nanFreeVars(func)) };
     for (const block of func.blocks.values()) {
       for (const inst of block.insts) {
         if (inst.k === "op") {
@@ -685,49 +692,12 @@ export const foldConstants = (func: Func, preserveIdentities = false): boolean =
   return changed;
 };
 
-const nonnegativeInputs = (func: Func, args: Operand[]): boolean => {
-  const sources = new Map<number, Operand[]>();
-  for (const block of func.blocks.values()) {
-    for (const inst of block.insts) {
-      if (inst.k !== "op") {
-        continue;
-      }
-      if (BOOL_OPS.has(inst.op)) {
-        sources.set(inst.dst, []);
-      } else if (inst.op === "select") {
-        sources.set(inst.dst, inst.args.slice(1));
-      } else if (["add", "min", "max", "move"].includes(inst.op)) {
-        sources.set(inst.dst, inst.args);
-      }
-    }
-    for (const edge of termEdges(block.term)) {
-      func.block(edge.block).params.forEach((p, n) => {
-        const input = edge.args[n];
-        if (input) {
-          sources.set(p, [...(sources.get(p) ?? []), input]);
-        }
-      });
-    }
-  }
-  const seen = new Set<number>();
-  const check = (o: Operand): boolean => {
-    if (o.k === "c") {
-      return o.v >= 0;
-    }
-    if (seen.has(o.id)) {
-      return true;
-    }
-    seen.add(o.id);
-    return sources.get(o.id)?.every(check) ?? false;
-  };
-  return args.every(check);
-};
-
 export const shareInvertedSelects = (func: Func): boolean => {
   if (![...func.blocks.values()].some((b) => b.insts.some((i) => i.k === "op" && i.op === "seqz"))) {
     return false;
   }
   const uses = useCounts(func);
+  let nanFree: Set<number> | undefined;
   for (const block of func.blocks.values()) {
     for (const inst of block.insts) {
       if (inst.k !== "op" || inst.op !== "seqz" || inst.args[0]?.k !== "v") {
@@ -741,7 +711,7 @@ export const shareInvertedSelects = (func: Func): boolean => {
       const inverse = INVERTED[test.op];
       const selects = block.insts.filter((i) => i.k === "op" && i.op === "select" && sameOperand(i.args[0], flag));
       if (!inverse || !selects.length || selects.length + 1 !== uses.get(flag.id)
-        || (BOUND_SHAPES[test.op] && !nonnegativeInputs(func, test.args))) {
+        || !hasExactInverse(test, () => (nanFree ??= nanFreeVars(func)))) {
         continue;
       }
       test.op = inverse;

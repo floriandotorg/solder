@@ -4,7 +4,7 @@ export const END = -1;
 
 export type Target = { label: number; yieldFirst: boolean };
 
-export type LInst = { op: string; ops: MOperand[]; target?: Target; labels: number[] };
+export type LInst = { op: string; ops: MOperand[]; target?: Target; labels: number[]; invertible?: boolean };
 
 const REGISTER_NAMES = (index: number): string => (index === 16 ? "sp" : index === 17 ? "ra" : `r${index}`);
 
@@ -17,6 +17,9 @@ export const formatNumber = (v: number): string => {
   }
   if (v === -Infinity) {
     return "ninf";
+  }
+  if (Object.is(v, -0)) {
+    return "-0";
   }
   if (Number.isInteger(v) && Math.abs(v) >= 1e15) {
     return BigInt(v).toString();
@@ -65,13 +68,14 @@ export const linearize = (func: MFunc, order: number[]): LInst[] => {
         push({ op: "j", ops: [], target: { label: term.target, yieldFirst: false } });
       }
     } else if (term.k === "branch") {
-      const inverse = INVERSE[term.cond];
+      const { invertible } = term;
+      const inverse = invertible ? INVERSE[term.cond] : undefined;
       if (term.else === next) {
-        push({ op: `b${term.cond}`, ops: term.ops, target: { label: term.then, yieldFirst: false } });
+        push({ op: `b${term.cond}`, ops: term.ops, target: { label: term.then, yieldFirst: false }, invertible });
       } else if (term.then === next && inverse) {
-        push({ op: `b${inverse}`, ops: term.ops, target: { label: term.else, yieldFirst: false } });
+        push({ op: `b${inverse}`, ops: term.ops, target: { label: term.else, yieldFirst: false }, invertible });
       } else {
-        push({ op: `b${term.cond}`, ops: term.ops, target: { label: term.then, yieldFirst: false } });
+        push({ op: `b${term.cond}`, ops: term.ops, target: { label: term.then, yieldFirst: false }, invertible });
         if (term.else !== next) {
           push({ op: "j", ops: [], target: { label: term.else, yieldFirst: false } });
         }
@@ -157,7 +161,8 @@ const step = (code: LInst[]): boolean => {
     if (destination && destination.op === "j" && destination.target && destination !== inst) {
       const next = destination.target;
       const yieldFirst = inst.target.yieldFirst || next.yieldFirst;
-      if (!yieldFirst || resolveLine(code, positions, next.label) >= 1) {
+      const pausesTwice = inst.target.yieldFirst && next.yieldFirst;
+      if (!pausesTwice && (!yieldFirst || resolveLine(code, positions, next.label) >= 1)) {
         if (next.label !== inst.target.label || next.yieldFirst !== inst.target.yieldFirst) {
           inst.target = { label: next.label, yieldFirst };
           return true;
@@ -184,7 +189,7 @@ const step = (code: LInst[]): boolean => {
   for (let n = 0; n + 2 < code.length; ++n) {
     const branch = code[n];
     const jump = code[n + 1];
-    const inverse = branch ? INVERSE[branch.op.slice(1)] : undefined;
+    const inverse = branch?.invertible ? INVERSE[branch.op.slice(1)] : undefined;
     if (!branch?.target || !jump?.target || jump.op !== "j" || !branch.op.startsWith("b") || !inverse || jump.labels.some((l) => refs.has(l))) {
       continue;
     }

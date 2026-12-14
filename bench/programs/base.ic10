@@ -8,7 +8,8 @@ l r4 d1 Ratio
 lb r3 HASH("StructureSolarPanel") Charge Sum
 clamp sp sp 0.25 0.95
 slt sp r4 sp
-sle r6 r3 50
+sgt r3 r3 50
+seqz r6 r3
 seq r3 r5 1
 sb HASH("StructureActiveVent") On r3
 sbn HASH("StructureDigitalValve") HASH("Scrubber") On r1

@@ -84,7 +84,7 @@ test("plain compilation preserves the unrolled machine code", () => {
 test("repeated forward branches stay local to each loop iteration", () => {
   const source = workload("atmosphere");
   const { code, lines } = compile(source, { search: { maxDepth: 0 } });
-  expect(lines).toBeLessThanOrEqual(16);
+  expect(lines).toBeLessThanOrEqual(18);
   expect(differentialTest(source, code, 600, 1234, true)).toBeUndefined();
 });
 
@@ -444,7 +444,15 @@ test("the next tick reuses the computed predicate of a three-state controller", 
 });
 
 test("mixed strict and inclusive bounds select a threshold before comparison", () => {
-  const source = readFileSync("bench/programs/generator.solder", "utf8");
+  const source = `device battery: Battery at d0
+    device generator: SolidFuelGenerator at d1
+    fn main(running: bool = false) {
+      let ratio = battery.Ratio
+      let next = ratio < 0.2 or (running and ratio <= 0.9)
+      generator.On <- next
+      yield
+      main(next)
+    }`;
   const { code, lines } = compile(source);
   expect(differentialTest(source, code, 1200, 351, true)).toBeUndefined();
   const battery = makeDevice("StructureBattery");
@@ -458,6 +466,22 @@ test("mixed strict and inclusive bounds select a threshold before comparison", (
     expect(generator.values.get(game.logicTypes.On ?? -1)).toBe(on);
   }
   expect(lines).toBeLessThanOrEqual(6);
+});
+
+test("a NaN reading keeps the generator in its current state", () => {
+  const source = readFileSync("bench/programs/generator.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(differentialTest(source, code, 1200, 351, true, true)).toBeUndefined();
+  const battery = makeDevice("StructureBattery");
+  const generator = makeDevice("StructureSolidFuelGenerator");
+  const machine = new Ic10Machine(code, new World([battery, generator], [], makeDevice("StructureCircuitHousing")));
+  for (const [ratio, on] of [[0.1, 1], [NaN, 1], [0.5, 1], [0.95, 0], [NaN, 0], [0.5, 0]] as const) {
+    battery.values.set(game.logicTypes.Ratio ?? -1, ratio);
+    machine.tick();
+    expect(machine.error).toBeUndefined();
+    expect(generator.values.get(game.logicTypes.On ?? -1)).toBe(on);
+  }
+  expect(lines).toBeLessThanOrEqual(8);
 });
 
 test("a select can discard a masked value in its fallback expression", () => {

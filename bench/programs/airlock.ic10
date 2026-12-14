@@ -3,18 +3,20 @@ s d1 Open 0
 s d2 Mode 1
 s d2 On 1
 l r0 d3 Pressure
-bge r0 1 -4
+blt r0 1 7
+j -4
 s d2 On 0
 s d1 Open 1
 l r0 d4 Open
-beqz r0 -8
+beqz r0 -9
 s d1 Open 0
 s d2 Mode 0
 s d2 On 1
 l r0 d3 Pressure
-ble r0 95 -13
+bgt r0 95 17
+j -14
 s d2 On 0
 s d0 Open 1
 l r0 d4 Open
 beqz r0 0
-j -17
+j -19

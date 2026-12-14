@@ -40,5 +40,5 @@ j 2
 l r0 d0 Pressure
 blt r0 100 0
 get r0 db 3
-bgez r0 -39
-j 0
+bltz r0 0
+j -39

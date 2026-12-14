@@ -4,7 +4,9 @@ Run `bun run arena` from the repository root. Add `--show` to print the generate
 
 ## Version 7
 
-The default arena measures 66 programs. Each source hash and its line count from compiler `c012786` are pinned in `baseline-v7.json`. Every baseline program fits on a chip. The original 62 fell from 905 to 890 lines. Four additional programs in `curves/` fell from 414 to 59. In total 14 programs shrank, none grew, and 370 of 1,319 lines were saved (28.05%). The size checks cap the original 62 at 890 and the full set at 949.
+The default arena measures 66 programs. Each source hash and its line count from compiler `c012786` are pinned in `baseline-v7.json`. Every baseline program fits on a chip. The original 62 fell from 905 to 890 lines. Four additional programs in `curves/` fell from 414 to 59. In total 14 programs shrank, none grew, and 370 of 1,319 lines were saved (28.05%).
+
+Iteration 31 fixed behavior instead of size. An ordered comparison such as `x > 5` is no longer replaced by an inverted one when an operand can be NaN, because both `x > 5` and `x <= 5` are false for NaN. Two pauses in a row are no longer merged into one. Five programs grew by 7 lines in total: airlock and generator by 2 each, atmosphere, base and alarm by 1 each. The original 62 are now at 897 lines and the full set at 956 (363 lines saved, 27.52%). The size checks use these two numbers as caps.
 
 | New program | Behavior | Before | Now |
 | --- | --- | ---: | ---: |
@@ -35,12 +37,13 @@ The default arena measures 66 programs. Each source hash and its line count from
 | 26 | Recheck after simplifying state transitions | 891 | 59 | 0 |
 | 28 | Check a pressure range with a clamp and equality | 890 | 59 | 1 |
 | 30 | Repeat with stricter halt validation | 890 | 59 | 0 |
+| 31 | Follow the source for NaN readings and keep consecutive pauses | 897 | 59 | -7 |
 
 The four curves entered the arena before iteration 8. Both the original compiler and the compiler after iteration 7 emitted 414 lines for them.
 
 ### Repository examples
 
-`bun run arena --examples` measures ten programs separately. Their baseline in `baseline-examples.json` was recorded after iteration 15. Four examples shrank and none grew. The check caps the total at 188 lines, down from 206 (8.74%). Iteration numbers here and above follow the entire experiment. The CLI numbers snapshots independently for each suite.
+`bun run arena --examples` measures ten programs separately. Their baseline in `baseline-examples.json` was recorded after iteration 15. Four examples shrank and none grew. Iteration 31 then added 4 lines to `rooms`, whose hysteresis has to keep its state when the temperature is NaN. The check caps the total at 192 lines, down from 206 (6.80%). Iteration numbers here and above follow the entire experiment. The CLI numbers snapshots independently for each suite.
 
 | Iteration | Change | Lines | Saved |
 | ---: | --- | ---: | ---: |
@@ -54,6 +57,7 @@ The four curves entered the arena before iteration 8. Both the original compiler
 | 25 | Hoist a shared increment out of both branches | 190 | 1 |
 | 27 | Check pressure ranges with clamp and equality | 188 | 2 |
 | 29 | Repeat with stricter halt validation | 188 | 0 |
+| 31 | Follow the source for NaN readings and keep consecutive pauses | 192 | -4 |
 
 ### Running another iteration
 
@@ -63,7 +67,7 @@ Add `--sweep` to try two more beam searches after measuring the default compiler
 
 ### Validation
 
-Each program runs from a cold start and four randomized states. The simulator and the unoptimized interpreter receive the same inputs for 600 ticks per run, or 1,100 for stress and profile programs. Together the two suites check 253,000 ticks. Inputs include devices addressed by reference ID, housing controls, slot occupancy and sorter classes. The arena checks ordered device changes, device and slot state, stack contents, remaining sleep time, errors, halting and the instruction budget.
+Each program runs from a cold start and four randomized states. The simulator and the unoptimized interpreter receive the same inputs for 600 ticks per run, or 1,100 for stress and profile programs. Two further runs per program mix NaN and infinite readings into the inputs and compare states, errors and halting. Together the two suites check 354,200 ticks. Inputs include devices addressed by reference ID, housing controls, slot occupancy and sorter classes. The arena checks ordered device changes, device and slot state, stack contents, remaining sleep time, errors, halting and the instruction budget.
 
 As a separate check, the first push, stack write or device write in each improved program was changed to write 876543. The simulator detected all 18 mutations with seed 19847 within 45 ticks. These checks cover the sampled executions. They cannot prove equivalence for every possible input.
 

@@ -27,7 +27,8 @@ All rules below come from the decompiled game code (`Assets.Scripts.Objects.Elec
 1. **Lowering** (`src/lower`). All calls are expanded. Tail calls become jumps with block parameters (SSA). A function call with the same continuation is generated only once, so the states of a state machine share their code. Type checking against the game data happens here. Constants are evaluated at compile time, including function calls, branches and matches.
 2. **IR optimization** (`src/opt`, to a fixed point):
    * CFG simplification: unreachable blocks, block merging, parameters with a unique value, jump threading.
-   * Constant folding with exact game semantics and algebraic rules, boolean simplifications (`select(c, 1, 0)` → `c`, `select(c, 0, x)` → `and(¬c, x)` with free inversion of comparisons), distribution of operations over `select` with constants.
+   * Constant folding with exact game semantics and algebraic rules, boolean simplifications (`select(c, 1, 0)` → `c`, `select(c, 0, x)` → `and(¬c, x)` when the comparison has an exact inverse), distribution of operations over `select` with constants.
+   * Range analysis (`src/opt/ranges.ts`): an interval and a NaN flag per value, with widening. An equality test always has an exact inverse. `a < b` and `a >= b` are both false when an operand is NaN, so an ordered comparison is inverted only when the analysis proves that no operand can be NaN. Device and memory reads can be NaN. Arithmetic can produce it too, for example `0 / 0` or `inf - inf`.
    * Hysteresis as `select`: `x or (b and y)` with a bool `b` becomes `select(b, y, x)` when `x` implies `y` (comparisons of the same value against constants, e.g. `r < 0.4` implies `r <= 0.9`), and dually `x and (b or y)` becomes `select(b, x, y)` when `y` implies `x`. Saves one line per hysteresis.
    * Value set analysis (finite sets of up to 12 elements, or 32 when folding floor division, with widening) for enums, bools and counters.
    * CSE over the dominator tree, also for device reads, with kill rules for writes and `yield`.
@@ -41,10 +42,10 @@ All rules below come from the decompiled game code (`Assets.Scripts.Objects.Elec
 3. **Measurement-driven search** (`src/search.ts`): beam search (width 6, patience 3, deterministic budget) over if-conversion, arm hoisting, distributing `yield` onto jump edges and store sinking (identical writes at the end of both branches become one write with a block parameter). Every variant is translated all the way to finished IC10 and ranked by lines, then characters. This also finds combinations that do not help on their own.
 4. **Enum encoding** (`src/compiler.ts`): the values of custom enums are unobservable. The compiler tries proposals from `match` tables (for example `Status` → LED color) and then hill-climbs over single changes and swaps. Built variants are cached.
 5. **Backend** (`src/backend`):
-   * Instruction selection with fused compare and branch (`slt` + `bnez` → `blt`).
+   * Instruction selection with fused compare and branch (`slt` + `bnez` → `blt`). The branch records whether it may be inverted. An ordered branch on a possibly NaN value is never inverted: the layout puts its false path next, or the branch is followed by a jump.
    * Register allocation with aggressive coalescing over all 18 registers, including `sp` and `ra`.
    * Layout by chain building in two variants, with halting chains at the end.
-   * Peephole to a fixed point: jump to the next line, jump chains, dead code, branch over jump, folding `yield` into negative jump targets, tail merging of identical instruction sequences.
+   * Peephole to a fixed point: jump to the next line, jump chains (two pauses in a row are never merged into one), dead code, branch over jump for invertible branches, folding `yield` into negative jump targets, tail merging of identical instruction sequences.
    * `sp` trick: a register initialized with 0 is swapped with `sp` globally and the initialization disappears.
    * Short forms for comparisons with zero (`sgt r0 r1 0` → `sgtz r0 r1`).
 
@@ -66,19 +67,19 @@ See the [assembly size arena](../bench/README.md) for the 66 programs, ten examp
 
 * **Emulator** (`src/ic10`): parsing and execution as in the game, including the preprocessor (`HASH`, `STR`, `$hex`, `%bin`), error states, sleep semantics and type-directed operand resolution. Devices check read and write permissions against the game data.
 * **Reference semantics** (`src/interp/ir-interp.ts`): an interpreter for the unoptimized IR.
-* **Differential fuzzing** (`src/interp/harness.ts`): both worlds get identical random inputs every tick. Values are deliberately scattered around the program's constants (`c - 1`, `c - 0.001`, `c`, `c + 0.001`, ...) so that edge cases are hit. The complete device state is compared after every tick. Mutation tests show that every changed line in the thermostat is detected.
+* **Differential fuzzing** (`src/interp/harness.ts`): both worlds get identical random inputs every tick. Values are deliberately scattered around the program's constants (`c - 1`, `c - 0.001`, `c`, `c + 0.001`, ...) so that edge cases are hit. The complete device state is compared after every tick. Mutation tests show that every changed line in the thermostat is detected. An optional mode mixes NaN and infinite readings into the inputs. `tests/fidelity.test.ts` runs it against the examples and benchmarks with the default compiler, the draft settings of the editor and `--O0`.
 * **Pass bisection** (`tools/bisect.ts`): runs the passes one at a time and reports the first one that changes the semantics. This found three real bugs: value sets that did not converge, `null ?? new Set()` turning ⊤ into an empty set, and jump threading through blocks whose parameters are used further down.
 * **Proof script** (`tools/prove.ts`): exhaustive search for forms with at most one instruction for sub-functions.
 
 ## Results
 
-`bun bench/run.ts` compiles every program, fuzzes it against the source semantics and compares it with a hand-optimized reference in `bench/reference`, which is also verified against the source semantics.
+`bun bench/run.ts` compiles every program, fuzzes it against the source semantics and compares it with a hand-optimized reference in `bench/reference`, which is also verified against the source semantics for finite readings.
 
 | Program | first version | now | hand reference | lower bound |
 |---|---:|---:|---:|---|
-| airlock | 20 | 20 | 20 | 20, argument below |
+| airlock | 20 | 22 | 20 | 20 for finite readings, argument below |
 | blinker | 14 | 6 | 11 | |
-| generator | 9 | 6 | 7 | |
+| generator | 9 | 8 | 7 | |
 | greenhouse | 30 | 18 | 18 | |
 | growlight | 7 | 6 | 6 | 6, proven |
 | overheat | 5 | 5 | 5 | 5, proven |
@@ -88,7 +89,9 @@ See the [assembly size arena](../bench/README.md) for the 66 programs, ten examp
 | tankdisplay | 12 | 9 | 9 | |
 | thermostat | 23 | 15 | 16 | |
 | vents | 5 | 5 | 5 | 5, proven |
-| base | | 34 | | |
+| base | | 35 | | |
+
+The compiled airlock and generator are longer than their hand references because they also follow the source when a reading is NaN. `wait chamber.Pressure < 1` has to keep waiting on NaN, and the generator has to keep its state. Both references invert a comparison instead (`bge` for "not below", `sle` for "not above") and behave differently in that case.
 
 ### Lower bounds
 
@@ -97,7 +100,7 @@ An IC10 instruction makes at most one device access. Every distinct read and wri
 * **vents**: read (1), write (1), loop (2). The value for `sb` must be 0 or 1, or clamp to ≥ 1, and `l` returns the pressure, so one arithmetic instruction is needed (1). Total 5.
 * **overheat**, **pump**, **solar**: the same calculation. pump needs two arithmetic instructions: `tools/prove.ts` shows that no single instruction (not even `clamp` or `lerp` with any constants from the program) computes `clamp(10 * x, 0, 100)`. solar needs `sub`.
 * **growlight**: write (1), loop (2); the counter `(t + 1) % 1200` needs at least 2 instructions according to `tools/prove.ts`, and the condition `t < 600` needs 1. Total 6.
-* **airlock**: 11 writes, 4 reads, 4 wait jumps (each a single conditional negative jump) and the jump back to the start. Total 20.
+* **airlock**: 11 writes, 4 reads, 4 wait jumps (each a single conditional negative jump) and the jump back to the start. Total 20 if no reading is ever NaN. The two pressure waits compare with `<` and `>`. No IC10 branch is taken exactly when such a comparison is false, so each of them needs a branch and a jump. The compiler emits 22 lines.
 
 ### Signed states
 

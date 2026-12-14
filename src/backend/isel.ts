@@ -1,8 +1,9 @@
 import { pureOps } from "../ic10/semantics";
 import { konst, operandKey, useCounts, vref, type DeviceRef, type Edge, type Func, type Inst, type Operand } from "../ir/ir";
 import { comparisonBound } from "../opt/fold";
+import { nanFreeVars } from "../opt/ranges";
 import { game } from "../game";
-import { num, reg, type MFunc, type MInst, type MOperand, type MTerm } from "./mir";
+import { NAN_SENSITIVE, num, reg, type MFunc, type MInst, type MOperand, type MTerm } from "./mir";
 
 const COMPARE_TO_BRANCH: Record<string, string> = {
   slt: "lt",
@@ -245,6 +246,7 @@ const selectThresholds = (instructions: Inst[], uses: Map<number, number>): Inst
 
 export const selectInstructions = (func: Func, optimize = true): MFunc => {
   const uses = useCounts(func);
+  const nanFree = nanFreeVars(func);
   let nextReg = Math.max(0, ...[...func.blocks.values()].flatMap((b) => [...b.params, ...b.insts.flatMap((i) => ("dst" in i ? [i.dst] : []))])) + 1;
   let nextBlock = Math.max(0, ...func.blocks.keys()) + 1;
   const fresh = (): number => {
@@ -282,7 +284,7 @@ export const selectInstructions = (func: Func, optimize = true): MFunc => {
       };
       const thenTarget = edgeTarget(t.then);
       const elseTarget = edgeTarget(t.else);
-      term = fuseBranch(t.cond, insts, uses, thenTarget, elseTarget);
+      term = fuseBranch(t.cond, insts, uses, nanFree, thenTarget, elseTarget);
     }
     mfunc.blocks.set(block.id, { id: block.id, insts, term });
   }
@@ -291,7 +293,7 @@ export const selectInstructions = (func: Func, optimize = true): MFunc => {
   return mfunc;
 };
 
-const fuseBranch = (cond: Operand, insts: MInst[], uses: Map<number, number>, then: number, otherwise: number): MTerm => {
+const fuseBranch = (cond: Operand, insts: MInst[], uses: Map<number, number>, nanFree: Set<number>, then: number, otherwise: number): MTerm => {
   if (cond.k === "c") {
     return { k: "jump", target: cond.v !== 0 ? then : otherwise };
   }
@@ -301,12 +303,14 @@ const fuseBranch = (cond: Operand, insts: MInst[], uses: Map<number, number>, th
     const branch = COMPARE_TO_BRANCH[def.op];
     if (branch) {
       insts.splice(index, 1);
-      return { k: "branch", cond: branch, ops: def.ops.slice(1), then, else: otherwise };
+      const ops = def.ops.slice(1);
+      const invertible = !NAN_SENSITIVE.has(branch) || ops.every((o) => (o.k === "r" ? nanFree.has(o.id) : o.k === "n" && !Number.isNaN(o.v)));
+      return { k: "branch", cond: branch, ops, then, else: otherwise, invertible };
     }
     if (def.op === "sdse") {
       insts.splice(index, 1);
-      return { k: "branch", cond: "dse", ops: def.ops.slice(1), then, else: otherwise };
+      return { k: "branch", cond: "dse", ops: def.ops.slice(1), then, else: otherwise, invertible: true };
     }
   }
-  return { k: "branch", cond: "nez", ops: [reg(cond.id)], then, else: otherwise };
+  return { k: "branch", cond: "nez", ops: [reg(cond.id)], then, else: otherwise, invertible: true };
 };

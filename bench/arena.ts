@@ -77,6 +77,12 @@ const validate = (path: string, source: string, code: string) => {
       throw new Error(`${path} seed ${seed} tick ${failure.tick}\nexpected ${failure.expected}\nactual ${failure.actual}\n${code}`);
     }
   }
+  for (const seed of [15485863, 32452843]) {
+    const failure = differentialTest(source, code, large ? 1100 : 600, seed, true, true);
+    if (failure) {
+      throw new Error(`${path} seed ${seed} with NaN and infinite readings, tick ${failure.tick}\nexpected ${failure.expected}\nactual ${failure.actual}\n${code}`);
+    }
+  }
   return { lines, overflow, profile, large };
 };
 const inputs = new Map<string, string>();
@@ -135,7 +141,7 @@ if (save) {
   writeFileSync(save, JSON.stringify(current, null, 2) + "\n", { flag: "wx" });
   console.log(`Validated snapshot saved to ${save}`);
 }
-const exceeded = version === 0 ? after > 188 : version === 7 ? original62.after > 890 || after > 949 : version >= 4
+const exceeded = version === 0 ? after > 192 : version === 7 ? original62.after > 897 || after > 956 : version >= 4
   ? existing.after > 608 || (version >= 5 && after * 20 > before) || (version >= 6 && prior.after > 739)
   : after * 10 > before * 7;
 if (record) {

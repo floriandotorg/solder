@@ -366,6 +366,7 @@ A device type declaration has the syntax `prefab <name> "<display>" [ = <hash> ]
 
 * `tests/machine.test.ts`: the emulator against known game semantics.
 * `tests/equivalence.test.ts`: every example and benchmark is compiled and fuzzed tick by tick against the IR interpreter (random sensor values, edge values around program constants).
+* `tests/fidelity.test.ts`: the same comparison with NaN and infinite readings mixed in, for the default compiler, the draft settings of the editor and `--O0`, plus regression tests for pauses and signed zero.
 * `tests/passes.test.ts`: every single optimization pass and search transformation is checked on its own against the reference semantics.
 * `tests/service.test.ts`: the editor's autocompletion, hover and error positions.
 * `tests/agent.test.ts`: the agent's tools, the stream parser, the agent loop with a scripted model, and that every example in the system prompt compiles.

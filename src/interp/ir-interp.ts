@@ -130,7 +130,10 @@ export class IrInterpreter {
       case "get": {
         const memory = w.memory(this.device(inst.dev));
         const address = this.int(inst.addr);
-        if (address < 0 || address >= memory.length) {
+        if (address < 0) {
+          throw new IcError("StackUnderFlow");
+        }
+        if (address >= memory.length) {
           throw new IcError("StackOverFlow");
         }
         this.values.set(inst.dst, memory[address] ?? 0);
@@ -151,7 +154,10 @@ export class IrInterpreter {
       case "put": {
         const memory = w.memory(this.device(inst.dev));
         const address = this.int(inst.addr);
-        if (address < 0 || address >= memory.length) {
+        if (address < 0) {
+          throw new IcError("StackUnderFlow");
+        }
+        if (address >= memory.length) {
           throw new IcError("StackOverFlow");
         }
         memory[address] = this.value(inst.value);
