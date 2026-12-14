@@ -1,6 +1,7 @@
 import { instUses, mapInstUses, mapTermUses, predecessors, sameOperand, termEdges, konst, vref, termUses, useCounts, type Block, type Edge, type Func, type Inst, type Operand } from "../ir/ir";
 import { dominators } from "./dominators";
 import { valueSets } from "./fold";
+import { substitute } from "./util";
 
 const definitions = (func: Func): Map<number, { block: Block; inst: Extract<Inst, { k: "op" }> }> => {
   const defs = new Map<number, { block: Block; inst: Extract<Inst, { k: "op" }> }>();
@@ -510,6 +511,57 @@ export const mergeSignedThresholds = (func: Func): boolean => {
     const next = emit("lerp", nonpositive, positive, state);
     block.term = { k: "jump", edge: { block: join, args: [next] } };
     return true;
+  }
+  return false;
+};
+
+export const reuseBranchConditions = (func: Func, bools: Set<number>): boolean => {
+  const preds = predecessors(func);
+  const edgeFacts = (from: number, to: number): Map<number, number> => {
+    const known = new Map<number, number>();
+    let block = from;
+    let child = to;
+    for (let n = 0; n < 64; ++n) {
+      const { term } = func.block(block);
+      if (term.k === "branch" && term.cond.k === "v" && bools.has(term.cond.id) && term.then.block !== term.else.block && !known.has(term.cond.id)) {
+        known.set(term.cond.id, Number(term.then.block === child));
+      }
+      const [above, ...others] = preds.get(block) ?? [];
+      if (above === undefined || others.length || block === func.entry) {
+        break;
+      }
+      child = block;
+      block = above;
+    }
+    return known;
+  };
+  for (const join of func.blocks.values()) {
+    if (!join.params.length || join.id === func.entry) {
+      continue;
+    }
+    const incoming = [...func.blocks.values()].flatMap((block) =>
+      termEdges(block.term).filter((edge) => edge.block === join.id).map((edge) => ({ edge, facts: edgeFacts(block.id, join.id) })));
+    for (const [index, param] of join.params.entries()) {
+      const values = incoming.map(({ edge }) => edge.args[index]);
+      if (incoming.length < 2 || values.some((v) => v?.k !== "c" || (v.v !== 0 && v.v !== 1)) || new Set(values.map((v) => v?.k === "c" && v.v)).size < 2) {
+        continue;
+      }
+      const local = new Set([...join.params, ...join.insts.flatMap((i) => ("dst" in i ? [i.dst] : []))]);
+      const condition = [...(incoming[0]?.facts.keys() ?? [])].find((id) =>
+        !local.has(id) && incoming.every(({ edge, facts }) => {
+          const arg = edge.args[index];
+          return arg?.k === "c" && facts.get(id) === arg.v;
+        }));
+      if (condition === undefined) {
+        continue;
+      }
+      join.params.splice(index, 1);
+      for (const { edge } of incoming) {
+        edge.args.splice(index, 1);
+      }
+      substitute(func, new Map([[param, vref(condition)]]));
+      return true;
+    }
   }
   return false;
 };

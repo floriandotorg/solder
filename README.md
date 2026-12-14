@@ -73,7 +73,7 @@ Paste the output into the IC editor exactly as it is: jump targets are absolute 
 
 CLI options: `--stats` (lines, characters, search statistics), `--effort <n>` (number of enum encodings to try, default 120; the search is deterministic), `--fast` (faster, narrower search), `--ir` (print the optimized IR), `--O0` (no optimization). The compiler warns when a program exceeds the game's limits (128 lines, 90 characters per line, 4096 characters in total).
 
-Run `bun run arena --history /tmp/solder-arena` before and after a compiler change to compare validated assembly line counts. Add `--examples` for the separate example suite or `--sweep` to try two more search widths. The [arena guide](bench/README.md) records the savings from each iteration.
+Run `bun run arena --history /tmp/solder-arena` before and after a compiler change to compare validated assembly line counts. Add `--examples` to measure the ten examples alone, `--v7` for the suite without them, or `--sweep` to try two more search widths. The [arena guide](bench/README.md) records the savings from each iteration.
 
 ## Language
 

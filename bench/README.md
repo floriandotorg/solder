@@ -2,13 +2,32 @@
 
 Run `bun run arena` from the repository root. Add `--show` to print the generated IC10. The arena uses the default compiler and counts the physical lines of each emitted program. The score is the sum of those counts, so a line saved has the same value in every program.
 
+## Version 8
+
+The default arena measures 76 programs: the 66 of version 7 and the ten repository examples. `baseline-v8.json` joins the two pinned baselines (1,319 lines for the 66 and 206 for the examples), so every source hash and starting count is unchanged. With the compiler of iteration 33 the suite totals 1,144 lines (955 + 189).
+
+Iterations 34 to 37 each remove one line. No program grew. The 66 are at 953 lines, the examples at 187 and the full set at 1,140 (385 of 1,525 lines saved, 25.25%). The size check caps the original 62 at 894, the 66 at 953 and the total at 1,140.
+
+| Iteration | Change | Program | Original 66 | Examples | Total |
+| ---: | --- | --- | ---: | ---: | ---: |
+| 34 | Write the branch condition when a store sunk below a branch would merge 1 and 0 | counter | 955 | 188 | 1,143 |
+| 35 | Form the clamp range check when its two comparisons sit in a longer conjunction | atmosphere | 954 | 188 | 1,142 |
+| 36 | Swap the arms of a select whose flag is an inverted value | base | 953 | 188 | 1,141 |
+| 37 | Try moving an operation shared by branches that are not siblings above them | features | 953 | 187 | 1,140 |
+
+Always moving shared operations up made `structs` six lines longer, so iteration 37 is a search step that is only kept when the measured result is shorter.
+
+### Floor
+
+An IC10 instruction makes at most one device access, and a program that pauses once per pass needs two lines for the pause and the jump back. Counting only the distinct device reads and writes in the 76 emitted programs plus those two lines gives 440 lines, before any arithmetic, comparison, counter or stack instruction. A total of 400 lines or less is therefore out of reach for this suite, and it would need an average of 5.26 lines per program when the smallest ones (`vents` and `overheat`, 5 lines each) are proven minimal in [the optimization notes](../docs/optimization.md).
+
 ## Version 7
 
-The default arena measures 66 programs. Each source hash and its line count from compiler `c012786` are pinned in `baseline-v7.json`. Every baseline program fits on a chip. The original 62 fell from 905 to 890 lines. Four additional programs in `curves/` fell from 414 to 59. In total 14 programs shrank, none grew, and 370 of 1,319 lines were saved (28.05%).
+Run `bun run arena --v7` for the previous suite. It measures 66 programs. Each source hash and its line count from compiler `c012786` are pinned in `baseline-v7.json`. Every baseline program fits on a chip. The original 62 fell from 905 to 890 lines. Four additional programs in `curves/` fell from 414 to 59. In total 14 programs shrank, none grew, and 370 of 1,319 lines were saved (28.05%).
 
 Iteration 31 fixed behavior instead of size. An ordered comparison such as `x > 5` is no longer replaced by an inverted one when an operand can be NaN, because both `x > 5` and `x <= 5` are false for NaN. Two pauses in a row are no longer merged into one. Five programs grew by 7 lines in total: airlock and generator by 2 each, atmosphere, base and alarm by 1 each. The original 62 were then at 897 lines and the full set at 956 (363 lines saved, 27.52%).
 
-Iteration 32 rebuilds threshold ladders as a binary search and reads selects through indirect registers. `base` shrank by one line and none grew. The original 62 are now at 896 lines and the full set at 955 (364 lines saved, 27.60%). The size checks use these two numbers as caps.
+Iteration 32 rebuilds threshold ladders as a binary search and reads selects through indirect registers. `base` shrank by one line and none grew. The original 62 are now at 896 lines and the full set at 955 (364 lines saved, 27.60%). The size checks used these two numbers as caps until version 8 lowered them to 894 and 953.
 
 Iteration 33 reads ladders with evenly spaced thresholds from a packed table. No arena program has such a ladder, so the totals stay the same.
 
@@ -49,7 +68,7 @@ The four curves entered the arena before iteration 8. Both the original compiler
 
 ### Repository examples
 
-`bun run arena --examples` measures ten programs separately. Their baseline in `baseline-examples.json` was recorded after iteration 15. Four examples shrank and none grew. Iteration 31 then added 4 lines to `rooms`, whose hysteresis has to keep its state when the temperature is NaN. Iteration 32 took one line off `library` by bisecting its color ladder. Iteration 33 took two more off by reading that ladder from a packed table with `lerp`, `sll` and `ext`. The check caps the total at 189 lines, down from 206 (8.25%). Iteration numbers here and above follow the entire experiment. The CLI numbers snapshots independently for each suite.
+`bun run arena --examples` measures ten programs separately. Their baseline in `baseline-examples.json` was recorded after iteration 15. Four examples shrank and none grew. Iteration 31 then added 4 lines to `rooms`, whose hysteresis has to keep its state when the temperature is NaN. Iteration 32 took one line off `library` by bisecting its color ladder. Iteration 33 took two more off by reading that ladder from a packed table with `lerp`, `sll` and `ext`. Iterations 34 and 37 took one line each off `counter` and `features`. The check caps the total at 187 lines, down from 206 (9.22%). Iteration numbers here and above follow the entire experiment. The CLI numbers snapshots independently for each suite.
 
 | Iteration | Change | Lines | Saved |
 | ---: | --- | ---: | ---: |
@@ -66,6 +85,8 @@ The four curves entered the arena before iteration 8. Both the original compiler
 | 31 | Follow the source for NaN readings and keep consecutive pauses | 192 | -4 |
 | 32 | Bisect threshold ladders | 191 | 1 |
 | 33 | Read evenly spaced ladders from a packed table | 189 | 2 |
+| 34 | Write the branch condition below a sunk store | 188 | 1 |
+| 37 | Try moving shared operations above non-sibling branches | 187 | 1 |
 
 ### Running another iteration
 

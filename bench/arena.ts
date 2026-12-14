@@ -10,7 +10,7 @@ const scores = z.record(z.string(), z.object({ hash: z.string(), lines: z.number
 const args = process.argv.slice(2);
 const record = args.includes("--record");
 const load = (path: string) => scores.parse(JSON.parse(readFileSync(path, "utf8")));
-const versions = ["--legacy", "--v2", "--v3", "--v4", "--v5", "--v6"];
+const versions = ["--legacy", "--v2", "--v3", "--v4", "--v5", "--v6", "--v7"];
 const version = args.includes("--examples") ? 0 : versions.findIndex((flag) => args.includes(flag)) + 1 || versions.length + 1;
 const suite = version ? `v${version}` : "examples";
 const baselinePath = version === 1 ? "bench/baseline.json" : `bench/baseline-${suite}.json`;
@@ -41,7 +41,7 @@ const save = rounds ? join(rounds, `${latest + 1}.json`) : option("--save");
 const start = version === 4 && !record ? load("bench/baseline-8a4b7ee.json") : undefined;
 const previous = compare ? load(compare) : start ?? (rounds ? baseline : undefined);
 const current: z.infer<typeof scores> = {};
-const directories = version === 0 ? ["examples"] : ["bench/arena", "bench/programs", "bench/controllers", "bench/workloads", "bench/sequences", "bench/stress", "bench/profiles", "bench/curves"].slice(0, version + 1);
+const directories = version === 0 ? ["examples"] : ["bench/arena", "bench/programs", "bench/controllers", "bench/workloads", "bench/sequences", "bench/stress", "bench/profiles", "bench/curves", "examples"].slice(0, version + 1);
 const programs = directories.flatMap((dir) =>
   readdirSync(dir).filter((file) => file.endsWith(".solder")).sort().map((file) => `${dir}/${file}`),
 );
@@ -55,6 +55,7 @@ const original = { before: 0, after: 0 };
 const stress = { before: 0, after: 0 };
 const profiles = { before: 0, after: 0 };
 const curves = { before: 0, after: 0 };
+const examples = { before: 0, after: 0 };
 const sequences = { before: 0, after: 0 };
 const report = (name: string, { before, after }: typeof original) => {
   const saved = before - after;
@@ -99,7 +100,7 @@ for (const path of programs) {
   current[path] = { hash, lines };
   const old = previous?.[path]?.lines ?? baseline?.[path]?.lines ?? lines;
   const historical = baseline?.[path]?.lines ?? lines;
-  const group = path.startsWith("bench/curves/") ? curves : profile ? profiles : large ? stress : path.startsWith("bench/sequences/") ? sequences : original;
+  const group = path.startsWith("examples/") ? examples : path.startsWith("bench/curves/") ? curves : profile ? profiles : large ? stress : path.startsWith("bench/sequences/") ? sequences : original;
   group.before += historical;
   group.after += lines;
   const name = path.replace(/^bench\//, "").slice(0, -7);
@@ -127,8 +128,13 @@ if (version >= 7) {
   report("Original 62", original62);
   report("Curves", curves);
 }
-const before = original62.before + curves.before;
-const after = original62.after + curves.after;
+const original66 = { before: original62.before + curves.before, after: original62.after + curves.after };
+if (version >= 8) {
+  report("Original 66", original66);
+  report("Examples", examples);
+}
+const before = original66.before + examples.before;
+const after = original66.after + examples.after;
 report("Total", { before, after });
 const total = (snapshot: z.infer<typeof scores>) => Object.values(snapshot).reduce((sum, item) => sum + item.lines, 0);
 if (start) {
@@ -141,7 +147,7 @@ if (save) {
   writeFileSync(save, JSON.stringify(current, null, 2) + "\n", { flag: "wx" });
   console.log(`Validated snapshot saved to ${save}`);
 }
-const exceeded = version === 0 ? after > 189 : version === 7 ? original62.after > 896 || after > 955 : version >= 4
+const exceeded = version === 0 ? after > 187 : version >= 7 ? original62.after > 894 || original66.after > 953 || after > 1140 : version >= 4
   ? existing.after > 608 || (version >= 5 && after * 20 > before) || (version >= 6 && prior.after > 739)
   : after * 10 > before * 7;
 if (record) {

@@ -1,0 +1,306 @@
+{
+  "bench/arena/atmosphere.solder": {
+    "hash": "7ac568b6aae1bbed91f0cbd6eabb85e9e431b4863543f0db7e2910edeb69dd01",
+    "lines": 13
+  },
+  "bench/arena/battery.solder": {
+    "hash": "7605b87b4738409636cb9732bde27aa1baf0d9280e152f8c6ee92a6fa27ccb58",
+    "lines": 11
+  },
+  "bench/arena/conveyors.solder": {
+    "hash": "ba2b0ec050264d2c13e82420c880e6982edd20754406b72f7fdb78b3136e237d",
+    "lines": 13
+  },
+  "bench/arena/dashboard.solder": {
+    "hash": "f4304752182327a9138c65dfa1c3761a5109538e8869c6a2cb4ca4462a21a59b",
+    "lines": 14
+  },
+  "bench/arena/history.solder": {
+    "hash": "cc3a152757fa002664107723005c0185724d092dbecd1cc6236cf5ffecab9f20",
+    "lines": 12
+  },
+  "bench/arena/irrigation.solder": {
+    "hash": "68a7cebc1b5d326a368416958ebda2f445643dfd099630f52be29eb58f647a02",
+    "lines": 15
+  },
+  "bench/programs/airlock.solder": {
+    "hash": "a2672163bc7ee38075e6999322361f1fb4869d9dde3c95c64628102999a40ef1",
+    "lines": 20
+  },
+  "bench/programs/base.solder": {
+    "hash": "cb50629b8441c414c0691ca044aeaa6c2723cf8e54c26d8d6f08b2bb854ae82f",
+    "lines": 34
+  },
+  "bench/programs/blinker.solder": {
+    "hash": "5a6638e11d25cccdd52378a4e069f8aefa59ab85be1bd648ad62f6e6634ece22",
+    "lines": 6
+  },
+  "bench/programs/generator.solder": {
+    "hash": "7ab16e2c3b1c7589fe887cea4725330c42e6cb725a502e545f8d628ac0dfef80",
+    "lines": 6
+  },
+  "bench/programs/greenhouse.solder": {
+    "hash": "b67721a527b250ff923112f8016b1cdf1043684cb7b064de2546eabb660674d9",
+    "lines": 18
+  },
+  "bench/programs/growlight.solder": {
+    "hash": "02daf6c4093fb26a6cdac789f028a21c5e574632b71fc5498ceda146f40723e1",
+    "lines": 6
+  },
+  "bench/programs/overheat.solder": {
+    "hash": "0f4c158e10778b5f6b3d6ee222e50c2ba263eb914472f99fa7ff5f09c56e3bc0",
+    "lines": 5
+  },
+  "bench/programs/pump.solder": {
+    "hash": "0f3a5a5e0fdf9b8f82f24c71c7cf7d16a1b60ef0955c7511f338c6fa64932520",
+    "lines": 6
+  },
+  "bench/programs/solar.solder": {
+    "hash": "754d6b9ddd7846355fbe3324481f971ce2e5c75b9a68bca9eebafedda2a6c090",
+    "lines": 7
+  },
+  "bench/programs/sorter.solder": {
+    "hash": "6e8bbe236a82545155e760c0e62898f1d09b7b977ba6c069dc35796f6f1f9e8b",
+    "lines": 7
+  },
+  "bench/programs/tankdisplay.solder": {
+    "hash": "280304da207d890a2917087606b7594f5d2ea5aa6b54a4515d994f25beb3eb47",
+    "lines": 9
+  },
+  "bench/programs/thermostat.solder": {
+    "hash": "58c11498abd155fccb660f83a0fc02bd21745ca90ae11e61d706756c8659dc6a",
+    "lines": 16
+  },
+  "bench/programs/vents.solder": {
+    "hash": "882bf8e8ea873881bbf0bea2d57f41896ee5a846299d5ed176bfcc43edfe824b",
+    "lines": 5
+  },
+  "bench/controllers/downsample.solder": {
+    "hash": "e7af111e3ad8f85c692c2a75e5cd149e132e1ae41846da07a1449994669c5ddb",
+    "lines": 21
+  },
+  "bench/controllers/levels.solder": {
+    "hash": "7374f93818eaa42ce7b9c97f5648a5843ccf86b841e846737bf322407139a90b",
+    "lines": 10
+  },
+  "bench/controllers/pressurelog.solder": {
+    "hash": "e8ed4c38a4537f8c5cfb1ef8b88ae4175f6897d75213d764ab090d696104ed01",
+    "lines": 12
+  },
+  "bench/controllers/smoothing.solder": {
+    "hash": "32430e526b3181d614646ce48c8ded6e27004ac4db09bb52b24e2a18f9c3a3e1",
+    "lines": 21
+  },
+  "bench/controllers/telemetry.solder": {
+    "hash": "6ff7d14134e5ad871aaba877e1ace202be665d266394644d793bffd63712499b",
+    "lines": 13
+  },
+  "bench/controllers/zones.solder": {
+    "hash": "d2a51a6a2af2b89cc21db84a864967fa641aec2a0fff00f0c8e381eb4b1c1ccf",
+    "lines": 14
+  },
+  "bench/workloads/alarm.solder": {
+    "hash": "ff0d1b628d80d3734bdc9cf0e1bffd6b6f5801bf29d35c7d55e07e452bd94d8b",
+    "lines": 13
+  },
+  "bench/workloads/beacon.solder": {
+    "hash": "91e8d14a44278957b7bd1f3da9308567fead26a3a4ba57533e5120998347392a",
+    "lines": 6
+  },
+  "bench/workloads/forecast.solder": {
+    "hash": "66524fb5ec467875a83caacdb7c0b0e655ace1cbb389480098339065b3ce60dd",
+    "lines": 18
+  },
+  "bench/workloads/pages.solder": {
+    "hash": "440717bbfe238594d996271c831c3c0d3792e17cec2b6828ff862c7646f03b4d",
+    "lines": 21
+  },
+  "bench/workloads/playback.solder": {
+    "hash": "f23a77b38406126c73572e03622c7fb68a27191891f169f7f19e98d86204916d",
+    "lines": 13
+  },
+  "bench/workloads/profile.solder": {
+    "hash": "4b7ae537f6bafc24cd259c369ea0cb7bba3d45fcc76a00717d6373c371234343",
+    "lines": 15
+  },
+  "bench/workloads/ramp.solder": {
+    "hash": "9f90f0b863935ecad09086a5398aa99649134d4d111f5afb2f7107c34ffaa8cf",
+    "lines": 11
+  },
+  "bench/workloads/unpack.solder": {
+    "hash": "addf7500d5e9f309456b0bd0b82a246bfdcd0c5099a3713ff8241128fd84f192",
+    "lines": 12
+  },
+  "bench/sequences/attenuation.solder": {
+    "hash": "1d9f8cb965e50e77cf29046ec706d7f702af230a1fe34fd2874509302dfc9150",
+    "lines": 9
+  },
+  "bench/sequences/bitwalk.solder": {
+    "hash": "fd42c64a843eb1faec35e176a06dcf02075a3f4dcc4cffb98e9d0f308667b385",
+    "lines": 9
+  },
+  "bench/sequences/charge.solder": {
+    "hash": "66bb4f41bdae7a30616143582a70483fb28e8c1049ac487e10beb316e661785f",
+    "lines": 9
+  },
+  "bench/sequences/climate.solder": {
+    "hash": "eefab7841604c7212b9133bcd38e84e00c3d0f2925e08861c208e4d16f4beac6",
+    "lines": 7
+  },
+  "bench/sequences/countdown.solder": {
+    "hash": "c182bcd49db1f68b60c8b34d77975bb6ce3a18da15bdabd1dc188366803ac5ef",
+    "lines": 10
+  },
+  "bench/sequences/dimmer.solder": {
+    "hash": "9f24a617d3de696f31ae93367fe1264edbe6712fe94ecda314d33e10ff113b87",
+    "lines": 10
+  },
+  "bench/sequences/distance.solder": {
+    "hash": "68a1f5a7fc525e27ad33c940a954c5dca1dd2b28c2bf3afea344a053b549cc02",
+    "lines": 10
+  },
+  "bench/sequences/flow.solder": {
+    "hash": "974245f260253a0d0e2ab5290f78448fa88bb1f79249e70db8344bad79d38f0d",
+    "lines": 11
+  },
+  "bench/sequences/gain.solder": {
+    "hash": "b4516de051759f9bd404bf4cdd72d5666e29a218e30c22ed105f61b151355fae",
+    "lines": 8
+  },
+  "bench/sequences/irrigator.solder": {
+    "hash": "26aeac9cefe2fe8404375da977ddc247fb6b50f544731da528c32adc08881c65",
+    "lines": 12
+  },
+  "bench/sequences/mixing.solder": {
+    "hash": "33ad467dfec9d1f653d0c904376f45f3cb1cb15f7592393618c47b2340418616",
+    "lines": 9
+  },
+  "bench/sequences/oxygen.solder": {
+    "hash": "44e7b9036d4011ecc52c02f91676280a944ea8436396c45cf3cc8c08f1c3a09c",
+    "lines": 10
+  },
+  "bench/sequences/purge.solder": {
+    "hash": "ae85213b0d81abbc23dcfaafed0cff73a375214a7e2fe81dcd445276a7d655c8",
+    "lines": 10
+  },
+  "bench/sequences/resistance.solder": {
+    "hash": "67e35f2972f29c02fb4b25625bdac388dde61fbd25b02e5a0fa4907e8d9a1b64",
+    "lines": 9
+  },
+  "bench/sequences/review.solder": {
+    "hash": "efa020078e8d75ca927360abb939b6156bd3109a12e960642947d685ec999677",
+    "lines": 9
+  },
+  "bench/sequences/softstart.solder": {
+    "hash": "5ec88b3d46f3ed33d6781be7f36e8509591d914a75701bcac4b303955e3c41ea",
+    "lines": 9
+  },
+  "bench/sequences/thermal.solder": {
+    "hash": "533863910e157e0bcab9524f287c42285df3557665fead98cd4bbf9bf008e905",
+    "lines": 10
+  },
+  "bench/sequences/tracker.solder": {
+    "hash": "cd86c9b630e2fbf0b8731de596038fc2c7ffccb0f687bd776f5c06f6253eba71",
+    "lines": 12
+  },
+  "bench/sequences/valves.solder": {
+    "hash": "26c7477089ea632b28c7899db6cc28c5459eb272eff11e75b412c8c46226a2bc",
+    "lines": 11
+  },
+  "bench/stress/curing.solder": {
+    "hash": "a3910ff01a6db89bada90cd1d60bebdb636585925f105db38601ea8ea092ec31",
+    "lines": 26
+  },
+  "bench/stress/dispatch.solder": {
+    "hash": "7637358504201988143ce10865d60920b78470b2207504a8c46ce9bd81716f8d",
+    "lines": 25
+  },
+  "bench/stress/heatmap.solder": {
+    "hash": "9e465755bf55e3d31ee12eeb2d031ea8aaa1b46bbab358889a7d78f61ff61e67",
+    "lines": 30
+  },
+  "bench/stress/pumpcurve.solder": {
+    "hash": "d3e21f520749913b955ff8dfe5cff5f5720f54d00aaea3906f560b27e637cac9",
+    "lines": 27
+  },
+  "bench/stress/solarlog.solder": {
+    "hash": "686f9107eb6d41e4caa1c8a750a9e1c273022880070120cead72f041faab9103",
+    "lines": 22
+  },
+  "bench/profiles/blender.solder": {
+    "hash": "14781057723d84226e5c3e11bd9f95e32a52b22ee621cbd4721da8c5d3eebbf4",
+    "lines": 33
+  },
+  "bench/profiles/flowmeter.solder": {
+    "hash": "7ffe29e42b3da4276984a78df4b338b30667415eb459fdee18b17394bd628767",
+    "lines": 32
+  },
+  "bench/profiles/greenhouse.solder": {
+    "hash": "432201e3d45a4502f9b0e6bdd8c36efcb261c9b8199ca97fd440aef25ee50437",
+    "lines": 36
+  },
+  "bench/profiles/loadtest.solder": {
+    "hash": "6ff1098e8c401007bb98f5189860533bd8d9adb9db041e6e81deaefbfdfcf118",
+    "lines": 36
+  },
+  "bench/profiles/tracker.solder": {
+    "hash": "1bf9b8725b7b31fb67f007ca6204fb4a47b3748bbfe072b16d426d25f0880290",
+    "lines": 31
+  },
+  "bench/curves/dosing.solder": {
+    "hash": "4d3a51b38aa448a7dac747ec759a8446b99dcbd89d5f176ed2e293298dfb2f94",
+    "lines": 116
+  },
+  "bench/curves/gradient.solder": {
+    "hash": "929e3042fb37ff682a7197df9c7063356958def624be37133f2c12ea06a95325",
+    "lines": 92
+  },
+  "bench/curves/leak.solder": {
+    "hash": "c1da639852cc2bd8ddc4f7894c8073c4ba86edc157ba9a0c11e11d9b8c4c7a08",
+    "lines": 98
+  },
+  "bench/curves/panels.solder": {
+    "hash": "0e13403befa4f111e9060b8ebe95d02d8dd0a5e4c38702adb4c22c58bff2fc57",
+    "lines": 108
+  },
+  "examples/arrays.solder": {
+    "hash": "63a5e82bb96ac1394fb07c7c96ab3b86d0c6cfca6967ab4da8585b8299624177",
+    "lines": 41
+  },
+  "examples/branches.solder": {
+    "hash": "1d61a463380c3399ad267a1dab6bc5e6a1a20cac8824dbfb8370412d4b6d6fcd",
+    "lines": 7
+  },
+  "examples/counter.solder": {
+    "hash": "53e91d7d943e351789845a605c843c11fcaea30d5fc7285af080d56f0984d38d",
+    "lines": 14
+  },
+  "examples/features.solder": {
+    "hash": "4f4b68bc98651950e4801fbe0299249ab2d31aebeb8281f75d10fdfd6365bb53",
+    "lines": 45
+  },
+  "examples/furnace.solder": {
+    "hash": "a29f4c58452b53ed9b73d755657461b87d121517ac02ce8416d3f4250fc26837",
+    "lines": 17
+  },
+  "examples/library.solder": {
+    "hash": "cdb4b600fcf80156b42dcd3183ade6ad76430b6ffcdacc7d5a4f587250c875b7",
+    "lines": 21
+  },
+  "examples/rooms.solder": {
+    "hash": "a7b4d9fbaf5c3fbc4c3898b05c34d6008af86130675d6c450b51c182cbe69a41",
+    "lines": 12
+  },
+  "examples/sortclass.solder": {
+    "hash": "9912fc001d62b5546ac2e73fbe088041f0a2f066bcde3ed47a788da057086160",
+    "lines": 9
+  },
+  "examples/structs.solder": {
+    "hash": "eced149e2393bdb2216a843a30c498c3e100925c267630fe396bb50747e6f29a",
+    "lines": 25
+  },
+  "examples/thermostat.solder": {
+    "hash": "58c11498abd155fccb660f83a0fc02bd21745ca90ae11e61d706756c8659dc6a",
+    "lines": 15
+  }
+}

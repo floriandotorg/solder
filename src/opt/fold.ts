@@ -491,6 +491,13 @@ const simplifyOp = (inst: Extract<Inst, { k: "op" }>, ctx: FoldContext): Rewrite
       if (a && isBool(a) && isConst(b, 1) && c && isBool(c)) {
         return op("or", [a, c]);
       }
+      if (a?.k === "v" && b && c) {
+        const negation = ctx.defs.get(a.id);
+        const [flag] = negation?.args ?? [];
+        if (flag && (negation?.op === "seqz" || negation?.op === "snez")) {
+          return op("select", negation.op === "seqz" ? [flag, c, b] : [flag, b, c]);
+        }
+      }
       if (a && b && c) {
         const clamped = clampActiveState(a, b, ctx);
         if (clamped) {

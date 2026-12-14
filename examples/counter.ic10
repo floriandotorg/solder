@@ -1,14 +1,13 @@
 l r1 d0 Temperature
-blt r1 280 5
-bgt r1 300 11
-s d2 On 0
-j 6
+blt r1 280 7
+sgt r1 r1 300
+beqz r1 5
+s d1 On 0
+s d2 On r1
+j 8
 s d1 On 1
 add sp sp 1
 mod sp sp 10
 s db Setting sp
 yield
 j 0
-s d1 On 0
-s d2 On 1
-j 6

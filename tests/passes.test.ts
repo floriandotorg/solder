@@ -5,7 +5,7 @@ import { cloneFunc } from "../src/ir/clone";
 import type { Func } from "../src/ir/ir";
 import { parse } from "../src/lang/parser";
 import { lowerProgram } from "../src/lower/lower";
-import { splitConditions, threadKnownBranches } from "../src/opt/conditions";
+import { reuseBranchConditions, splitConditions, threadKnownBranches } from "../src/opt/conditions";
 import { commonSubexpressions } from "../src/opt/cse";
 import { eliminateDeadCode } from "../src/opt/dce";
 import { booleanVars, foldConstants } from "../src/opt/fold";
@@ -21,6 +21,7 @@ const passes: [string, (f: Func) => boolean][] = [
   ["dce", eliminateDeadCode],
   ["splitConditions", (f) => splitConditions(f, booleanVars(f))],
   ["threadKnownBranches", (f) => threadKnownBranches(f, booleanVars(f))],
+  ["reuseBranchConditions", (f) => reuseBranchConditions(f, booleanVars(f))],
   ["sinkYields", sinkYields],
   ["rebaseCompares", rebaseCompares],
   ["superoptimizeFinite", superoptimizeFinite],

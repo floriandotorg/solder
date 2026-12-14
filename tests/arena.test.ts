@@ -750,3 +750,42 @@ fn main() {
     }
   }
 });
+
+test("a store sunk below a branch writes the branch condition", () => {
+  const source = readFileSync("examples/counter.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(13);
+  expect(code).toMatch(/s d2 On r\d+/);
+  for (const special of [false, true]) {
+    expect(differentialTest(source, code, 600, 7919, true, special)).toBeUndefined();
+  }
+});
+
+test("a range check inside a longer conjunction still becomes a clamp", () => {
+  const source = workload("atmosphere");
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(13);
+  expect(code).toMatch(/clamp r\d+ r\d+ 16\.0+\d+ 29\.9+\d+\nseq /);
+  for (const special of [false, true]) {
+    expect(differentialTest(source, code, 600, 7919, true, special)).toBeUndefined();
+  }
+});
+
+test("a select on an inverted flag swaps its arms instead", () => {
+  const source = readFileSync("bench/programs/base.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(33);
+  for (const special of [false, true]) {
+    expect(differentialTest(source, code, 600, 7919, true, special)).toBeUndefined();
+  }
+}, 120000);
+
+test("an increment shared by non-sibling branches moves above them", () => {
+  const source = readFileSync("examples/features.solder", "utf8");
+  const { code, lines } = compile(source);
+  expect(lines).toBeLessThanOrEqual(43);
+  expect(code.match(/add r\d+ r\d+ 1\n(?!add)/g)?.length).toBe(2);
+  for (const special of [false, true]) {
+    expect(differentialTest(source, code, 600, 7919, true, special)).toBeUndefined();
+  }
+}, 120000);

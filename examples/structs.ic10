@@ -1,21 +1,21 @@
-move r1 0
+move r0 -1
 l r3 db Setting
 l r2 d2 Pressure
-bnez sp 11
+bne r0 -1 11
 sgtz r2 r3
-select sp r2 -1 0
-select r1 r2 0 r1
-s d0 Open sp
-seq r2 sp -1
+select r0 r2 0 -1
+select sp r2 0 sp
+s d0 Open r0
+seqz r2 r0
 s d1 On r2
 j -1
 slt r2 r2 1
-add r1 r1 1
-sgt r3 r1 21
-beq sp -1 18
-sle sp r1 11
-select r1 sp r1 0
-j 7
+add sp sp 1
+sgt r3 sp 21
+beqz r0 18
+sgt r2 sp 11
+select r0 r2 -1 2
+j 6
 or r2 r2 r3
-select sp r2 1 -1
+select r0 r2 2 0
 j 6

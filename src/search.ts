@@ -2,8 +2,8 @@ import { better, generate, type Generated } from "./backend/generate";
 import { cloneFunc } from "./ir/clone";
 import { formatFunc, type Func } from "./ir/ir";
 import { CompileError } from "./lang/ast";
-import { carryComparison, mergeSignedThresholds, mergeThresholds, splitConditions, threadKnownBranches } from "./opt/conditions";
-import { commonSubexpressions } from "./opt/cse";
+import { carryComparison, mergeSignedThresholds, mergeThresholds, reuseBranchConditions, splitConditions, threadKnownBranches } from "./opt/conditions";
+import { commonSubexpressions, hoistSharedOperations } from "./opt/cse";
 import { eliminateDeadCode } from "./opt/dce";
 import { booleanVars, foldConstants, shareInvertedSelects } from "./opt/fold";
 import {
@@ -35,6 +35,7 @@ export const optimizeIr = (func: Func, preserveIdentities = false): void => {
       eliminateDeadCode(func),
       splitConditions(func, booleanVars(func)),
       threadKnownBranches(func, booleanVars(func)),
+      reuseBranchConditions(func, booleanVars(func)),
       sinkYields(func),
       rebaseCompares(func),
       carryComparison(func),
@@ -83,6 +84,7 @@ export const transformations = (func: Func, policy: SpeculationPolicy, rolled = 
     ...hoists,
     ...yieldDistributionCandidates(func).map((id): Transformation => (f) => distributeYield(f, id)),
     ...storeSinkCandidates(func).map((id): Transformation => (f) => sinkStore(f, id)),
+    hoistSharedOperations,
   ];
   if (rolled) {
     result.push(fuseMemoryPasses, reverseMemoryPasses);

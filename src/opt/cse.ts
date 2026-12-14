@@ -1,6 +1,6 @@
 import { pureOps } from "../ic10/semantics";
 import { devKey, operandKey, predecessors, sameOperand, vref, type BatchRef, type Func, type Inst, type Operand } from "../ir/ir";
-import { dominators } from "./dominators";
+import { dominates, dominators } from "./dominators";
 import { substitute } from "./util";
 
 const batchKey = (b: BatchRef): string => `${operandKey(b.hash)}/${b.name ? operandKey(b.name) : ""}`;
@@ -119,4 +119,64 @@ export const commonSubexpressions = (func: Func): boolean => {
   walk(func.entry, new Map(), []);
   substitute(func, replacements);
   return changed;
+};
+
+export const hoistSharedOperations = (func: Func): boolean => {
+  const dom = dominators(func);
+  const home = new Map<number, number>();
+  for (const block of func.blocks.values()) {
+    for (const id of [...block.params, ...block.insts.flatMap((i) => ("dst" in i ? [i.dst] : []))]) {
+      home.set(id, block.id);
+    }
+  }
+  const groups = new Map<string, { block: number; inst: Extract<Inst, { k: "op" }> }[]>();
+  for (const id of dom.order) {
+    for (const inst of func.block(id).insts) {
+      if (inst.k === "op" && !pureOps[inst.op]?.boolResult) {
+        const key = pureKey(inst);
+        groups.set(key, [...(groups.get(key) ?? []), { block: id, inst }]);
+      }
+    }
+  }
+  const ancestors = (id: number): number[] => {
+    const chain = [id];
+    for (let n = 0; n < 10000; ++n) {
+      const parent = dom.idom.get(chain[chain.length - 1] ?? id);
+      if (parent === undefined || parent === chain[chain.length - 1]) {
+        break;
+      }
+      chain.push(parent);
+    }
+    return chain;
+  };
+  for (const members of groups.values()) {
+    const blocks = [...new Set(members.map((m) => m.block))];
+    const [first, ...rest] = blocks;
+    const [sample] = members;
+    if (first === undefined || !rest.length || !sample) {
+      continue;
+    }
+    const chains = rest.map((id) => new Set(ancestors(id)));
+    const target = ancestors(first).find((id) => chains.every((chain) => chain.has(id)));
+    if (target === undefined || blocks.includes(target)) {
+      continue;
+    }
+    const available = sample.inst.args.every((o) => {
+      const source = o.k === "v" ? home.get(o.id) : undefined;
+      return o.k === "c" || (source !== undefined && dominates(dom, source, target));
+    });
+    if (!available) {
+      continue;
+    }
+    const dst = func.newVar();
+    func.block(target).insts.push({ ...sample.inst, dst });
+    const removed = new Set<Inst>(members.map((m) => m.inst));
+    for (const id of blocks) {
+      const block = func.block(id);
+      block.insts = block.insts.filter((i) => !removed.has(i));
+    }
+    substitute(func, new Map(members.map((m) => [m.inst.dst, vref(dst)])));
+    return true;
+  }
+  return false;
 };

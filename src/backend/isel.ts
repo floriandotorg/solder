@@ -196,25 +196,54 @@ const selectThresholds = (instructions: Inst[], uses: Map<number, number>): Inst
   const defs = new Map<number, Inst>();
   const removed = new Set<Inst>();
   const result: Inst[] = [];
+  const single = (o: Operand | undefined): Inst | undefined => (o?.k === "v" && uses.get(o.id) === 1 ? defs.get(o.id) : undefined);
+  const range = (left: ReturnType<typeof comparison>, right: ReturnType<typeof comparison>): [number, number] | undefined => {
+    if (!left || !right || left.x.id !== right.x.id || left.below === right.below) {
+      return undefined;
+    }
+    const [low, high] = left.below ? [right, left] : [left, right];
+    const lo = low.strict ? adjacent(low.limit, true) : low.limit;
+    const hi = high.strict ? adjacent(high.limit, false) : high.limit;
+    return lo <= hi && !(low.strict && low.limit === 0) && !(high.strict && high.limit === 0) ? [lo, hi] : undefined;
+  };
   for (const inst of instructions) {
     if (inst.k === "op") {
       defs.set(inst.dst, inst);
     }
     if (inst.k === "op" && (inst.op === "select" || inst.op === "and")) {
       const [a, b] = inst.args.slice(-2);
-      const left = comparison(a?.k === "v" && uses.get(a.id) === 1 ? defs.get(a.id) : undefined);
-      const right = comparison(b?.k === "v" && uses.get(b.id) === 1 ? defs.get(b.id) : undefined);
-      if (inst.op === "and" && left && right && left.x.id === right.x.id && left.below !== right.below) {
-        const [low, high] = left.below ? [right, left] : [left, right];
-        const lo = low.strict ? adjacent(low.limit, true) : low.limit;
-        const hi = high.strict ? adjacent(high.limit, false) : high.limit;
-        if (lo <= hi && !(low.strict && low.limit === 0) && !(high.strict && high.limit === 0)) {
-          removed.add(left.inst);
-          removed.add(right.inst);
-          result.push({ ...inst, op: "clamp", dst: left.inst.dst, args: [left.x, konst(lo), konst(hi)] });
-          result.push({ ...inst, op: "seq", args: [left.x, vref(left.inst.dst)] });
-          continue;
+      const left = comparison(single(a));
+      const right = comparison(single(b));
+      const bounds = inst.op === "and" ? range(left, right) : undefined;
+      if (left && right && bounds) {
+        removed.add(left.inst);
+        removed.add(right.inst);
+        result.push({ ...inst, op: "clamp", dst: left.inst.dst, args: [left.x, konst(bounds[0]), konst(bounds[1])] });
+        result.push({ ...inst, op: "seq", args: [left.x, vref(left.inst.dst)] });
+        continue;
+      }
+      const nested = inst.op === "and" ? [[a, b], [b, a]].flatMap(([outer, rest]) => {
+        const first = comparison(single(outer));
+        const inner = single(rest);
+        if (!first || inner?.k !== "op" || inner.op !== "and" || removed.has(inner)) {
+          return [];
         }
+        const [c, d] = inner.args;
+        return [[c, d], [d, c]].flatMap(([partner, other]) => {
+          const second = comparison(single(partner));
+          const limits = range(first, second);
+          return second && other && limits && !removed.has(second.inst) ? [{ first, second, inner, other, limits }] : [];
+        });
+      })[0] : undefined;
+      if (nested) {
+        const { first, second, inner, other, limits } = nested;
+        removed.add(first.inst);
+        removed.add(second.inst);
+        removed.add(inner);
+        result.push({ ...inst, op: "clamp", dst: first.inst.dst, args: [first.x, konst(limits[0]), konst(limits[1])] });
+        result.push({ ...inst, op: "seq", dst: second.inst.dst, args: [first.x, vref(first.inst.dst)] });
+        result.push({ ...inst, args: [vref(second.inst.dst), other] });
+        continue;
       }
       const flag = inst.op === "select" ? inst.args[0] : undefined;
       if (flag && left && right && left.x.id === right.x.id && left.below === right.below

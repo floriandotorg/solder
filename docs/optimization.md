@@ -36,11 +36,13 @@ All rules below come from the decompiled game code (`Assets.Scripts.Objects.Elec
    * Mark-and-sweep DCE, also for dead loop states.
    * Condition splitting: `if a and b` becomes two jumps that can be fused.
    * Branch threading with facts (truth values, equalities, inequalities, value sets) and conditional constant propagation.
+   * Branch conditions as merged values: a block parameter that receives 1 on every path through the true side of a bool branch and 0 on every path through the false side is that bool. A store sunk below `if hot { vent.On <- true } else { vent.On <- false }` then writes the comparison itself.
+   * A `select` whose flag is `seqz x` or `snez x` reads `x` directly, with its arms swapped for `seqz`.
    * Yield sinking: pure computations move in front of `yield`, so that `yield` sits directly before the jump.
    * Compare rebasing for integer counters: `n > 1` with `n - 1` on the loop edge becomes `(n - 1) > 0`, and the copy disappears.
    * Superoptimizer for finite domains (`src/opt/superopt.ts`): if an expression depends only on at most two variables with a finite value set, its value table is computed and a shorter form is searched exhaustively: 0 instructions (an existing variable or constant), 1 instruction (all unary, binary and ternary operations with variables and program constants, `select`) and, for a single input variable, 2 instructions (with duplicate pruning over value vectors). For writes to `On`/`Open`/`Lock`/`Activate`, only the result after the clamp semantics counts. Results are cached across all search candidates. Example: `if count >= 9 { 0 } else { count + 1 }` becomes `add` + `mod`.
    * Value sets are computed pointwise when an expression depends on only one finite variable. This lets the analysis see that `count` in the example above only takes the values `0..9`.
-3. **Measurement-driven search** (`src/search.ts`): beam search (width 6, patience 3, deterministic budget) over if-conversion, arm hoisting, distributing `yield` onto jump edges and store sinking (identical writes at the end of both branches become one write with a block parameter). Every variant is translated all the way to finished IC10 and ranked by lines, then characters. This also finds combinations that do not help on their own.
+3. **Measurement-driven search** (`src/search.ts`): beam search (width 6, patience 3, deterministic budget) over if-conversion, arm hoisting, distributing `yield` onto jump edges store sinking (identical writes at the end of both branches become one write with a block parameter) and moving an operation that several branches below a common block compute above them. Every variant is translated all the way to finished IC10 and ranked by lines, then characters. This also finds combinations that do not help on their own.
 4. **Enum encoding** (`src/compiler.ts`): the values of custom enums are unobservable. The compiler tries proposals from `match` tables (for example `Status` → LED color) and then hill-climbs over single changes and swaps. Built variants are cached.
 5. **Backend** (`src/backend`):
    * Instruction selection with fused compare and branch (`slt` + `bnez` → `blt`). The branch records whether it may be inverted. An ordered branch on a possibly NaN value is never inverted: the layout puts its false path next, or the branch is followed by a jump.
@@ -61,7 +63,7 @@ The backend checks every value in a finite progression before combining a derive
 
 Independent stack reductions can run backwards so adjacent reads become consecutive `pop` instructions. The compiler checks for overlapping writes and dependencies between records before reversing them. For consecutive pin reads it also measures a loop that filters and sums one reading at a time in source order. A filtered average can divide by `max(count, 1)` if every excluded reading contributes zero and the empty case returns zero.
 
-Two comparisons of one reading can become a clamp followed by equality. Strict bounds move inward by one representable value. The compiler also shares common computations across branch arms and removes a redundant modulo when all incoming clock values are already wrapped.
+Two comparisons of one reading can become a clamp followed by equality. Strict bounds move inward by one representable value. This also holds when a third condition is joined to them, in any grouping of the `and`s. The compiler also shares common computations across branch arms and removes a redundant modulo when all incoming clock values are already wrapped.
 
 ### Threshold ladders
 
@@ -104,7 +106,7 @@ If a select on a flag that is 0 or 1 has a single use, the using instruction can
 
 The `sp` swap leaves `r0` and `r1` alone when a table uses them. If two tables need different values in the same register at the same time, the allocator rejects the layout and the compiler keeps the selects.
 
-See the [assembly size arena](../bench/README.md) for the 66 programs, ten examples, iteration results and validation details.
+See the [assembly size arena](../bench/README.md) for the 76 programs (66 benchmarks and the ten examples), iteration results and validation details.
 
 ## Test environment
 
@@ -132,7 +134,7 @@ See the [assembly size arena](../bench/README.md) for the 66 programs, ten examp
 | tankdisplay | 12 | 9 | 9 | |
 | thermostat | 23 | 15 | 16 | |
 | vents | 5 | 5 | 5 | 5, proven |
-| base | | 34 | | |
+| base | | 33 | | |
 
 The compiled airlock and generator are longer than their hand references because they also follow the source when a reading is NaN. `wait chamber.Pressure < 1` has to keep waiting on NaN, and the generator has to keep its state. Both references invert a comparison instead (`bge` for "not below", `sle` for "not above") and behave differently in that case.
 
