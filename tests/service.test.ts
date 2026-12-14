@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { completeAt } from "../src/service/completions";
 import { diagnose } from "../src/service/diagnostics";
-import { deviceId, docEntry, enumId, searchDocs } from "../src/service/docindex";
+import { deviceId, docEntry, enumId, ic10Id, ic10IndexId, searchDocs } from "../src/service/docindex";
 import { deviceDocId, deviceDocs, enumDocs } from "../src/service/gamedocs";
-import { hoverAt } from "../src/service/hover";
+import { hoverAt, ic10HoverAt } from "../src/service/hover";
+import { ic10Docs } from "../src/service/ic10docs";
 
 const at = (source: string) => {
   const offset = source.indexOf("|");
@@ -254,6 +255,50 @@ describe("library structs in the editor", () => {
 test("names ending in digits still get member completions", () => {
   expect(labels("device sensor2: GasSensor at d0\nfn main() { sensor2.| }")).toContain("Temperature");
   expect(at("fn main() { self.Setting <- 3.| }")).toBeUndefined();
+});
+
+describe("IC10 instructions in the editor", () => {
+  const hover = (source: string) => {
+    const offset = source.indexOf("|");
+    return ic10HoverAt(source.slice(0, offset) + source.slice(offset + 1), offset);
+  };
+
+  test("every IC10 instruction has a pattern and a description", () => {
+    expect(ic10Docs).toHaveLength(154);
+    expect(new Set(ic10Docs.map((d) => d.name)).size).toBe(154);
+    for (const d of ic10Docs) {
+      expect(d.example.startsWith(`${d.name} `) || d.example === d.name).toBe(true);
+      expect(d.description.length).toBeGreaterThan(0);
+      expect(docEntry(ic10Id(d.name))?.signature).toBe(d.example);
+      expect(docEntry(ic10Id(d.name))?.markdown).toBe(d.description);
+    }
+    expect(docEntry(ic10IndexId)?.title).toBe("IC10 instructions");
+  });
+
+  test("hover on the mnemonic at the start of a line", () => {
+    const h = hover("l| r0 d0 Temperature\ns d1 On r0");
+    expect(h?.title).toBe("l");
+    expect(h?.signature).toBe("l r? device(d?|r?|id) logicType");
+    expect(h?.markdown).toContain("Loads device LogicType to register");
+    expect(h?.docId).toBe("ic10.l");
+    expect(hover("define| TARGET 293.15")?.docId).toBe("ic10.define");
+    expect(hover("alias| heater d1")?.docId).toBe("ic10.alias");
+    expect(hover("  yield|")?.docId).toBe("ic10.yield");
+  });
+
+  test("no hover on operands, labels or unknown words", () => {
+    expect(hover("l r0 d0 Temper|ature")).toBeUndefined();
+    expect(hover("l |r0 d0 Temperature")).toBeUndefined();
+    expect(hover("loop:| add r0 r0 1")).toBeUndefined();
+    expect(ic10HoverAt("noop", 1)).toBeUndefined();
+    expect(ic10HoverAt("add r0 r0 1", 30)).toBeUndefined();
+  });
+
+  test("search finds IC10 instructions by mnemonic and text", () => {
+    expect(searchDocs("slt")[0]?.id).toBe("ic10.slt");
+    expect(searchDocs("branch line").map((e) => e.id)).toContain("ic10.blt");
+    expect(searchDocs("ic10").map((e) => e.id)).not.toContain(ic10IndexId);
+  });
 });
 
 describe("prefabs declared in the program", () => {

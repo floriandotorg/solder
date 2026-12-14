@@ -2,7 +2,7 @@
 
 `extract.sh [path to the Stationeers folder]` generates the game data in `src/game/*.solder` from an installed game version and rebundles it with `bun run std`. Without an argument it uses the CrossOver installation under `~/Library/Application Support/CrossOver/Bottles/Steam/...`.
 
-Requires: `python3`, `mono` and `mcs` (the Homebrew package `mono`, which includes Mono.Cecil), `fd`, `rg`. UnityPy and TypeTreeGeneratorAPI are installed automatically into a venv under `$WORK_DIR` (default `/tmp/solder-extract`).
+Requires: `python3`, `mono` and `mcs` (the Homebrew package `mono`, which includes Mono.Cecil), `fd`, `rg`. UnityPy and TypeTreeGeneratorAPI are installed automatically into a venv under `$WORK_DIR` (default `/tmp/solder-extract`). For the IC10 instruction patterns, `ilspycmd` (the ILSpy command line tool) is used when available; without it, only the instruction descriptions are refreshed and the existing patterns in `src/game/ic10.generated.ts` are kept.
 
 ## Docker
 
@@ -22,3 +22,4 @@ Steps:
 3. `Probe.cs` creates an uninitialized object of the real game class for every prefab, sets the fields and calls the game's `CanLogicRead`/`CanLogicWrite` for every LogicType.
 4. `Enums.cs` reads the game enums via reflection.
 5. `build_data.py` combines everything with the names from `english.xml`, and `solder_data.py` writes it as Solder code: `chip.solder` (limits and id enums), `enums.solder`, `devices.solder` and `items.solder`.
+6. `ic10_docs.py` writes `src/game/ic10.generated.ts`: for every IC10 instruction, the game's description from `english.xml` and its operand pattern from `ProgrammableChip.GetCommandExample`, decompiled with `ilspycmd` when available (otherwise the descriptions alone are refreshed).

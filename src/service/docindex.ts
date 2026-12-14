@@ -2,10 +2,11 @@ import { stdCatalog, type DocMember, type DocModule } from "../std/docs";
 import { arrayFunctionDocs, arrayMethodDocs, builtinDocs } from "./builtins";
 import { deviceDocs, deviceId, deviceIndexId, enumDocs, enumId, type GameDeviceDoc, type GameEnumDoc } from "./gamedocs";
 import { guides } from "./guides";
+import { ic10Docs, ic10Id, ic10IndexId, type Ic10Doc } from "./ic10docs";
 
-export { deviceId, deviceIndexId, enumId };
+export { deviceId, deviceIndexId, enumId, ic10Id, ic10IndexId };
 
-export type DocEntry = { id: string; section: "module" | "member" | "builtin" | "method" | "guide" | "enum" | "device"; title: string; signature?: string; summary: string; markdown: string; module?: string; keywords?: string; externalUrl?: string };
+export type DocEntry = { id: string; section: "module" | "member" | "builtin" | "method" | "guide" | "enum" | "device" | "ic10"; title: string; signature?: string; summary: string; markdown: string; module?: string; keywords?: string; externalUrl?: string };
 
 const firstSentence = (text: string): string => /^(.*?[.!?])(\s|$)/.exec(text.replace(/\s+/g, " ").trim())?.[1] ?? text;
 
@@ -32,6 +33,20 @@ const deviceIndexEntry: DocEntry = {
   keywords: `device types prefab ${deviceDocs.map((d) => d.label).join(" ")}`,
 };
 
+const ic10Entry = (d: Ic10Doc): DocEntry => ({ id: ic10Id(d.name), section: "ic10", title: d.name, signature: d.example, summary: d.summary, markdown: d.markdown, keywords: d.keywords });
+
+const ic10IndexEntry: DocEntry = {
+  id: ic10IndexId,
+  section: "ic10",
+  title: "IC10 instructions",
+  summary: `All ${ic10Docs.length} instructions of the IC10 chip, with the game's descriptions.`,
+  markdown: [
+    `Every instruction of the IC10 chip (${ic10Docs.length} in total), with the description the game itself shows in its IC editor. Hover over an instruction in the IC10 output to see the same text.`,
+    "In the operand patterns, `d?` is a device (`d0` to `d5`, or `db` for the IC housing), `r?` a register (`r0` to `r15`, `sp`, `ra`; extra leading `r`s mean indirect addressing), `logicType` and `logicSlotType` name the property to read or write, and `num`, `int` and `str` are a number, an integer and a string. Alternatives are written with `|`, as in `a(r?|num)`: a value described as `a` may be a register or a number.",
+  ].join("\n\n"),
+  keywords: `ic10 instructions opcodes ${ic10Docs.map((d) => d.name).join(" ")}`,
+};
+
 let cached: Map<string, DocEntry> | undefined;
 
 export const docIndex = (): Map<string, DocEntry> => {
@@ -44,6 +59,8 @@ export const docIndex = (): Map<string, DocEntry> => {
       ...enumDocs.map(enumEntry),
       deviceIndexEntry,
       ...deviceDocs.map(deviceEntry),
+      ic10IndexEntry,
+      ...ic10Docs.map(ic10Entry),
     ];
     cached = new Map(entries.map((e) => [e.id, e]));
   }
@@ -59,8 +76,8 @@ export const moduleMembers = (module: string): DocMember[] => stdCatalog().find(
 export const searchDocs = (query: string, limit = 80): DocEntry[] => {
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
   const first = terms[0] ?? "";
-  // The device index is only a list of links; searches point to the per-device articles, and the index stays reachable from the home page and the breadcrumbs.
-  const matches = [...docIndex().values()].filter((e) => e.id !== deviceIndexId && terms.every((t) => `${e.id} ${e.title} ${e.summary} ${e.keywords ?? ""}`.toLowerCase().includes(t)));
+  // The device and IC10 indexes are only lists of links; searches point to the individual articles, and the indexes stay reachable from the home page and the breadcrumbs.
+  const matches = [...docIndex().values()].filter((e) => e.id !== deviceIndexId && e.id !== ic10IndexId && terms.every((t) => `${e.id} ${e.title} ${e.summary} ${e.keywords ?? ""}`.toLowerCase().includes(t)));
   const rank = (e: DocEntry): number => (e.title.toLowerCase() === first || e.id.toLowerCase().endsWith(`.${first}`) ? 0 : e.title.toLowerCase().includes(first) ? 1 : 2);
   return matches.sort((a, b) => rank(a) - rank(b) || a.title.localeCompare(b.title)).slice(0, limit);
 };

@@ -56,4 +56,14 @@ mono "$work/bin/Patch.exe" "$work/managed" "$work/patched/Assembly-CSharp.dll"
 
 PYTHONPATH="$here" python3 "$here/build_data.py" "$work" "$work/english.xml" "$repo/src/game" "$data/StreamingAssets/version.ini"
 
+echo "extracting IC10 instruction descriptions and operand patterns"
+ic10_version="$(sed -n 's/^UPDATEVERSION=Update //p' "$data/StreamingAssets/version.ini" | head -1)"
+if command -v ilspycmd >/dev/null 2>&1; then
+  ilspycmd -t Assets.Scripts.Objects.Electrical.ProgrammableChip "$data/Managed/Assembly-CSharp.dll" > "$work/ProgrammableChip.cs"
+  python3 -I "$here/ic10_docs.py" "$work/english.xml" "$work/ProgrammableChip.cs" "$repo/src/game/ic10.generated.ts" "$ic10_version"
+else
+  echo "ilspycmd not found; refreshing IC10 descriptions only and keeping the existing operand patterns" >&2
+  python3 -I "$here/ic10_docs.py" --descriptions-only "$work/english.xml" "$repo/src/game/ic10.generated.ts" "$repo/src/game/ic10.generated.ts" "$ic10_version"
+fi
+
 (cd "$repo" && bun run std)

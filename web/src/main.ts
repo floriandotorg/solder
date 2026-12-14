@@ -13,7 +13,7 @@ import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutt
 import { game } from "../../src/game";
 import { completeAt, type CompletionKind } from "../../src/service/completions";
 import type { Diagnostic } from "../../src/service/diagnostics";
-import { hoverAt } from "../../src/service/hover";
+import { hoverAt, ic10HoverAt } from "../../src/service/hover";
 import type { AgentContext, CompileSummary } from "../../src/agent/tools";
 import { createAgentPanel } from "./agent-panel";
 import { createDocsPanel } from "./docs";
@@ -182,8 +182,22 @@ const solderHover = hoverTooltip((view, pos) => {
   return { pos: hover.from, end: hover.to, above: true, create: () => ({ dom: docNode(hover.markdown, hover.docId, hover.title, hover.signature, hover.externalUrl) }) };
 });
 
+const ic10Hover = hoverTooltip((view, pos) => {
+  const hover = ic10HoverAt(view.state.doc.toString(), pos);
+  if (!hover) {
+    return null;
+  }
+  return { pos: hover.from, end: hover.to, above: true, create: () => ({ dom: docNode(hover.markdown, hover.docId, hover.title, hover.signature) }) };
+});
+
 const openDocsAtCursor = (view: EditorView): boolean => {
   const hover = hoverAt(view.state.doc.toString(), view.state.selection.main.head);
+  docsPanel.open(hover?.docId);
+  return true;
+};
+
+const openIc10DocsAtCursor = (view: EditorView): boolean => {
+  const hover = ic10HoverAt(view.state.doc.toString(), view.state.selection.main.head);
   docsPanel.open(hover?.docId);
   return true;
 };
@@ -306,6 +320,8 @@ const outputView = new EditorView({
       EditorState.readOnly.of(true),
       EditorView.editable.of(false),
       EditorView.contentAttributes.of({ "aria-label": "IC10 output", tabindex: "0" }),
+      keymap.of([{ key: "F1", run: openIc10DocsAtCursor }]),
+      ic10Hover,
       ic10,
       highlighting,
       theme,

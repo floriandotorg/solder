@@ -3,6 +3,7 @@ import { arrayFunctionDocs, arrayMethodDocs, builtinDocs } from "./builtins";
 import { declarations, deviceType, prefabWikiUrl } from "./completions";
 import { builtinId, docEntry, memberId, methodId, moduleId } from "./docindex";
 import { deviceDocId, enumId, enumInfo, enumVariant } from "./gamedocs";
+import { ic10Id, ic10Instruction } from "./ic10docs";
 
 export type Hover = { from: number; to: number; title: string; signature?: string; markdown: string; docId?: string; externalUrl?: string };
 
@@ -88,4 +89,27 @@ export const hoverAt = (source: string, offset: number): Hover | undefined => {
     return { from, to, title: word, signature: device.name, markdown: device.description || `Prefab \`${device.prefab}\`, hash ${device.hash}.`, docId: decls.prefabs.has(word) ? undefined : deviceDocId(word), externalUrl: prefabWikiUrl(device) };
   }
   return undefined;
+};
+
+/** Hover over the mnemonic at the start of an IC10 line (the first word of the line). */
+export const ic10HoverAt = (source: string, offset: number): Hover | undefined => {
+  const isWord = (ch: string | undefined): boolean => ch !== undefined && /\w/.test(ch);
+  let from = offset;
+  let to = offset;
+  while (from > 0 && isWord(source[from - 1])) {
+    --from;
+  }
+  while (isWord(source[to])) {
+    ++to;
+  }
+  const word = source.slice(from, to);
+  if (!/^[A-Za-z_]\w*$/.test(word)) {
+    return undefined;
+  }
+  const lineStart = source.lastIndexOf("\n", from - 1) + 1;
+  if (source.slice(lineStart, from).trim() !== "") {
+    return undefined;
+  }
+  const instruction = ic10Instruction(word);
+  return instruction ? { from, to, title: instruction.name, signature: instruction.example, markdown: instruction.description, docId: ic10Id(instruction.name) } : undefined;
 };

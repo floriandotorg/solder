@@ -1,7 +1,8 @@
 import { arrayFunctionDocs, arrayMethodDocs, builtinDocs } from "../../src/service/builtins";
 import { guides } from "../../src/service/guides";
-import { builtinId, docEntry, guideId, memberId, methodId, moduleId, searchDocs, type DocEntry } from "../../src/service/docindex";
+import { builtinId, docEntry, guideId, ic10Id, ic10IndexId, memberId, methodId, moduleId, searchDocs, type DocEntry } from "../../src/service/docindex";
 import { deviceDocs, deviceId, deviceIndexId, enumDocs, enumId } from "../../src/service/gamedocs";
+import { ic10Docs } from "../../src/service/ic10docs";
 import { stdCatalog } from "../../src/std/docs";
 import { highlightSolder, renderMarkdown } from "./markdown";
 
@@ -22,14 +23,16 @@ const homeHtml = (): string => {
   const enums = enumDocs.filter((e) => !e.id).map((e) => link(enumId(e.name), e.name, e.summary)).join("");
   const gameIdEnums = enumDocs.filter((e) => e.id).map((e) => link(enumId(e.name), e.name, e.summary)).join("");
   const deviceIndex = link(deviceIndexId, "Device types", docEntry(deviceIndexId)?.summary ?? "");
-  return `<p class="doc-intro">The language reference explains Solder chapter by chapter. Below it are the standard library, the built-in functions, the array methods, the game's enums and every device type. Hover over a name in the editor or press F1 to open its article here.</p>
+  const ic10Index = link(ic10IndexId, "IC10 instructions", docEntry(ic10IndexId)?.summary ?? "");
+  return `<p class="doc-intro">The language reference explains Solder chapter by chapter. Below it are the standard library, the built-in functions, the array methods, the game's enums and every device type. Hover over a name in the editor, or over an instruction in the IC10 output, or press F1 to open its article here.</p>
 <h3>Language reference</h3><ul class="doc-list">${guideLinks}</ul>
 <h3>Standard library</h3><ul class="doc-list">${modules}</ul>
 <h3>Built-in functions</h3><ul class="doc-list">${builtins}</ul>
 <h3>Array methods</h3><ul class="doc-list">${methods}</ul>
 <h3>Enums</h3><ul class="doc-list">${enums}</ul>
 <h3>Game id enums</h3><ul class="doc-list">${gameIdEnums}</ul>
-<h3>Device types</h3><ul class="doc-list">${deviceIndex}</ul>`;
+<h3>Device types</h3><ul class="doc-list">${deviceIndex}</ul>
+<h3>IC10 instructions</h3><ul class="doc-list">${ic10Index}</ul>`;
 };
 
 const searchHtml = (query: string): string => {
@@ -50,6 +53,12 @@ const entryHtml = (entry: DocEntry): string => {
     const groups = [...byLetter.entries()].map(([letter, docs]) => `<h3>${escapeHtml(letter)}</h3><ul class="doc-list">${docs.map((d) => link(deviceId(d.label), d.label, d.info.name)).join("")}</ul>`).join("");
     return `<div class="doc-crumbs"><span class="doc-crumb-text">Game data</span></div><h2 class="doc-title">Device types</h2><div class="doc-body">${renderMarkdown(entry.markdown)}</div>${groups}`;
   }
+  if (entry.id === ic10IndexId) {
+    const groups = ic10Docs
+      .map((d) => link(ic10Id(d.name), d.name, d.description, d.example))
+      .join("");
+    return `<div class="doc-crumbs"><span class="doc-crumb-text">IC10 output</span></div><h2 class="doc-title">IC10 instructions</h2><div class="doc-body">${renderMarkdown(entry.markdown)}</div><ul class="doc-list">${groups}</ul>`;
+  }
   const crumbs =
     entry.section === "member" && entry.module
       ? `<button type="button" class="doc-crumb" data-doc="${moduleId(entry.module)}">std.${escapeHtml(entry.module)}</button>`
@@ -63,7 +72,9 @@ const entryHtml = (entry: DocEntry): string => {
               ? `<span class="doc-crumb-text">${enumDocs.find((e) => e.name === entry.title)?.id ? "Game id enum" : "Game enum"}</span>`
               : entry.section === "device"
                 ? `<button type="button" class="doc-crumb" data-doc="${deviceIndexId}">Device types</button>`
-                : `<span class="doc-crumb-text">Module</span>`;
+                : entry.section === "ic10"
+                  ? `<button type="button" class="doc-crumb" data-doc="${ic10IndexId}">IC10 instructions</button>`
+                  : `<span class="doc-crumb-text">Module</span>`;
   const usage =
     entry.section === "module" && entry.module
       ? `<pre class="doc-code"><code>${highlightSolder(`import std.${entry.module}`)}</code></pre>`
@@ -95,7 +106,7 @@ export const createDocsPanel = (panel: HTMLElement, toggle: HTMLButtonElement, o
   panel.innerHTML = `<div class="docs-head">
   <button type="button" class="docs-home" aria-label="Go to documentation home">Home</button>
   <button type="button" class="docs-back" aria-label="Back" hidden>Back</button>
-  <input type="search" class="docs-search" placeholder="Search the language, library, enums and devices" aria-label="Search documentation" />
+  <input type="search" class="docs-search" placeholder="Search the language, library, enums, devices and IC10 instructions" aria-label="Search documentation" />
   <button type="button" class="docs-close" aria-label="Close documentation">Close</button>
 </div>
 <div class="docs-content" tabindex="-1"></div>`;
