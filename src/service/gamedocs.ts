@@ -89,6 +89,7 @@ export const deviceDocs: GameDeviceDoc[] = game.devices
     const description = info.description.trim();
     const facts = [
       `Prefab: \`${info.prefab}\``,
+      `Name: \`${info.name}\``,
       `Hash: ${info.hash}`,
       info.slots ? `Slots: ${info.slots} — read one with \`dev.slot(0)\`` : "Slots: 0",
     ].filter(Boolean);
