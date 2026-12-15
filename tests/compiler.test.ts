@@ -478,3 +478,372 @@ test("a state value that is only set in front of a jump is the line the jump lin
     expect(differentialTest(source, code, 600, seed, true, true)).toBeUndefined();
   }
 }, 120000);
+
+test("a draining loop leaves through the pause of the filling loop", () => {
+  const source = `device sensor: GasSensor at d0
+device display: ConsoleLED5 at d1
+fn main() {
+  range(0, 20).forEach(fn(n) => {
+    self.mem(n) <- sensor.Pressure
+    yield
+  })
+  range(19, -1, -1).forEach(fn(n) => {
+    display.Setting <- self.mem(n)
+    yield
+  })
+  main()
+}`;
+  const { code } = compile(source);
+  expect(code.split("\n")).toEqual(["l r0 d0 Pressure", "push r0", "yield", "blt sp 20 0", "pop r0", "s d1 Setting r0", "bgtz sp -4", "j 2"]);
+  for (let seed = 1; seed <= 5; ++seed) {
+    expect(differentialTest(source, code, 200, seed * 131, seed > 1, seed === 5)).toBeUndefined();
+  }
+});
+
+test("a history that shifts every tick takes the new sample straight into its register", () => {
+  const source = `device sensor: PipeAnalysizer at d0
+device display: ConsoleLED5 at d1
+device light: WallLight at d2
+fn main(a: num = 0, b: num = 0, c: num = 0) {
+  let now = sensor.Pressure * 2
+  display.Setting <- (a + b + c + now) / 4
+  light.On <- min(min(min(a, b), c), now) > 50
+  yield
+  main(b, c, now)
+}`;
+  const { code } = compile(source);
+  expect(code.match(/^move /gm)?.length).toBe(4);
+  expect(code.split("\n").length).toBe(17);
+  expect(code).toMatch(/^mul r0 \S+ 2$/m);
+  for (let seed = 1; seed <= 5; ++seed) {
+    expect(differentialTest(source, code, 200, seed * 131, seed > 1, seed === 5)).toBeUndefined();
+  }
+});
+
+test("two mirrored halves of a sequence share one body with the phase in the stack pointer", () => {
+  const source = readFileSync("bench/programs/airlock.solder", "utf8");
+  const { code } = compile(source);
+  const lines = code.split("\n");
+  expect(lines.length).toBe(15);
+  expect(lines.slice(0, 4)).toEqual(["s dr16 Open 0", "s d1 Open 0", "sub sp 1 sp", "s d2 Mode sp"]);
+  expect(code).toMatch(/^beqz rr16 -5$/m);
+  expect(lines.at(-1)).toBe("j 0");
+  for (let seed = 1; seed <= 6; ++seed) {
+    expect(differentialTest(source, code, 400, seed * 977, seed > 1, seed % 3 === 0)).toBeUndefined();
+  }
+});
+
+test("a sequence keeps both halves when they differ in more than the phase", () => {
+  const sequence = (second: string): string => `device a: WallLight at d0
+device b: WallLight at d1
+device sensor: PipeAnalysizer at d2
+fn cycle() {
+  a.On <- true
+  wait sensor.Pressure > 50
+  a.On <- false
+  wait sensor.Pressure < 20
+  ${second}
+  wait sensor.Pressure > 50
+  b.On <- false
+  wait sensor.Pressure < 20
+  cycle()
+}
+fn main() = cycle()`;
+  const mirrored = compile(sequence("b.On <- true")).code;
+  const different = compile(sequence("b.Lock <- true")).code;
+  expect(mirrored).toContain("sub sp 1 sp");
+  expect(mirrored).toContain("s dr16 On ");
+  expect(different).not.toContain("sub sp 1 sp");
+  expect(mirrored.split("\n").length).toBeLessThan(different.split("\n").length);
+  for (const [source, code] of [[sequence("b.On <- true"), mirrored], [sequence("b.Lock <- true"), different]] as const) {
+    for (let seed = 1; seed <= 6; ++seed) {
+      expect(differentialTest(source, code, 400, seed * 977, seed > 1, seed % 3 === 0)).toBeUndefined();
+    }
+  }
+});
+
+test("a counted loop with a pause tests its exit at the top and pauses in the jump back", () => {
+  const source = `device dial: PipeAnalysizer at d0
+device display: ConsoleLED5 at d1
+fn main() {
+  let gain = dial.Pressure
+  range(1, 41).forEach(fn(t) => {
+    display.Setting <- gain * (t * t / 2)
+    yield
+  })
+  main()
+}`;
+  const { code } = compile(source);
+  const lines = code.split("\n");
+  expect(lines[1]).toBe("move r2 1");
+  expect(lines[2]).toBe("bge r2 41 0");
+  expect(lines.at(-1)).toBe("j -2");
+  expect(lines).not.toContain("yield");
+  for (let seed = 1; seed <= 5; ++seed) {
+    expect(differentialTest(source, code, 300, seed * 131, seed > 1, seed === 5)).toBeUndefined();
+  }
+});
+
+test("a closing tick of constant writes joins a wrapping loop that skips the rest of its body once", () => {
+  const ramp = (final: string): string => `device valve: VolumePump at d0
+device probe: GasSensor at d1
+fn main() {
+  range(1, 9).forEach(fn(n) => {
+    valve.Setting <- n * 2.5
+    yield
+    self.mem(n - 1) <- probe.Temperature
+  })
+  valve.Setting <- ${final}
+  yield
+  main()
+}`;
+  const source = ramp("0");
+  const { code } = compile(source);
+  expect(code.split("\n")).toEqual([
+    "move r1 0",
+    "beqz r1 4",
+    "l r0 d1 Temperature",
+    "push r0",
+    "add r1 r1 2.5",
+    "mod r1 r1 22.5",
+    "mod sp sp 8",
+    "s d0 Setting r1",
+    "j -1",
+  ]);
+  const other = ramp("1");
+  const kept = compile(other).code;
+  expect(kept).not.toContain("mod");
+  expect(kept.split("\n").length).toBeGreaterThan(9);
+  for (const [program, listing] of [[source, code], [other, kept]] as const) {
+    for (let seed = 1; seed <= 6; ++seed) {
+      expect(differentialTest(program, listing, 400, seed * 977, seed > 1 ? true : "cold", seed % 3 === 0)).toBeUndefined();
+    }
+  }
+});
+
+test("the guarded wrap also covers a falling ramp and a reading taken before the pause", () => {
+  const falling = `device valve: VolumePump at d0
+device probe: GasSensor at d1
+fn main() {
+  [40, 35, 30, 25, 20, 15, 10, 5].forEach(fn(rate, n) => {
+    valve.Setting <- rate
+    yield
+    self.mem(n) <- probe.Temperature
+  })
+  valve.Setting <- 0
+  yield
+  main()
+}`;
+  const sameTick = (final: string): string => `device valve: VolumePump at d0
+device probe: GasSensor at d1
+device display: ConsoleLED5 at d2
+fn main() {
+  range(1, 9).forEach(fn(n) => {
+    valve.Setting <- n * 2.5
+    display.Setting <- probe.Temperature
+    yield
+  })
+  valve.Setting <- ${final}
+  yield
+  main()
+}`;
+  const down = compile(falling).code;
+  expect(down.split("\n").length).toBe(9);
+  expect(down).toMatch(/^mod r\d+ r\d+ 45\nmod sp sp 8\nbeq r\d+ 40 7$/m);
+  const joined = compile(sameTick("0")).code;
+  expect(joined.split("\n").length).toBe(8);
+  expect(joined).toMatch(/^beqz r\d+ 7$/m);
+  const kept = compile(sameTick("20")).code;
+  expect(kept).not.toContain("mod");
+  for (const [program, listing] of [[falling, down], [sameTick("0"), joined], [sameTick("20"), kept]] as const) {
+    for (let seed = 1; seed <= 6; ++seed) {
+      expect(differentialTest(program, listing, 400, seed * 977, seed > 1 ? true : "cold", seed % 3 === 0)).toBeUndefined();
+    }
+  }
+});
+
+test("a state value that a comparison can also produce is not replaced by a linked line number", () => {
+  const source = `enum Stage { Wait, Fill, Rest }
+device tank: GasSensor at d0
+device pump: VolumePump at d1
+device lamp: WallLight at d2
+fn show(stage: Stage, age: num) {
+  pump.On <- stage == Fill
+  lamp.On <- stage == Rest
+  yield
+  main(stage, age)
+}
+fn main(stage: Stage = Wait, age: num = 0) {
+  let p = tank.Pressure
+  match stage {
+    Wait => if p < 50 { show(Fill, 0) } else { if p > 900 { show(Rest, 0) } else { show(Wait, age) } },
+    Fill => if p > 200 or age > 30 { show(Rest, 0) } else { show(Fill, age + 1) },
+    Rest => if age > 8 { show(Wait, 0) } else { show(Rest, age + 1) },
+  }
+}`;
+  for (const options of [{ effort: 30 }, {}, { level: 2 as const }]) {
+    const { code } = compile(source, options);
+    for (const seed of [7919, 104729, 15485863]) {
+      expect(differentialTest(source, code, 500, seed, seed !== 7919 || undefined, false, options.level === 2 ? "game" : "strict")).toBeUndefined();
+    }
+  }
+}, 60000);
+
+const PAGED_COPY = (page: string, shown: string): string => `device sensor: GasSensor at d0
+device display: ConsoleLED5 at d1
+fn main() {
+  let page = ${page} * 8
+  [0, 1, 2, 3, 4, 5, 6, 7].forEach(fn(i) => {
+    self.mem(100 + i) <- abs(self.mem(page + i))
+  })
+  display.Setting <- ${shown}
+  yield
+  main()
+}`;
+
+test("a copy loop walks its whole-numbered base instead of adding the index to it", () => {
+  const source = PAGED_COPY("clamp(floor(sensor.Pressure), 0, 9)", "self.mem(100)");
+  const { code } = compile(source);
+  const lines = code.split("\n");
+  expect(lines.slice(4, 10)).toEqual(["move sp 100", "get r1 db r0", "abs r1 r1", "push r1", "add r0 r0 1", "blt sp 108 5"]);
+  expect(lines.length).toBe(14);
+  for (let seed = 1; seed <= 6; ++seed) {
+    expect(differentialTest(source, code, 300, seed * 131, seed > 1, seed % 3 === 0)).toBeUndefined();
+  }
+});
+
+test("a copy loop keeps adding the index when its base may be fractional, a negative zero or read afterwards", () => {
+  const bases = [["clamp(sensor.Pressure, 0, 9)", "self.mem(100)"], ["clamp(floor(sensor.Pressure), -9, 0) * -1", "self.mem(100)"], ["clamp(floor(sensor.Pressure), 0, 9)", "page"]] as const;
+  for (const source of bases.map(([page, shown]) => PAGED_COPY(page, shown))) {
+    const { code } = compile(source);
+    expect(code).toContain("add r2 sp -100\nadd r1 r0 r2\nget r1 db r1");
+    expect(code).not.toContain("add r0 r0 1");
+    for (let seed = 1; seed <= 6; ++seed) {
+      expect(differentialTest(source, code, 300, seed * 131, seed > 1, seed % 3 === 0)).toBeUndefined();
+    }
+  }
+});
+
+const spreadChecked = (source: string, level: 1 | 2 = 1): string => {
+  const { code } = compile(source, { level });
+  for (let seed = 1; seed <= 6; ++seed) {
+    expect(differentialTest(source, code, 400, seed * 7741, seed > 1 ? true : "cold", seed % 3 === 0, level === 2 ? "game" : "strict")).toBeUndefined();
+  }
+  return code;
+};
+
+const SHIFT_DOWN = (shown: string): string => `device sensor: GasSensor at d0
+device display: ConsoleLED5 at d1
+fn main() {
+  [0, 1, 2, 3, 4, 5, 6, 7].forEach(fn(n) => {
+    self.mem(n) <- self.mem(n + 1)
+  })
+  self.mem(8) <- sensor.Temperature
+  display.Setting <- ${shown} * 2 + sensor.Temperature
+  yield
+  main()
+}`;
+
+test("a loop that leaves iteration n's value in register n lets a later read of a cell it wrote use that register", () => {
+  const code = spreadChecked(SHIFT_DOWN("self.mem(0)"));
+  expect(code).toContain("get rr16 db");
+  expect(code).toContain("push rr16");
+  expect(code).not.toMatch(/get r\d+ db 0/);
+  expect(code.split("\n").length).toBe(12);
+  const unwritten = spreadChecked(SHIFT_DOWN("self.mem(9)"));
+  expect(unwritten).not.toContain("rr16");
+  expect(unwritten).toContain("get r1 db 9");
+});
+
+const SHIFT_UP = (between: string, after: string): string => `device sensor: GasSensor at d0
+device display: ConsoleLED5 at d1
+fn main() {
+  [9, 8, 7, 6, 5, 4, 3, 2, 1].forEach(fn(n) => {
+    self.mem(n) <- self.mem(n - 1)
+  })
+  ${between}
+  self.mem(0) <- sensor.Temperature
+  ${after}
+  yield
+  main()
+}`;
+
+test("a block shifted up by one goes through the registers and the next tick re-enters the load loop at its decrement", () => {
+  const code = spreadChecked(SHIFT_UP("", "display.Setting <- self.mem(9) * 2"));
+  expect(code).toContain("peek rr16\nsub sp sp 1\nbgtz sp 1");
+  expect(code).toContain("push rr16\nblt sp 10 5");
+  expect(code).not.toContain("get");
+  expect(code.split("\n").at(-1)).toBe("j -2");
+  expect(code.split("\n").length).toBe(10);
+  const read = spreadChecked(SHIFT_UP("display.Setting <- self.mem(4)", ""));
+  expect(read).not.toContain("peek");
+});
+
+const RAMP = (pause: string): string => `device sensor: GasSensor at d0
+device dial: LogicDial at d1
+device lamp: WallLight at d2
+device display: ConsoleLED5 at d3
+fn main() {
+  let first = sensor.Pressure
+  let last = dial.Setting
+  ${pause}
+  range(1, 9).forEach(fn(n) => {
+    let goal = lerp(first, last, n / 8)
+    lamp.On <- sensor.Pressure > goal
+    display.Setting <- goal
+    sleep 3
+  })
+  main()
+}`;
+
+test("a reading taken before a loop that the first iteration repeats in the same tick stays in the register of that iteration", () => {
+  const code = spreadChecked(RAMP(""));
+  expect(code).toContain("l rr16 d0 Pressure");
+  expect(code).not.toMatch(/l r\d+ d0 Pressure/);
+  expect(code.split("\n").length).toBe(12);
+  const paused = spreadChecked(RAMP("yield"));
+  expect(paused).not.toContain("rr16");
+});
+
+const DRIFT = (end: number): string => `device sensor: GasSensor at d0
+device display: ConsoleLED5 at d1
+fn main() {
+  let start = sensor.Temperature
+  range(1, ${end}).forEach(fn(n, index) => {
+    sleep 1
+    let drift = sensor.Temperature - start
+    self.mem(index) <- drift
+    display.Setting <- drift * n
+  })
+  main()
+}`;
+
+test("the restart of a counted loop folds into its head when the reading before it lands in register sp", () => {
+  const code = spreadChecked(DRIFT(7));
+  expect(code.split("\n")[0]).toBe("l rr16 d0 Temperature");
+  expect(code).toContain("mod sp sp 6\nj 0");
+  expect(code.split("\n").length).toBe(9);
+  const long = spreadChecked(DRIFT(20));
+  expect(long).not.toContain("rr16");
+});
+
+const LOOKUP = (top: number): string => `device sensor: GasSensor at d0
+device display: ConsoleLED5 at d1
+device dial: LogicDial at d2
+fn main() {
+  let level = sensor.Pressure
+  [2, 4, 6, 8, 10, 12, 14, 16].forEach(fn(t, n) => {
+    self.mem(n) <- min(100, level * t)
+  })
+  display.Setting <- self.mem(clamp(round(dial.Setting), 0, ${top}))
+  yield
+  main()
+}`;
+
+test("at level 2 a clamped dynamic read of a spread array becomes an indirect operand", () => {
+  const code = spreadChecked(LOOKUP(7), 2);
+  expect(code).toMatch(/^s d1 Setting rr\d+$/m);
+  expect(code).not.toContain("get");
+  expect(spreadChecked(LOOKUP(7))).toContain("get");
+  expect(spreadChecked(LOOKUP(9), 2)).toContain("get");
+});

@@ -3,29 +3,28 @@ l r0 d0 Pressure
 l r1 d0 RatioCarbonDioxide
 sgt r4 r1 0.02
 slt r0 r0 90
-select r8 r4 3 r0
+select r5 r4 3 r0
 l r7 d1 Ratio
-lb r0 HASH("StructureSolarPanel") Charge Sum
+lb r6 HASH("StructureSolarPanel") Charge Sum
 clamp r1 sp 0.25 0.95
 slt sp r7 r1
-sgt r6 r0 50
-seq r5 r8 1
-sb HASH("StructureActiveVent") On r5
+sgt r6 r6 50
+sb HASH("StructureActiveVent") On rr4
 sbn HASH("StructureDigitalValve") HASH("Scrubber") On r4
 l r0 d0 Temperature
 slt r0 r0 291
 sb HASH("StructureWallHeater") On rr16
 s d2 On sp
-sub r0 r8 r2
+sub r0 r5 r2
 sb HASH("StructureFlashingLight") On r0
-s d3 Lock r8
+s d3 Lock r5
 mul r0 r7 100
 s d4 Setting r0
 select r0 r6 2 0
 select r0 sp 5 r0
 select r0 r5 3 r0
-select r8 r4 4 r0
-s d4 Color r8
+select r5 r4 4 r0
+s d4 Color r5
 l r0 d5 Setting
 s d4 Mode r0
 ext r2 148 r2 3

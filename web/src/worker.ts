@@ -20,11 +20,15 @@ const run = (source: string, options: CompileOptions): CompiledOutput => {
 };
 
 addEventListener("message", (event: MessageEvent<CompileRequest>) => {
-  const { id, source, draftOnly } = event.data;
+  const { id, source, draftOnly, level } = event.data;
   try {
-    send({ id, phase: "draft", output: run(source, DRAFT) });
+    if (level === 0) {
+      send({ id, phase: "final", output: run(source, { level }) });
+      return;
+    }
+    send({ id, phase: "draft", output: run(source, { ...DRAFT, level }) });
     if (!draftOnly) {
-      send({ id, phase: "final", output: run(source, {}) });
+      send({ id, phase: "final", output: run(source, { level }) });
     }
   } catch (e) {
     if (e instanceof CompileError) {

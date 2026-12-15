@@ -77,11 +77,13 @@ const clampNet = (value: number, min: number, max: number): number => {
   return value;
 };
 
-const netMax = (a: number, b: number): number => (Number.isNaN(a) || Number.isNaN(b) ? NaN : Math.max(a, b));
-const netMin = (a: number, b: number): number => (Number.isNaN(a) || Number.isNaN(b) ? NaN : Math.min(a, b));
+export const netMax = (a: number, b: number): number => (a > b || Number.isNaN(a) ? a : b);
+export const netMin = (a: number, b: number): number => (a < b || Number.isNaN(a) ? a : b);
 
 const APPROX_FLOOR = 1.1210387714598537e-44;
-const approx = (a: number, b: number, c: number): boolean => Math.abs(a - b) <= Math.max(c * Math.max(Math.abs(a), Math.abs(b)), APPROX_FLOOR);
+const approxSpan = (a: number, b: number, c: number): number => Math.max(c * Math.max(Math.abs(a), Math.abs(b)), APPROX_FLOOR);
+export const approx = (a: number, b: number, c: number): boolean => Math.abs(a - b) <= approxSpan(a, b, c);
+const apart = (a: number, b: number, c: number): boolean => Math.abs(a - b) > approxSpan(a, b, c);
 
 const bit = (b: boolean): number => (b ? 1 : 0);
 
@@ -156,8 +158,8 @@ export const pureOps: Record<string, PureOp> = {
     const r = a % b;
     return r < 0 ? r + b : r;
   }),
-  max: binary(netMax, { commutative: true }),
-  min: binary(netMin, { commutative: true }),
+  max: binary(netMax),
+  min: binary(netMin),
   pow: binary((a, b) => Math.pow(a, b)),
   atan2: binary((a, b) => Math.atan2(a, b)),
   abs: unary(Math.abs),
@@ -185,7 +187,7 @@ export const pureOps: Record<string, PureOp> = {
   seq: binary((a, b) => bit(a === b), { boolResult: true, commutative: true }),
   sne: binary((a, b) => bit(a !== b), { boolResult: true, commutative: true }),
   sap: ternary((a, b, c) => bit(approx(a, b, c)), { boolResult: true }),
-  sna: ternary((a, b, c) => bit(!approx(a, b, c)), { boolResult: true }),
+  sna: ternary((a, b, c) => bit(apart(a, b, c)), { boolResult: true }),
   sltz: unary((a) => bit(a < 0), { boolResult: true }),
   sgtz: unary((a) => bit(a > 0), { boolResult: true }),
   slez: unary((a) => bit(a <= 0), { boolResult: true }),
@@ -193,7 +195,7 @@ export const pureOps: Record<string, PureOp> = {
   seqz: unary((a) => bit(a === 0), { boolResult: true }),
   snez: unary((a) => bit(a !== 0), { boolResult: true }),
   sapz: binary((a, c) => bit(approx(a, 0, c)), { boolResult: true }),
-  snaz: binary((a, c) => bit(!approx(a, 0, c)), { boolResult: true }),
+  snaz: binary((a, c) => bit(apart(a, 0, c)), { boolResult: true }),
   snan: unary((a) => bit(Number.isNaN(a)), { boolResult: true }),
   snanz: unary((a) => bit(!Number.isNaN(a)), { boolResult: true }),
   and: binary((a, b) => longToDouble(variableLong(a, true) & variableLong(b, true)), { commutative: true }),
@@ -210,6 +212,10 @@ export const pureOps: Record<string, PureOp> = {
   ext: ternary(extract),
 };
 
+export const PICK = "pick";
+
+export const pickValue = ([index = NaN, ...table]: number[]): number => table[roundHalfEven(index)] ?? NaN;
+
 export const branchConditions: Record<string, { arity: number; test: (args: number[]) => boolean }> = {
   lt: { arity: 2, test: ([a = NaN, b = NaN]) => a < b },
   gt: { arity: 2, test: ([a = NaN, b = NaN]) => a > b },
@@ -218,7 +224,7 @@ export const branchConditions: Record<string, { arity: number; test: (args: numb
   eq: { arity: 2, test: ([a = NaN, b = NaN]) => a === b },
   ne: { arity: 2, test: ([a = NaN, b = NaN]) => a !== b },
   ap: { arity: 3, test: ([a = NaN, b = NaN, c = NaN]) => approx(a, b, c) },
-  na: { arity: 3, test: ([a = NaN, b = NaN, c = NaN]) => !approx(a, b, c) },
+  na: { arity: 3, test: ([a = NaN, b = NaN, c = NaN]) => apart(a, b, c) },
   ltz: { arity: 1, test: ([a = NaN]) => a < 0 },
   gtz: { arity: 1, test: ([a = NaN]) => a > 0 },
   lez: { arity: 1, test: ([a = NaN]) => a <= 0 },
@@ -226,7 +232,7 @@ export const branchConditions: Record<string, { arity: number; test: (args: numb
   eqz: { arity: 1, test: ([a = NaN]) => a === 0 },
   nez: { arity: 1, test: ([a = NaN]) => a !== 0 },
   apz: { arity: 2, test: ([a = NaN, c = NaN]) => approx(a, 0, c) },
-  naz: { arity: 2, test: ([a = NaN, c = NaN]) => !approx(a, 0, c) },
+  naz: { arity: 2, test: ([a = NaN, c = NaN]) => apart(a, 0, c) },
   nan: { arity: 1, test: ([a = NaN]) => Number.isNaN(a) },
 };
 

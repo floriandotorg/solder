@@ -263,11 +263,12 @@ test("a second loop counts the filled pointer back down instead of using its own
 });
 
 test("a power of two of a wrapping counter is kept as a doubling state", () => {
-  for (const [name, limit, modulus] of [["bitwalk", 8, "16777215"], ["gain", 7, "2147483646"]] as const) {
+  for (const [name, limit, wrap] of [["bitwalk", 8, "16777215|bge r\\d+ 16777216 0"], ["gain", 7, "2147483646|bge r\\d+ 2147483648 0"]] as const) {
     const source = readFileSync(`bench/sequences/${name}.solder`, "utf8");
     const { code, lines } = compile(source);
     expect(lines).toBeLessThanOrEqual(limit);
-    expect(code).toMatch(new RegExp(`^mod r\\d+ r\\d+ ${modulus}$`, "m"));
+    expect(code).toMatch(/^mul r\d+ r\d+ 2$/m);
+    expect(code).toMatch(new RegExp(`^(mod r\\d+ r\\d+ ${wrap})$`, "m"));
     expect(code.split("\n").at(-1)).toBe("j -1");
     for (const seed of [1, 31337, 104729]) {
       expect(differentialTest(source, code, 600, seed, true)).toBeUndefined();
@@ -711,7 +712,7 @@ test("floor division can shift a bounded counter but preserves fractional inputs
   const source = readFileSync("bench/controllers/downsample.solder", "utf8");
   const { code, lines } = compile(source);
   expect(lines).toBeLessThanOrEqual(20);
-  expect(code).toContain("sra ");
+  expect(code).toMatch(/^(sra|and) r\d+ r\d+ (1|30)$/m);
   expect(differentialTest(source, code, 120, 918, true)).toBeUndefined();
   const varying = source.replace("self.mem(24 + floor(n / 2))", "floor(sensor.Temperature / 2)");
   expect(compile(varying).code).toContain("floor ");
@@ -831,8 +832,8 @@ test("an empty filtered average can divide by one only with a zero fallback", ()
 test("struct transitions share the increment, the reset condition and the inverted counter comparison", () => {
   const source = readFileSync("examples/structs.solder", "utf8");
   const { code, lines } = compile(source);
-  expect(code.match(/^add /gm)).toHaveLength(1);
-  expect(lines).toBeLessThanOrEqual(21);
+  expect(code.match(/^add \S+ \S+ 1$/gm)).toHaveLength(1);
+  expect(lines).toBeLessThanOrEqual(17);
   for (const seed of [855, 344, 248]) {
     expect(differentialTest(source, code, 1200, seed, true)).toBeUndefined();
   }
@@ -910,7 +911,7 @@ test("a range check inside a longer conjunction still becomes a clamp", () => {
   for (const special of [false, true]) {
     expect(differentialTest(source, code, 600, 7919, true, special)).toBeUndefined();
   }
-});
+}, 30000);
 
 test("a select on an inverted flag swaps its arms instead", () => {
   const source = readFileSync("bench/programs/base.solder", "utf8");

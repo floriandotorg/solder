@@ -6,8 +6,17 @@ import { formatFunc, instUses, termUses, type Func } from "./ir/ir";
 import { game, hashSource } from "./game";
 import { CompileError, type Expr, type Pattern, type Program } from "./lang/ast";
 import { parse } from "./lang/parser";
+import { DEFAULT_LEVEL, experimental, withLevel, type Level } from "./level";
+import { repeatsFreely, withoutPause } from "./opt/budget";
+import { refineListing } from "./backend/listing";
+import { settleLimitedConstants } from "./opt/settle";
+import { shiftCarriedValues } from "./opt/carry";
+import { advanceCyclicStates } from "./opt/states";
+import { splitStates } from "./opt/onehot";
+import { mirrorBands } from "./opt/mirror";
 import { lowerProgram, type EnumEncoding } from "./lower/lower";
-import { blendScaledSums } from "./opt/blend";
+import type { DeviceVal } from "./lower/values";
+import { blendScaledSums, dropDeviceClamps, dropSettledLimits, foldWholeReads } from "./opt/blend";
 import { commonSubexpressions } from "./opt/cse";
 import { eliminateDeadCode } from "./opt/dce";
 import { simplifyCfg } from "./opt/simplify";
@@ -15,7 +24,7 @@ import { beamSearch, optimizeIr, type SearchOptions } from "./search";
 
 export { optimizeIr } from "./search";
 
-export type CompileOptions = { optimize?: boolean; search?: Partial<SearchOptions>; encodings?: boolean; effort?: number };
+export type CompileOptions = { optimize?: boolean; level?: Level; search?: Partial<SearchOptions>; encodings?: boolean; effort?: number };
 
 export type CompileResult = { code: string; lines: number; ir: string; encoding: EnumEncoding; explored: number };
 
@@ -43,8 +52,14 @@ const build = (program: Program, encoding: EnumEncoding | undefined, search: Sea
   return result;
 };
 
-const buildUncached = (program: Program, encoding: EnumEncoding | undefined, search: SearchOptions): { func: Func; result: Generated; explored: number } => {
+const buildUncached = (program: Program, encoding: EnumEncoding | undefined, search: SearchOptions, flags?: (func: Func) => boolean): { func: Func; result: Generated; explored: number } => {
   const lowered = lowerProgram(program, encoding);
+  if (flags) {
+    simplifyCfg(lowered.func);
+  }
+  if (flags && !flags(lowered.func)) {
+    throw new CompileError("no state to split");
+  }
   optimizeIr(lowered.func);
   let best = beamSearch(lowered.func, { unsafeDevices: lowered.presenceChecked }, search);
   const remaining = () => best.explored < (search.maxExplored ?? Infinity);
@@ -82,6 +97,9 @@ const buildUncached = (program: Program, encoding: EnumEncoding | undefined, sea
       const original = cloneFunc(func);
       const shared = commonSubexpressions(func);
       blendScaledSums(func);
+      foldWholeReads(func);
+      dropDeviceClamps(func);
+      dropSettledLimits(func);
       eliminateDeadCode(func);
       measure(func, "source");
       measure(func, "scheduled");
@@ -111,7 +129,62 @@ const buildUncached = (program: Program, encoding: EnumEncoding | undefined, sea
     optimizeIr(func, true);
     measure(func, "identities");
   }
+  for (const first of [false, true]) {
+    const shifted = cloneFunc(best.func);
+    if (shiftCarriedValues(shifted, first)) {
+      const result = generate(shifted);
+      if (betterResult(result, best.result)) {
+        best = { func: shifted, result, explored: best.explored + 1 };
+        break;
+      }
+    }
+  }
+  for (const origin of new Set([best.func, lowered.func])) {
+    const cyclic = cloneFunc(origin);
+    if (!advanceCyclicStates(cyclic)) {
+      continue;
+    }
+    try {
+      const result = generate(cyclic);
+      if (result.lines.length < best.result.lines.length) {
+        best = { func: cyclic, result, explored: best.explored + 1 };
+      }
+    } catch (error) {
+      if (!(error instanceof CompileError)) {
+        throw error;
+      }
+    }
+  }
+  const settled = cloneFunc(best.func);
+  if (settleLimitedConstants(settled)) {
+    optimizeIr(settled);
+    const result = attemptGenerate(settled);
+    if (result && betterResult(result, best.result)) {
+      best = { func: settled, result, explored: best.explored + 1 };
+    }
+  }
+  const refined = refineListing(best.result.lines, lowered.devices);
+  if (refined) {
+    best = { ...best, result: { ...best.result, lines: refined, chars: refined.reduce((sum, line) => sum + line.length + 1, 0) } };
+  }
+  if (experimental() && repeatsFreely(best.func, lowered.devices)) {
+    const lines = withoutPause(best.result.lines);
+    if (lines) {
+      best = { ...best, result: { ...best.result, lines, chars: lines.reduce((sum, line) => sum + line.length + 1, 0) } };
+    }
+  }
   return best;
+};
+
+const attemptGenerate = (func: Func): Generated | undefined => {
+  try {
+    return generate(func);
+  } catch (error) {
+    if (error instanceof CompileError) {
+      return undefined;
+    }
+    throw error;
+  }
 };
 
 const integerConstants = (func: Func): number[] => {
@@ -364,15 +437,52 @@ const nameHashes = (lines: string[]): string[] => {
 
 const betterResult = (a: Generated, b: Generated): boolean => a.lines.length < b.lines.length || (a.lines.length === b.lines.length && a.chars < b.chars);
 
+const RESERVED = /^(r+\d+|dr*\d+|sp|ra|db|start|end|step\d+)$/;
+
+const nameDevices = (lines: string[], devices: DeviceVal[]): string[] => {
+  const taken = new Set(lines.flatMap((line) => line.split(" ")));
+  const pins = new Map<string, string>();
+  for (const device of devices) {
+    const { binding, label } = device;
+    if (binding.k === "pin" && /^[A-Za-z_]\w*$/.test(label) && !RESERVED.test(label) && !taken.has(label) && ![...pins.values()].includes(label)) {
+      pins.set(`d${binding.pin}`, label);
+    }
+  }
+  const named = lines.map((line) => line.split(" ").map((token) => pins.get(token) ?? token).join(" "));
+  return [...[...pins].map(([pin, label]) => `alias ${label} ${pin}`), ...named];
+};
+
+const withFlags = (program: Program, search: SearchOptions, flags: (func: Func) => boolean): { func: Func; result: Generated; explored: number } | undefined => {
+  try {
+    return buildUncached(program, undefined, search, flags);
+  } catch (error) {
+    if (error instanceof CompileError) {
+      return undefined;
+    }
+    throw error;
+  }
+};
+
+const compileReadable = (program: Program): CompileResult => {
+  const lowered = lowerProgram(program);
+  simplifyCfg(lowered.func);
+  const lines = nameDevices(nameHashes(generate(lowered.func, false).lines), lowered.devices);
+  return { code: lines.join("\n"), lines: lines.length, ir: formatFunc(lowered.func), encoding: new Map(), explored: 1 };
+};
+
 export const compile = (source: string, options: CompileOptions = {}): CompileResult => {
   const program = parse(source);
-  if (options.optimize === false) {
-    const lowered = lowerProgram(program);
-    simplifyCfg(lowered.func);
-    const plain = generate(lowered.func, false);
-    return { code: nameHashes(plain.lines).join("\n"), lines: plain.lines.length, ir: formatFunc(lowered.func), encoding: new Map(), explored: 1 };
+  const level = options.optimize === false ? 0 : options.level ?? DEFAULT_LEVEL;
+  if (level === 0) {
+    return compileReadable(program);
   }
-  const search = { ...DEFAULT_SEARCH, ...options.search };
-  const result = options.encodings === false ? { encoding: new Map(), ...build(program, undefined, search) } : encodingSearch(program, search, options.effort ?? 120);
-  return { code: nameHashes(result.result.lines).join("\n"), lines: result.result.lines.length, ir: formatFunc(result.func), encoding: result.encoding, explored: result.explored };
+  return withLevel(level, () => {
+    const search = { ...DEFAULT_SEARCH, ...options.search };
+    const found = options.encodings === false ? { encoding: new Map(), ...build(program, undefined, search) } : encodingSearch(program, search, options.effort ?? 120);
+    const result = [splitStates, mirrorBands].reduce((best, flags) => {
+      const split = withFlags(program, search, flags);
+      return split && betterResult(split.result, best.result) ? { ...best, ...split } : best;
+    }, found);
+    return { code: nameHashes(result.result.lines).join("\n"), lines: result.result.lines.length, ir: formatFunc(result.func), encoding: result.encoding, explored: result.explored };
+  });
 };

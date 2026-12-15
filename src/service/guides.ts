@@ -421,6 +421,14 @@ j 0
 
 Paste it into the IC editor unchanged. Jump targets are line numbers counted from 0, so a line added at the top would break every jump. A negative jump such as \`j -3\` is on purpose: it waits one tick, then continues at line 3. A chip holds 128 lines of at most 90 characters and 4096 characters in total, and the compiler warns when a program does not fit. Prefab hashes and device names appear as \`HASH("StructureWallLight")\` instead of long numbers. The game computes the same value, and where the call would make a line too long the number stays.
 
+## Optimization levels
+
+The menu in the top bar chooses how far the compiler goes.
+
+- **O0 readable** does not optimize. Devices keep their names, jumps go to labels and every pause is a \`yield\`, so the output is easy to follow and to edit by hand.
+- **O1 verified** is the default. It uses only what follows from the instruction set, checked against the game code and simulated with arbitrary inputs.
+- **O2 experimental** also relies on how particular devices behave in the current game version: a dial setting is a whole number, gas sensors and batteries never read NaN, volume pumps clamp their own setting, and a loop without state may run without a pause until the tick's 128 instructions are used up. It is checked as closely as possible, but a game update can break it.
+
 ## What it optimizes
 
 - Every call that is not a tail call is inlined. Functions, lambdas, tuples, arrays and structs exist only at compile time and cost nothing on the chip.

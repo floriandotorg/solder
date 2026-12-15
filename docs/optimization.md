@@ -21,6 +21,8 @@ All rules below come from the decompiled game code (`Assets.Scripts.Objects.Elec
 | `round` rounds half to even, `mod` is never negative, `lerp` clamps `t` | `Math.Round`, `_MOD_Operation`, `RocketMath.Lerp` | Exact constant folding |
 | `Maximum` is both LogicType 23 and BatchMode 3 | `EnumValuedVariable<T>` resolves by type | The emulator resolves operands by type |
 | The hash is CRC32 (`Animator.StringToHash`) | Verified against `StructureSolarPanel` | Hashes are computed at compile time |
+| A number literal is read with at most 18 significant digits, without exponents, and `-0` is positive zero | `double.TryParse` with `NumberStyles.Number`, the old `NumberToDouble` | The emitter checks every constant against a port of that parser (`src/ic10/number.ts`) and builds a negative zero with `mul r 0 -1` |
+| `max` and `min` return their second operand when both are equal | `Math.Max`, `Math.Min` of the game's runtime | Zeros of different sign are not interchangeable, the two operations are not treated as commutative |
 | `rr5` reads the register whose number is stored in `r5` | Indirect register operands, as emulated in `src/ic10/machine.ts` | A choice between two registers needs no instruction of its own |
 
 ## Pipeline
@@ -79,6 +81,14 @@ Three properties of the chip save lines in most programs with a loop.
 * **Switches read at least 1 as on.** When a wrapping counter is only compared with a constant and the result only goes to `On`, `Open`, `Lock` or `Activate`, the counter is scaled so that it is at least 1 exactly in the ticks where the comparison holds. `lamps.On <- t < 600` with `t` wrapping at 1200 becomes `add r0 r0 0.001667022705078125`, `mod r0 r0 2.00042724609375` and a write of `r0`. The step is a multiple of a power of two, so every value is exact, and the compiler steps through the whole period with the game's arithmetic before it accepts the scale.
 
 A program that ends with one more tick of constant writes after a counted loop turns into a circular loop as well. The pointer wraps to zero in that tick, and a `select` on the pointer picks the constant: `select r0 sp r0 0`. When the second of two loops reads back what the first one pushed in the same order, it counts the pointer down again and computes the address as `size - sp`, so neither loop needs a reset.
+
+### Mirrored halves of a sequence
+
+A program that is a chain of constant writes and waits and whose second half repeats the first with other pins, values or wait conditions keeps one body (`src/backend/phases.ts`). The phase is in `sp`, which is zero whenever the program starts at line 0, because the game clears it together with the program counter in `SetSourceCode` and in `Reset`. `sub sp 1 sp` flips it once per pass. Operands that differ between the halves read the phase: `dr16` for a pin, `sp` for a written 0 or 1, and `rr16` for a wait whose two conditions sit in `r0` and `r1`. Writes that need the phase of the previous half are placed in front of the flip. The airlock example goes from 22 lines to 15.
+
+### Loop exits
+
+Two peepholes in `src/backend/emit.ts` remove the `yield` in front of a loop branch whose exit continues elsewhere. `testFirst` moves the exit test of a counted loop in front of its body and pauses in the jump back; it checks that the start value fails the test and that the counter is only ever set and stepped by constants. `sharePauses` handles a loop over the stack pointer whose exit has to pause and then go to line 0: the branch pauses itself, and the exit jumps to another `yield` whose following branch is known to reach line 0 with that pointer value.
 
 ### `and` and `or` through indirect registers
 
@@ -146,6 +156,26 @@ If a select on a flag that is 0 or 1 has a single use, the using instruction can
 The `sp` swap leaves `r0` and `r1` alone when a table uses them. If two tables need different values in the same register at the same time, the allocator rejects the layout and the compiler keeps the selects.
 
 See the [assembly size arena](../bench/README.md) for the 76 programs (66 benchmarks and the ten examples), iteration results and validation details.
+
+## Optimization levels
+
+The compiler has three levels. One rule holds for all of them: the emitted program has to work in the game exactly as the source says.
+
+* `O0` does not optimize. The backend selects instructions, assigns registers and lays the blocks out once. Devices get an `alias` line, jump targets are labels and every pause is a `yield`. The result is longer than the game needs but can be read and edited by hand.
+* `O1`, the default, contains every optimization in this document that follows from the chip alone. The simulator feeds any number into every device read, including NaN and infinity, and rejects a program that runs out of the instruction budget.
+* `O2` adds what follows from the behavior of particular devices. `src/level.ts` holds the current level for the duration of one compilation, and passes ask `experimental()` before they use such a fact.
+
+| Fact used at `O2` | Source in the game | Use for the compiler |
+|---|---|---|
+| A dial setting is a whole number from 0 up | `LogicDial.Setting`: `(int)Mathf.Clamp((float)value, 0f, Mode)` | `round`, `floor`, `abs` and `max(0, ...)` of the reading are dropped |
+| Gas sensor readings and battery ratio, charge and maximum are never NaN, ratios stay between 0 and 1 | `GasSensor.GetLogicValue`, `Battery.PowerStored` clamped to `[0, PowerMaximum]` | Ordered comparisons may be inverted, a state needs no extra instruction to hold on NaN |
+| `On`, `Open`, `Lock` and `Power` read 0 or 1 | `Device.GetLogicValue`: `OnOff ? 1 : 0` and so on | A wait on a lever compares the reading with the phase register directly |
+| A volume pump clamps its own `Setting` | `DeviceAtmospherics.OutputSetting`, prefab values `MinSetting` 0 and `MaxSetting` 10 (turbo pumps 100) | A `clamp` whose bounds contain that range is not emitted |
+| A chip that uses up its 128 instructions continues on the next tick | `ProgrammableChip.Execute(int runCount)` | A loop without state that writes only levels to devices it does not read, or values to its own memory, needs no `yield` |
+
+The prefab values come from the game's asset files, read with UnityPy and type trees generated from the game's own assemblies. The same files show which prefab uses which class, so `StructureGasSensor`, `StructureBattery` and `StructureLogicDial` are known to run the code quoted above. The facts live in `src/game/index.ts` (`readFact`, `writeLimits`), the differential test takes them as its `game` rule set, and the simulated pump stores a setting the way the game does.
+
+What stays uncertain at `O2`: the facts describe one game version, a mod can change a prefab, and the loop without a pause costs processor time in the game because the chip always runs its full budget. Some `O2` passes also swap writes to different devices within one tick, which assumes that nothing in the game looks at a device between two instructions of one chip.
 
 ## Test environment
 

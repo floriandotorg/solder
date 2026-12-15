@@ -4,7 +4,7 @@ import { cloneFunc } from "./ir/clone";
 import { formatFunc, type Func } from "./ir/ir";
 import { CompileError } from "./lang/ast";
 import { carryComparison, mergeSignedThresholds, mergeThresholds, reuseBranchConditions, splitConditions, threadKnownBranches } from "./opt/conditions";
-import { blendScaledSums } from "./opt/blend";
+import { blendScaledSums, dropDeviceClamps, dropSettledLimits, foldWholeReads } from "./opt/blend";
 import { commonSubexpressions, hoistSharedOperations } from "./opt/cse";
 import { packCyclicCounters, scaleThresholdCounters } from "./opt/cycles";
 import { mergeExclusiveWrites } from "./opt/guards";
@@ -45,6 +45,9 @@ export const optimizeIr = (func: Func, preserveIdentities = false): void => {
       carryComparison(func),
       superoptimizeFinite(func),
       blendScaledSums(func),
+      foldWholeReads(func),
+      dropDeviceClamps(func),
+      dropSettledLimits(func),
     ].some(Boolean);
     if (!changed) {
       return;

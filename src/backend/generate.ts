@@ -1,10 +1,17 @@
 import type { Func } from "../ir/ir";
 import { CompileError } from "../lang/ast";
-import { chainLayout, joinPauses, linearize, linkCounters, linkStates, peephole, physicalRegisters, reachableBlocks, render } from "./emit";
+import { chainLayout, joinPauses, linearize, linkCounters, linkStates, peephole, physicalRegisters, reachableBlocks, render, renderReadable, sharePauses, testFirst } from "./emit";
 import { selectInstructions, type Features } from "./isel";
 import { pureOps } from "../ic10/semantics";
-import { mSuccessors, SPARE, type MFunc, type MInst } from "./mir";
+import { mSuccessors, NAN_SENSITIVE, SPARE, type MFunc, type MInst, type MTerm } from "./mir";
 import { rollLoops } from "./loops";
+import { shareLoopTails } from "./tails";
+import { countInGuard } from "./guards";
+import { foldEpilogue } from "./epilogue";
+import { reverseCopies, rotateLoop } from "./rotate";
+import { foldPhases } from "./phases";
+import { linkDispatch } from "./dispatch";
+import { spreadLoops } from "./spread";
 import { allocateRegisters, tableRegisters } from "./regalloc";
 
 export type Generated = { lines: string[]; chars: number; rolled: boolean };
@@ -80,16 +87,45 @@ const emit = (mfunc: MFunc, optimize: boolean, preserveYieldOrder: boolean, inOr
   const alloc = allocateRegisters(mfunc, new Set(), optimize, inOrder);
   removeSelfMoves(mfunc, alloc);
   let best: Generated | undefined;
-  const variants: [MFunc, Map<number, number>][] = [[mfunc, alloc], ...zeroInitVariants(mfunc, alloc)];
-  for (const [variant, registers] of variants) {
+  const layouts: [MFunc, Map<number, number>][] = [[mfunc, alloc], ...zeroInitVariants(mfunc, alloc)];
+  const blocks = [...mfunc.blocks.values()];
+  const pausing = blocks.some((block) => block.insts.some((inst) => inst.op === "yield"));
+  const ordered = (term: MTerm): boolean => term.k === "branch" && term.invertible && NAN_SENSITIVE.has(term.cond);
+  const direct = optimize && pausing && blocks.length <= MAX_DIRECT_BLOCKS && blocks.some((block) => ordered(block.term))
+    ? layouts.map(([variant, registers]): [MFunc, Map<number, number>] => [{
+      ...variant,
+      blocks: new Map([...variant.blocks].map(([id, block]) => [id, ordered(block.term) && block.term.k === "branch" ? { ...block, term: { ...block.term, invertible: false } } : block])),
+    }, registers])
+    : [];
+  for (const [variant, registers] of [...layouts, ...direct]) {
     const [preferred, alternative] = [chainLayout(variant, true), chainLayout(variant, false)];
     for (const order of preferred.join() === alternative.join() ? [preferred] : [preferred, alternative]) {
       const code = peephole(linearize(variant, order), registers);
-      const rolled = optimize ? rollLoops(code, registers) : undefined;
-      const lines = render(linkStates(linkCounters(rolled ? joinPauses(rolled) : physicalRegisters(joinPauses(code), registers))), new Map());
-      const candidate = { lines, rolled: !!rolled, chars: lines.reduce((acc, l) => acc + l.length + 1, 0) };
-      if (!best || better(candidate, best)) {
-        best = candidate;
+      const reversed = optimize ? reverseCopies(code, registers) : undefined;
+      for (const input of reversed ? [code, reversed] : [code]) {
+        const rolled = optimize ? rollLoops(input, registers) : undefined;
+        const merged = rolled ? shareLoopTails(rolled) : undefined;
+        const guarded = rolled ? countInGuard(merged ?? rolled) : undefined;
+        for (const plan of [rolled, ...(merged ? [merged] : []), ...(guarded ? [guarded] : [])]) {
+          const shaped = plan ? joinPauses(plan) : physicalRegisters(joinPauses(input), registers);
+          const rotated = rotateLoop(shaped);
+          const shapes = input === reversed ? [rotated] : [shaped, foldEpilogue(shaped), rotated];
+          for (const shape of shapes) {
+            if (!shape) {
+              continue;
+            }
+            const ordered = testFirst(sharePauses(shape));
+            const linked = spreadLoops(foldPhases(linkStates(linkCounters(ordered))));
+            const dispatched = linkDispatch(ordered);
+            for (const final of dispatched ? [linked, dispatched] : [linked]) {
+              const lines = render(final, new Map());
+              const candidate = { lines, rolled: !!rolled, chars: lines.reduce((acc, l) => acc + l.length + 1, 0) };
+              if (!best || better(candidate, best)) {
+                best = candidate;
+              }
+            }
+          }
+        }
       }
     }
   }
@@ -100,6 +136,7 @@ const emit = (mfunc: MFunc, optimize: boolean, preserveYieldOrder: boolean, inOr
 };
 
 const UNROLLED_SIZE = 400;
+const MAX_DIRECT_BLOCKS = 12;
 
 const attempt = (build: () => Generated): Generated | undefined => {
   try {
@@ -112,7 +149,23 @@ const attempt = (build: () => Generated): Generated | undefined => {
   }
 };
 
+const emitReadable = (mfunc: MFunc): Generated => {
+  const reachable = reachableBlocks(mfunc);
+  for (const id of [...mfunc.blocks.keys()]) {
+    if (!reachable.has(id)) {
+      mfunc.blocks.delete(id);
+    }
+  }
+  const alloc = allocateRegisters(mfunc, new Set(), false, false);
+  removeSelfMoves(mfunc, alloc);
+  const lines = renderReadable(linearize(mfunc, chainLayout(mfunc, true)), alloc);
+  return { lines, rolled: false, chars: lines.reduce((acc, l) => acc + l.length + 1, 0) };
+};
+
 export const generate = (func: Func, optimize = true, preserveYieldOrder = false, inOrder = false): Generated => {
+  if (!optimize) {
+    return emitReadable(selectInstructions(func, false).mfunc);
+  }
   const select = (features: Features) => selectInstructions(func, optimize, features);
   const full = select({ ladders: optimize, tables: optimize, lookups: optimize, writes: optimize });
   if (!full.applied.ladders && !full.applied.tables && !full.applied.writes) {
@@ -135,6 +188,7 @@ export const generate = (func: Func, optimize = true, preserveYieldOrder = false
     ...(ladders && tables ? [{ ladders: true, tables: false, lookups: false }, { ladders: false, tables: true, lookups: false }] : []),
     ...(lookups ? [{ ladders: true, tables, lookups: false }] : []),
     ...(lookups && tables ? [{ ladders: true, tables: false, lookups: true }] : []),
+    ...(full.applied.detach ? [{ ladders, tables, lookups, writes, detach: true }] : []),
   ];
   const candidates = [...partial.map((features) => () => emit(select(features).mfunc, optimize, preserveYieldOrder, inOrder)), () => emit(full.mfunc, optimize, preserveYieldOrder, inOrder)];
   for (const build of candidates) {

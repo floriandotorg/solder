@@ -1,7 +1,8 @@
-import { deviceTypes, game, housingType, logicTypeId, lookupPrefabHash, shortName, textHash, type DeviceInfo } from "../game";
+import { deviceTypes, game, housingType, logicTypeId, lookupPrefabHash, readFact, shortName, textHash, writeLimits, type DeviceInfo } from "../game";
 import { packAscii6, pureOps } from "../ic10/semantics";
 import { CompileError, type Expr, type Item, type MatchArm, type Param, type Pattern, type Program, type Span, type Stmt, type TypeExpr } from "../lang/ast";
 import { Func, konst, vref, type Block, type BatchRef, type DeviceRef, type Inst, type Operand } from "../ir/ir";
+import { experimental } from "../level";
 import { stdModules } from "../std";
 import { parse } from "../lang/parser";
 import { BOOL, NUM, bindingKey, describeValue, scalarName, scopeOf, staticKey, type CVal, type Cont, type DeviceVal, type Env, type FnLike, type FnVal, type ModuleScope, type Scalar, type Shape, type StructDef } from "./values";
@@ -787,7 +788,8 @@ class Lowerer {
     }
     const prop = this.logicType(dev, name, span, "read");
     const dst = this.fresh();
-    this.emit({ k: "load", dst, dev: this.deviceRef(dev), prop: konst(prop) });
+    const fact = experimental() ? readFact(dev.info.prefab, name) : undefined;
+    this.emit({ k: "load", dst, dev: this.deviceRef(dev), prop: konst(prop), ...(fact ? { fact } : {}) });
     return { k: "scalar", ty: this.propType(name), op: vref(dst) };
   }
 
@@ -1801,10 +1803,11 @@ class Lowerer {
     }
     const prop = this.logicType(owner, target.name, target.span, "write");
     const value = this.storeValue(valueExpr, env, this.propType(target.name), target.name);
+    const limits = experimental() ? writeLimits(owner.info.prefab, target.name) : undefined;
     if (owner.binding.k === "batch") {
-      this.emit({ k: "storeBatch", batch: this.batchRef(owner), prop: konst(prop), value });
+      this.emit({ k: "storeBatch", batch: this.batchRef(owner), prop: konst(prop), value, ...(limits ? { limits } : {}) });
     } else {
-      this.emit({ k: "store", dev: this.deviceRef(owner), prop: konst(prop), value });
+      this.emit({ k: "store", dev: this.deviceRef(owner), prop: konst(prop), value, ...(limits ? { limits } : {}) });
     }
   }
 

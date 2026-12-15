@@ -182,6 +182,7 @@ a.ghost {
 
 .count {
   margin-left: auto;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
   color: var(--dim);
 }

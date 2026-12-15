@@ -1,6 +1,136 @@
 # Assembly size arena
 
-Run `bun run arena` from the repository root. Add `--show` to print the generated IC10. The arena uses the default compiler and counts the physical lines of each emitted program. The score is the sum of those counts, so a line saved has the same value in every program.
+Run `bun run arena` from the repository root. Add `--show` to print the generated IC10. The arena counts the physical lines of each emitted program. The score is the sum of those counts, so a line saved has the same value in every program.
+
+## The golden rule and the two scores
+
+One rule decides whether an optimization is allowed: the emitted program has to work in the game exactly as the source says. Everything else in this guide is a way of checking that rule, and any of those checks may be challenged with evidence from the game.
+
+The arena reports one score per [optimization level](../README.md#optimization-levels):
+
+| Command | Level | Validation | Total |
+| --- | --- | --- | ---: |
+| `bun run arena --O1` | `O1`, the compiler default | Strict: every device read can be any number including NaN and infinity, and running out of the instruction budget fails | 1,046 |
+| `bun run arena` | `O2`, experimental | Game rules: inputs and device behavior follow what the game code and prefab data show | 994 |
+
+Both runs compare every tick against the unoptimized interpreter as described under [Validation](#validation). The game rules differ from the strict rules in the following points, each backed by the decompiled game (version 0.2.6429.27802, `Assembly-CSharp.dll`) and the prefab data in `resources.assets`:
+
+| Game rule | Evidence |
+| --- | --- |
+| A `LogicDial` setting is a whole number from 0 up | `LogicDial.Setting` stores `(int)Mathf.Clamp((float)value, 0f, Mode)`, and the knob steps by whole numbers |
+| `GasSensor` pressure, temperature and mole count are finite and not negative, gas ratios lie between 0 and 1 | `GasSensor.GetLogicValue` returns 0 for an empty atmosphere and guards the temperature against a vanishing heat capacity |
+| `Battery` ratio lies between 0 and 1, charge and maximum are finite and not negative | `PowerStored` is clamped to `[0, PowerMaximum]`, and the prefabs set `PowerMaximum` to 3,600,000 |
+| A volume pump clamps a written `Setting` to 0 to 10 litres (turbo pumps 0 to 100), rounds it to single precision and ignores a change below 0.0000001 | `DeviceAtmospherics.OutputSetting` and `MinSetting`/`MaxSetting` of the four pump prefabs |
+| Running out of the 128 instructions of a tick continues at the same line on the next tick | `ProgrammableChip.Execute(int runCount)` |
+
+The prefab data also confirms that `StructureGasSensor`, `StructureBattery` and `StructureLogicDial` use exactly these classes, and none of the three has a subclass.
+
+### Iterations 61 to 96
+
+| Iteration | Level | Change | Programs | Total O1 | Total O2 |
+| ---: | --- | --- | --- | ---: | ---: |
+| 61 | both | Read number literals, indirect register indices, `min` and `max` in the simulator like the game does, and build a negative zero at run time | none | 1,083 | 1,083 |
+| 62 | O2 | Treat a dial setting as a whole number from 0 up | unpack, profile, bitwalk, loadtest, forecast, pages | 1,083 | 1,077 |
+| 63 | O2 | Treat gas sensor and battery readings as numbers that are never NaN | airlock, generator, rooms | 1,083 | 1,072 |
+| 64 | both | Try layouts that keep ordered comparisons in source order for small pausing programs | alarm at O2 | 1,083 | 1,071 |
+| 65 | O2 | Leave a clamp to the pump that applies it anyway, and compare the unclamped value where the bounds allow it | pump, irrigation, features | 1,083 | 1,068 |
+| 66 | O2 | Let a stateless loop with one reading run without a pause | vents, overheat, pump, branches | 1,083 | 1,064 |
+| 67 | both | Leave a draining loop through the pause of the filling loop | heatmap, loadtest | 1,081 | 1,062 |
+| 68 | both | Shift a history before the new sample is computed, straight into its register | arrays | 1,080 | 1,061 |
+| 69 | O2 | Let a pass over several devices and a loop that only fills memory repeat within a tick | atmosphere, telemetry, levels, dashboard | 1,080 | 1,057 |
+| 70 | both | Fold two mirrored halves of a sequence into one body with the phase in the stack pointer | airlock | 1,073 | 1,052 |
+| 71 | both | Let the pause of iteration 67 cross the counter update | playback | 1,072 | 1,051 |
+| 72 | O2 | Treat `On`, `Open`, `Lock` and `Power` readings as 0 or 1 | airlock | 1,072 | 1,050 |
+| 73 | both | Test the exit of a counted loop at its top and pause in the jump back | distance, attenuation | 1,070 | 1,048 |
+| 74 | both | Fold a closing tick of constant writes into the loop as one more pass | ramp, flow | 1,066 | 1,044 |
+| 75 | O2 | Keep a state with two opposite bands as two flags | thermostat (both) | 1,066 | 1,038 |
+| 76 | O2 | Let a loop without a pause combine several readings in one device write and read a slot of the device it writes | furnace, zones, solar, sorter, sortclass | 1,066 | 1,033 |
+| 77 | O2 | Drop a limit that the value range already keeps, with a range rule for powers | attenuation | 1,066 | 1,032 |
+| 78 | both | Advance a cyclic state machine without branches through `rr<state>` | structs | 1,062 | 1,028 |
+| 79 | both | Read `a and not b` and similar choices of two flags through an indirect register | base | 1,061 | 1,027 |
+| 80 | both | Walk a read pointer through a copy loop instead of adding base and counter | pages | 1,060 | 1,026 |
+| 81 | O2 | Keep a zero-started flag in `sp` when another register can stand in for it in a table | rooms | 1,060 | 1,025 |
+| 82 | O2 | Let the second of two loops jump into the tail it shares with the first | loadtest | 1,060 | 1,022 |
+| 83 | both | Share a tail whose steps the second loop only partly needs, with a constant indirect operand standing in for a register | heatmap | 1,057 | 1,019 |
+| 84 | O2 | Count a loop in the register of the guard in front of it and re-run the guard as the idle path | alarm | 1,057 | 1,018 |
+| 85 | both | Re-enter the loop tail or the loop head for a closing write and pause of the same shape | valves at O2, pumpcurve | 1,056 | 1,015 |
+| 86 | both | Visit independent loop passes in rotated order so that the last one leaves the value read afterwards | smoothing, downsample | 1,054 | 1,013 |
+| 87 | O2 | Keep a state with two mirrored bands as one index that picks both comparison operands | thermostat (both) | 1,054 | 1,009 |
+| 88 | O2 | Fold a wait whose comparison turns around with the phase into one branch | airlock | 1,054 | 1,008 |
+| 89 | both | Turn a state machine with a shared prefix into a subroutine whose return address is the state | features | 1,052 | 1,006 |
+| 90 | O2 | Test a band `lo < x < hi` on a finite reading with one `sap` | atmosphere, greenhouse (profiles) | 1,052 | 1,004 |
+| 91 | O2 | Let a wrapping counter hold a threshold itself | thermal | 1,052 | 1,003 |
+| 92 | O2 | Read a wrapping cursor over the chip's memory with `pop` | dashboard | 1,052 | 1,002 |
+| 93 | both | Step and wrap a spaced counter with one `ext` from a searched table | zones | 1,051 | 1,001 |
+| 94 | O2 | Write a pump constant as its bound and rotate a loop so its back branch pauses | ramp | 1,051 | 1,000 |
+| 95 | both | Let iteration n of a loop leave its value in register n | history, gradient, leak, forecast at O2 | 1,048 | 996 |
+| 96 | both | Shift a block of memory through the register file with `peek rr16` and `push rr16` | pressurelog | 1,046 | 994 |
+
+Iteration 61 is an audit of the simulator against the game and saves nothing. It found one real bug: the game parses the literal `-0` as positive zero, so `mul r0 r0 -0` lost the sign that the source asked for. The compiler now emits `mul r1 0 -1` and uses the register. The game also reads at most 18 significant digits of a literal with an old, not always correctly rounded algorithm and knows no exponent notation. The emitter checks every constant against a port of that parser and falls back to a longer spelling when the short one would be read as a neighboring number. `max` and `min` return their second operand when both compare equal, which matters for zeros of different sign, and an indirect register index is rounded half to even.
+
+Iteration 66 removes the `yield` from a loop that keeps no state and writes only levels such as `On` or `Setting` to devices it does not read. The chip then repeats the loop until the 128 instructions of the tick are used up. Every pass after the first writes the values the device already has, so the device state after each tick is the same as with the pause. The price is processor time in the game: such a chip always uses its whole budget. A device write that combines two readings keeps the pause, because a tick that ends between the readings would compute one write from values of two different ticks. So does a device whose writes come from different readings, because their order could flip.
+
+Iteration 69 extends this in two directions. A loop that visits several devices in turn loses its conditional pause (`beqz sp -8`) when one whole round plus one visit fits into the budget twice over, so every device is served with fresh readings in every tick. And a write to the chip's own memory may combine several readings: another chip only sees the memory between two runs of this chip, and by then a full pass with readings of one tick has overwritten the cell. Under the game rules the arena compares the device changes of a tick per device, because the round may start at a different device.
+
+Iteration 67 handles two loops over the stack pointer: one fills and ends in `yield` and `blt sp 256 0`, the other drains and ended in `yield`, `bgtz sp 20` and `j 0`. The draining loop now pauses in its branch, `bgtz sp -20`, and leaves with a jump to the `yield` of the filling loop. With the pointer at zero the branch behind that `yield` goes to line 0. The pass checks that the exit condition implies that branch and that the pointer is only moved by pushes, pops and constant steps.
+
+Iteration 68 concerns a state that shifts every tick, such as the last three samples. All uses of the old values move to the top of the loop, the registers shift there, and the new sample is computed straight into the newest register. That saves the third `move`.
+
+Iteration 70 looks at a program that is a sequence of constant writes and waits and whose two halves mirror each other, like an airlock that first drains and opens the outer door and then fills and opens the inner one. The halves may differ in a device pin, in a written 0 or 1 and in the condition of a wait. One body remains. The phase lives in `sp`, which the game sets to zero together with the program counter on flash and on reset, and `sub sp 1 sp` flips it once per half. A pin that differs becomes `dr16`, a value becomes `sp`, and two different wait conditions go into `r0` and `r1` and are read as `rr16`. A half that is one write shorter is padded by repeating its neighboring write, which changes nothing. The airlock drops from 22 lines to 15, and to 14 at `O2`, where the lever is known to read 0 or 1 and can be compared with the phase directly (iteration 72, from `Device.GetLogicValue`: `IsOpen ? 1 : 0`, which `LogicSwitch` does not override).
+
+Iteration 73 turns `yield`, the counter step, `blt r2 41 2` and `j 0` at the end of a counted loop into an exit test in front of the body and `j -2` behind it. The pause is the jump back, the test runs right after it, and it is false on the first pass because the pass checks the start value. The counter must only ever be set and stepped by constants, so it is never NaN and the inverted comparison is exact.
+
+Iteration 74 handles a loop that is followed by one tick of constant writes before the program starts over, such as a pump that steps through ten rates and is then set to 0 for a tick. The closing tick becomes one more pass of the loop: the counter wraps with `add` and `mod` through a value for which the loop's own arithmetic yields exactly the closing constants, a one-time line 0 holds the start state, the pause is the jump back, and one branch skips the part of the body the closing tick does not have. The pass steps every counter through its whole period with the simulator's arithmetic and compares bit for bit. It never writes a stack cell the source does not write.
+
+Iteration 75 concerns a state with a rest value and two opposite bands, like a thermostat that heats below one threshold until a second one is reached and cools above a third until it falls back. Instead of one three-valued state the compiler keeps two flags. Each flag is one comparison against a threshold that depends on the flag itself, and the other flag blocks it by replacing that threshold with the reading: `slt r4 r1 rr2` compares the temperature in `r1` with the threshold in `r0`, or with itself while the cooling flag in `r2` is set, and a value is never below itself. The outputs are the flags. This needs a reading that is never NaN, because a state that holds through `not (t >= 293.15)` and one that holds through `t < 293.15` differ exactly there, so it is an `O2` step for gas sensors.
+
+Iteration 76 widens iteration 66. A device write in a loop without a pause may now depend on several readings. When a tick ends between two readings, the first pass of the next tick writes a value computed from both ticks, and the following pass of the same tick replaces it. Nothing in the game runs between two instructions of one chip, so only the last value of a tick takes effect; what remains is the theoretical case that the game applies the two queued changes of a switch one after the other and another thread looks in between. The arena therefore compares only the state at the end of a tick for such loops, not the list of changes. A slot reading of the device that is written is allowed as well, because a logic write does not change a slot within the tick.
+
+Iteration 77 adds a range for `pow` with a positive constant base and removes `max(c, x)` and `min(c, x)` when the range of `x` already lies on the right side of `c` and `x` is never NaN. With the constant first, the game returns `x` itself for equal values, so the sign of a zero is kept. At `O2` a gas sensor pressure is not negative, so `max(0, pressure * 0.5 ** n)` is the product.
+
+Iteration 78 recognizes a loop whose state takes the values 0 to N-1 and in every state either stays or moves on to the next one (`src/opt/states.ts`). Each state's condition is computed into the register with the state's number, `rr<state>` is then the condition that counts, and `add state state rr<state>` with `mod state state N` advances. Other values carried around the loop use `select x rr<state> reset stay`. A value that is not read in a state and is reset on leaving it may take any value there, which lets a tick counter simply count. The enum encoding search supplies the cyclic order. The lock example goes from 21 lines to 17.
+
+Iteration 79 extends the lookups of iteration 51: a nested choice on two flags reads the inner flag directly, and a short chain of pure operations between a select and its only reader is evaluated per arm, so `thin and not toxic` written to `On` becomes `rr<toxic>` with `thin` in `r0` and a register whose value is always below 1 in `r1`.
+
+Iteration 80 replaces `add r3 sp -96`, `add r2 r1 r3` and `get r2 db r2` in a copy loop by `get r2 db r1` and `add r1 r1 1`. The base register must be dead after the loop and provably a whole number, so that stepping it is bit-identical to adding the counter.
+
+Iteration 81 lets a flag that starts at zero live in `sp`, which needs no start value, even when it indexes a table in which it was its own entry. Another register that provably stores the same bit in an `On` write takes its place in the table.
+
+Iteration 82 handles two loops over the stack pointer that end in the same instructions and a pause (`src/backend/tails.ts`). The second loop jumps into the tail of the first. After the shared pause a register that mirrors the pointer of the first loop tells the two apart. The writes of the second loop to other devices move in front of the tail, which changes their order within the tick, so this is an `O2` step.
+
+Iterations 83 to 96 turn the hand-written listings of the second survey into passes. Each pass checks its preconditions on the emitted code, works on a copy and only replaces the program when the result is shorter. The less obvious ones:
+
+Iteration 83 generalizes iteration 82: the second loop may need only some of the shared steps, and a step that reads `rrN` in the tail matches a plain register of the second loop when the pointer range proves that `N` is that register there. At `O1` no device access may change its place, and heatmap still drops from 28 to 25 lines.
+
+Iteration 84 needs the gas sensor fact. A loop that is only entered when `0 <= p < 50` can count in `p`'s register with a step of 64, and after the loop the guard is certain to jump away, so re-running it is the pause and the way back to the idle path.
+
+Iteration 87 uses that a thermostat's bands lie mirrored around the threshold where both return to rest. The reading is mirrored once (`t2 = 586.3 - t`), the state is one index in `sp`, and `rr16` picks the right-hand side of both comparisons from the threshold, `t` and `t2`. A value is never below itself, which blocks the other band. The pass searches the mirror point among neighboring doubles and checks every comparison exactly at its threshold and the next double.
+
+Iteration 89 recognizes a state machine whose states share a prefix of instructions. The prefix becomes a subroutine that ends in `j ra`, so the return address is the state, and a linked branch to a negative line pauses, changes the state and calls in one instruction. The game's `_BGTAL_Operation` and its relatives set `ra` before they return the raw target, so a negative target pauses like a plain jump.
+
+Iteration 90 uses `sap x b c`, which the game computes in double precision as `|x - b| <= max(c * max(|x|, |b|), 1.12e-44)`. For a finite `x` the result is 1 exactly on a band `[b(1 - c), b / (1 - c)]` up to rounding. The compiler searches `b` and `c` near `sqrt(lo * hi)` and accepts a pair only when the result flips exactly at both edges and a margin of rounding errors proves monotonicity in between. Infinity would compare equal to itself, so the reading has to be finite. The same audit found that `sna` is not the negation of `sap` for NaN; both give 0, and the simulator now does the same.
+
+Iterations 91, 92 and 94 are checked by a small equivalence prover (`src/backend/replay.ts`) that runs the old and the new listing side by side with symbolic readings until their joint state repeats. A rewrite it cannot decide is dropped.
+
+Iteration 95 lets a loop with its counter in `sp` write its value through `rr16`, so iteration n leaves it in register n. A cell of the chip's memory that is read after the loop is then still in a register, and a value read before the loop that the first iteration reads again is the copy in `r1`. At `O2` a dial read with a clamped whole index picks the register directly.
+
+Iteration 96 shifts a block of up to 15 cells by one: `peek rr16` loads it into `r1` to `r15` while counting down, the new value goes into `r0`, and `push rr16` stores all of them while counting up. The game resolves `rr16` in `push` before `sp` moves and in `pop` after, which the simulator matches.
+
+Iteration 61's audit continued while these passes were written: iteration 59 replaced a state value by a linked line number even when a comparison could produce the same value, or when the value was 0 and the state was tested for zero. A program with three states and `{ effort: 30 }` showed it. The pass now rejects both cases, and no program in the suite got longer.
+
+The size check caps `O1` at 821 lines for the original 62, 877 for the 66 and 1,046 in total, and `O2` at 782, 838 and 994.
+
+### What hand optimization finds
+
+To see how far the suite is from what a person can do, the emitted programs were shortened by hand in two rounds and every hand version was checked with the same differential test. Iterations 67 to 96 turn almost all of it into general passes. What is still open:
+
+| Idea | Programs | Lines |
+| --- | --- | ---: |
+| Step a pump rate through a self-indexing `ext` chain whose values beyond the pump range are free | irrigator | 1 |
+| Run 16 passes of 8 instructions in one tick, exactly the budget | unpack | 1 |
+| Share loop tails and fold closing ticks at `O1` where they reorder writes to different devices within a tick | loadtest, valves | 6 |
+
+The first needs a table search that found nothing in reasonable time, the second leaves no margin in the budget, and the third is only allowed under the game rules.
 
 ## Version 8
 

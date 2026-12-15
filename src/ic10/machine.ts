@@ -1,5 +1,6 @@
 import { game, prefabHash } from "../game";
-import { branchConditions, IcError, insertBits, packAscii6, pureOps } from "./semantics";
+import { parseGameNumber } from "./number";
+import { branchConditions, IcError, insertBits, packAscii6, pureOps, roundHalfEven } from "./semantics";
 import { World, type SimDevice } from "./world";
 
 export { makeDevice, World, type SimDevice } from "./world";
@@ -144,8 +145,8 @@ export class Ic10Machine {
   }
 
   private literal(text: string): number | undefined {
-    if (/^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(text)) {
-      return Number(text);
+    if (/^[-+]?(\d+\.?\d*|\.\d+)$/.test(text)) {
+      return parseGameNumber(text);
     }
     if (text in constants) {
       return constants[text];
@@ -164,7 +165,7 @@ export class Ic10Machine {
     }
     let index = Number(match[2]);
     for (let n = 1; n < match[1].length; ++n) {
-      index = Math.round(this.registers[index] ?? NaN);
+      index = roundHalfEven(this.registers[index] ?? NaN);
       if (!(index >= 0 && index < REGISTER_COUNT)) {
         throw new IcError("OutOfRegisterBounds");
       }
@@ -245,7 +246,7 @@ export class Ic10Machine {
     }
     let index = Number(match[2]);
     for (let n = 0; n < match[1].length; ++n) {
-      index = Math.round(this.registers[index] ?? NaN);
+      index = roundHalfEven(this.registers[index] ?? NaN);
     }
     return index === HOUSING_INDEX ? this.world.housing : this.world.pins[index];
   }
@@ -397,7 +398,7 @@ export class Ic10Machine {
         return index + 1;
       }
       case "push": {
-        const sp = Math.round(this.registers[STACK_POINTER] ?? 0);
+        const sp = roundHalfEven(this.registers[STACK_POINTER] ?? 0);
         this.checkStack(sp);
         this.world.stack[sp] = this.value(a[0]);
         this.registers[STACK_POINTER] = (this.registers[STACK_POINTER] ?? 0) + 1;
@@ -405,13 +406,13 @@ export class Ic10Machine {
       }
       case "pop": {
         this.registers[STACK_POINTER] = (this.registers[STACK_POINTER] ?? 0) - 1;
-        const sp = Math.round(this.registers[STACK_POINTER] ?? 0);
+        const sp = roundHalfEven(this.registers[STACK_POINTER] ?? 0);
         this.checkStack(sp);
         this.store(a[0], this.world.stack[sp] ?? 0);
         return index + 1;
       }
       case "peek": {
-        const sp = Math.round(this.registers[STACK_POINTER] ?? 0) - 1;
+        const sp = roundHalfEven(this.registers[STACK_POINTER] ?? 0) - 1;
         this.checkStack(sp);
         this.store(a[0], this.world.stack[sp] ?? 0);
         return index + 1;

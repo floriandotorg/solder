@@ -1,22 +1,15 @@
-s d0 Open 0
+s dr16 Open 0
 s d1 Open 0
-s d2 Mode 1
+sub sp 1 sp
+s d2 Mode sp
 s d2 On 1
-l r0 d3 Pressure
-blt r0 1 7
-j -4
+l r2 d3 Pressure
+slt r1 r2 1
+sgt r0 r2 95
+beqz rr16 -5
 s d2 On 0
-s d1 Open 1
-l r0 d4 Open
-beqz r0 -9
-s d1 Open 0
-s d2 Mode 0
-s d2 On 1
-l r0 d3 Pressure
-bgt r0 95 17
-j -14
-s d2 On 0
-s d0 Open 1
-l r0 d4 Open
-beqz r0 0
-j -19
+s dr16 Open 1
+l r2 d4 Open
+seqz r2 r2
+beq r2 sp -11
+j 0

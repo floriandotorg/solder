@@ -1,28 +1,27 @@
-move r6 0
-move r4 0
-mul r2 0 -1
-mul r3 0 -1
-move r5 0
-l r1 dr5 Pressure
+move r2 0
+move r0 0
+add r1 sp r2
+add r5 r1 r0
+min r1 sp r2
+min r4 r1 r0
+move sp r2
+move r2 r0
+mul r6 0 -1
+mul r7 0 -1
+move r3 0
+l r1 dr3 Pressure
 clamp r0 r1 1.0000000000000002 999.9999999999999
 seq r0 r1 r0
-add r2 r2 r0
-add r3 r3 rr0
-add r5 r5 1
-blt r5 3 5
-max r1 r2 1
-div r0 r3 r1
-add r1 sp r6
-add r1 r1 r4
-add r1 r1 r0
+add r6 r6 r0
+add r7 r7 rr0
+add r3 r3 1
+blt r3 3 11
+max r1 r6 1
+div r0 r7 r1
+add r1 r5 r0
 div r1 r1 4
 s d3 Setting r1
-min r1 sp r6
-min r1 r1 r4
-min r1 r1 r0
+min r1 r4 r0
 sgt r1 r1 50
 sb HASH("StructureActiveVent") On r1
-move sp r6
-move r6 r4
-move r4 r0
 j -2

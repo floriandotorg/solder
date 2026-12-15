@@ -1,3 +1,5 @@
+import type { ReadFact } from "../game";
+
 export type Operand = { k: "c"; v: number } | { k: "v"; id: number };
 
 export const konst = (v: number): Operand => ({ k: "c", v });
@@ -9,16 +11,16 @@ export type BatchRef = { hash: Operand; name?: Operand };
 export type Inst =
   | { k: "op"; op: string; dst: number; args: Operand[] }
   | { k: "rand"; dst: number }
-  | { k: "load"; dst: number; dev: DeviceRef; prop: Operand }
+  | { k: "load"; dst: number; dev: DeviceRef; prop: Operand; fact?: ReadFact }
   | { k: "loadSlot"; dst: number; dev: DeviceRef; slot: Operand; prop: Operand }
   | { k: "loadReagent"; dst: number; dev: DeviceRef; mode: Operand; hash: Operand }
   | { k: "loadBatch"; dst: number; batch: BatchRef; prop: Operand; mode: Operand }
   | { k: "loadBatchSlot"; dst: number; batch: BatchRef; slot: Operand; prop: Operand; mode: Operand }
   | { k: "devSet"; dst: number; dev: DeviceRef }
   | { k: "get"; dst: number; dev: DeviceRef; addr: Operand }
-  | { k: "store"; dev: DeviceRef; prop: Operand; value: Operand }
+  | { k: "store"; dev: DeviceRef; prop: Operand; value: Operand; limits?: readonly [number, number] }
   | { k: "storeSlot"; dev: DeviceRef; slot: Operand; prop: Operand; value: Operand }
-  | { k: "storeBatch"; batch: BatchRef; prop: Operand; value: Operand }
+  | { k: "storeBatch"; batch: BatchRef; prop: Operand; value: Operand; limits?: readonly [number, number] }
   | { k: "storeBatchSlot"; batch: BatchRef; slot: Operand; prop: Operand; value: Operand }
   | { k: "put"; dev: DeviceRef; addr: Operand; value: Operand }
   | { k: "yield" }

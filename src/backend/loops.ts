@@ -375,7 +375,142 @@ const followsPushes = (loop: Loop, body: LInst[], counter: Counter, primary: Cou
 
 const used = (alloc: Map<number, number>, register: number): boolean => [...alloc.values()].includes(register);
 
-const emitLoop = (code: LInst[], loop: Loop, previous: Loop | undefined, freePointer: boolean): void => {
+export const mentions = (o: MOperand | undefined, register: number): boolean =>
+  o !== undefined && (o.k === "r" ? o.id === register : o.k === "x" ? o.id === register || o.table.includes(register) : o.k === "d" && o.text === `dr${register}`);
+
+const REGISTER_LOADS = new Set(["l", "lb", "lbn", "ls", "lbs", "lbns", "ld", "lr", "get", "pop", "peek", "move"]);
+
+const overwrites = (inst: LInst, register: number): boolean => {
+  const [dest, ...sources] = inst.ops;
+  return dest?.k === "r" && dest.id === register && !inst.target && (!!pureOps[inst.op] || REGISTER_LOADS.has(inst.op))
+    && !sources.some((o) => mentions(o, register));
+};
+
+const WHOLE_LIMIT = 2 ** 52;
+const ROUNDINGS = new Set(["round", "floor", "ceil", "trunc"]);
+
+type Bounds = { lo: number; hi: number; negativeZero: boolean };
+
+const spansZero = (range: Bounds): boolean => range.lo <= 0 && range.hi >= 0;
+
+const wholeBounds = (code: LInst[], entered: (line: number) => boolean, register: number, before: number, depth = 0): Bounds | undefined => {
+  let line = before - 1;
+  while (line >= 0 && !mentions(code[line]?.ops[0], register)) {
+    --line;
+  }
+  const inst = code[line];
+  const [dest, ...sources] = inst?.ops ?? [];
+  if (!inst || depth > 8 || register >= STACK_POINTER || dest?.k !== "r" || inst.target || code.slice(line + 1, before + 1).some((_, n) => entered(line + 1 + n))) {
+    return undefined;
+  }
+  const whole = (o: MOperand | undefined): Bounds | undefined => {
+    if (o?.k === "n") {
+      return o.text === undefined && Number.isInteger(o.v) ? { lo: o.v, hi: o.v, negativeZero: Object.is(o.v, -0) } : undefined;
+    }
+    return o?.k === "r" ? wholeBounds(code, entered, o.id, line, depth + 1) : undefined;
+  };
+  const [first, second, third] = sources;
+  if (inst.op === "l") {
+    return inst.fact === "whole" && first?.k === "d" && /^d(\d+|b)$/.test(first.text) ? { lo: 0, hi: Infinity, negativeZero: false } : undefined;
+  }
+  if (ROUNDINGS.has(inst.op)) {
+    return { lo: -Infinity, hi: Infinity, negativeZero: true };
+  }
+  const a = whole(first);
+  const b = whole(second);
+  if (inst.op === "move") {
+    return a;
+  }
+  if (!a || !b) {
+    return undefined;
+  }
+  switch (inst.op) {
+    case "clamp": {
+      const c = whole(third);
+      return c && second?.k === "n" && third?.k === "n" && b.lo <= c.lo ? { lo: b.lo, hi: c.hi, negativeZero: a.negativeZero && b.lo < 0 && c.hi > 0 } : undefined;
+    }
+    case "add":
+      return { lo: a.lo + b.lo, hi: a.hi + b.hi, negativeZero: a.negativeZero && b.negativeZero };
+    case "sub":
+      return { lo: a.lo - b.hi, hi: a.hi - b.lo, negativeZero: a.negativeZero };
+    case "mul": {
+      const products = [a.lo * b.lo, a.lo * b.hi, a.hi * b.lo, a.hi * b.hi];
+      const negativeZero = a.negativeZero || b.negativeZero || ((a.lo < 0 || b.lo < 0) && (spansZero(a) || spansZero(b)));
+      return products.some(Number.isNaN) ? { lo: -Infinity, hi: Infinity, negativeZero } : { lo: Math.min(...products), hi: Math.max(...products), negativeZero };
+    }
+    case "max":
+      return { lo: Math.max(a.lo, b.lo), hi: Math.max(a.hi, b.hi), negativeZero: a.negativeZero || b.negativeZero };
+    case "min":
+      return { lo: Math.min(a.lo, b.lo), hi: Math.min(a.hi, b.hi), negativeZero: a.negativeZero || b.negativeZero };
+    default:
+      return undefined;
+  }
+};
+
+export const deadFrom = (code: LInst[], register: number, from: number): boolean => {
+  const positions = new Map<number, number>();
+  code.forEach((inst, n) => inst.labels.forEach((label) => positions.set(label, n)));
+  const seen = new Set<number>();
+  const pending = [from];
+  while (pending.length > 0) {
+    const line = pending.pop() ?? code.length;
+    const inst = code[line];
+    if (!inst || inst.op === "__end" || seen.has(line)) {
+      continue;
+    }
+    seen.add(line);
+    if (overwrites(inst, register)) {
+      continue;
+    }
+    if (inst.ops.some((o) => mentions(o, register))) {
+      return false;
+    }
+    if (inst.target) {
+      pending.push(positions.get(inst.target.label) ?? code.length);
+    }
+    if (inst.op !== "j") {
+      pending.push(line + 1);
+    }
+  }
+  return true;
+};
+
+const walkBase = (code: LInst[], loop: Loop, body: LInst[], counter: Counter, entered: (line: number) => boolean): LInst | undefined => {
+  const { indexed, start, width, count } = loop;
+  const at = body.findIndex((inst) => inst.ops.some((o) => indexed.get(o) === counter));
+  const sum = body[at];
+  const [dest, left, right] = sum?.ops ?? [];
+  const base = left && indexed.get(left) === counter ? right : left;
+  if (!sum || sum.op !== "add" || sum.ops.length !== 3 || dest?.k !== "r" || base?.k !== "r" || base.id === dest.id || indexed.has(base)
+    || !linear(counter) || counter.initial !== 0 || !Number.isInteger(counter.step) || loop.mirror || body.some((inst) => inst.target)
+    || body.flatMap((inst) => inst.ops).filter((o) => indexed.get(o) === counter).length !== 1
+    || body.some((inst) => mentions(inst.ops[0], base.id) || inst.ops.some((o) => o.k !== "r" && mentions(o, base.id)))) {
+    return undefined;
+  }
+  const bounds = wholeBounds(code, entered, base.id, start);
+  const reach = count * Math.abs(counter.step);
+  if (!bounds || bounds.negativeZero || Math.max(Math.abs(bounds.lo), Math.abs(bounds.hi)) + reach > WHOLE_LIMIT || !deadFrom(code, base.id, start + count * width)) {
+    return undefined;
+  }
+  const renamed = new Map<LInst, MOperand[]>();
+  const redefined = body.slice(at + 1).find((inst) => {
+    const ops = inst.ops.map((o, n) => (n > 0 && o.k === "r" && o.id === dest.id ? base : o));
+    renamed.set(inst, ops);
+    return ops.some((o) => mentions(o, dest.id));
+  });
+  const next = body[at + 1];
+  if (!redefined || !next || !overwrites({ ...redefined, ops: renamed.get(redefined) ?? [] }, dest.id)) {
+    return undefined;
+  }
+  for (const [inst, ops] of renamed) {
+    inst.ops = ops;
+  }
+  next.labels = [...sum.labels, ...next.labels];
+  body.splice(at, 1);
+  return { op: "add", ops: [base, base, num(counter.step)], labels: [] };
+};
+
+const emitLoop = (code: LInst[], loop: Loop, previous: Loop | undefined, freePointer: boolean, entered: (line: number) => boolean): void => {
   const { start, width, count, counters, indexed } = loop;
   const body = code.slice(start, start + width);
   const primary = counters[0];
@@ -432,7 +567,12 @@ const emitLoop = (code: LInst[], loop: Loop, previous: Loop | undefined, freePoi
       }
     } else if (base && base !== counter) {
       if (base !== primary || !(followsPushes(loop, body, counter, primary) || foldCounterUse(loop, body, counter, primary))) {
-        offsets.push({ op: "add", ops: [dest, reg(base.register), num(counter.initial - base.initial)], labels: [] });
+        const walk = walkBase(code, loop, body, counter, entered);
+        if (walk) {
+          updates.push(walk);
+        } else {
+          offsets.push({ op: "add", ops: [dest, reg(base.register), num(counter.initial - base.initial)], labels: [] });
+        }
       }
     } else if (proportional && Number.isSafeInteger(scale)
       && matchesValues(counter, count, (n) => valueAt(primary, n) * scale)) {
@@ -716,7 +856,7 @@ const planLoops = (input: LInst[], alloc: Map<number, number>): LInst[] | undefi
     return undefined;
   }
   for (const [n, loop] of loops.entries()) {
-    emitLoop(code, loop, incoming[loop.start]?.length ? undefined : loops[n + 1], !used.has(STACK_POINTER));
+    emitLoop(code, loop, incoming[loop.start]?.length ? undefined : loops[n + 1], !used.has(STACK_POINTER), (line) => !!incoming[line]?.length);
   }
   const first = code[0];
   const [pointer, value] = first?.ops ?? [];
@@ -911,6 +1051,182 @@ const wrapFinalWrites = (plan: LInst[] | undefined, alloc: Map<number, number>):
     }),
     jump,
   ];
+};
+
+type Wrap = { register: number; step: number; start: number; last: number; period: number };
+
+const wrapThrough = (register: number, values: number[], step: number): Wrap | undefined => {
+  const [initial, last] = [values[0], values.at(-1)];
+  const mod = pureOps.mod;
+  if (initial === undefined || last === undefined || !mod) {
+    return undefined;
+  }
+  const period = Math.abs(last + step + step - initial);
+  for (const start of [initial - step, last + step]) {
+    let value = start;
+    const follows = period > 0 && Number.isFinite(period) && values.every((expected) => {
+      value = mod.eval([value + step, period]);
+      return Object.is(value, expected) && value !== start;
+    });
+    if (follows && Object.is(mod.eval([value + step, period]), start)) {
+      return { register, step, start, last, period };
+    }
+  }
+  return undefined;
+};
+
+const wrapGuardedTick = (plan: LInst[] | undefined, alloc: Map<number, number>): LInst[] | undefined => {
+  if (!plan || used(alloc, STACK_POINTER)) {
+    return undefined;
+  }
+  const [entry, jump] = [plan[0], plan.at(-1)];
+  const control = plan.findIndex((inst) => inst.target);
+  const branch = plan[control];
+  const top = plan.findIndex((inst) => !!branch?.target && inst.labels.includes(branch.target.label));
+  const [controller, bound] = branch?.ops ?? [];
+  if (!entry || !jump || !branch?.target || branch === jump || plan.filter((inst) => inst.target).length !== 2
+    || jump.op !== "j" || !jump.target || jump.target.yieldFirst || !entry.labels.includes(jump.target.label)
+    || (branch.op !== "blt" && branch.op !== "bgt") || branch.target.yieldFirst || top < 1 || top >= control
+    || controller?.k !== "r" || bound?.k !== "n" || bound.text !== undefined
+    || plan.some((inst) => inst.ops.some((o) => o.k === "x" || (o.k === "d" && /^dr/.test(o.text))))) {
+    return undefined;
+  }
+  const opening = plan.findIndex(pausesTick);
+  const lead = opening < top ? plan.slice(0, opening + 1) : [];
+  const head = plan.slice(lead.length, top);
+  const trail = plan.slice(control + 1, -1);
+  const once = lead.length ? lead : trail;
+  const finals = once.slice(0, -1);
+  const steps = head.filter((inst) => !(inst.ops[0]?.k === "r" && inst.ops[0].id === STACK_POINTER)).length;
+  const loop = plan.slice(top, control);
+  const body = loop.slice(0, loop.length - steps);
+  const updates = loop.slice(loop.length - steps);
+  const pauseAt = body.findIndex(pausesTick);
+  const before = body.slice(0, pauseAt);
+  const after = body.slice(pauseAt + 1);
+  const literal = (o: MOperand | undefined): number | undefined => (o?.k === "n" && o.text === undefined ? o.v : undefined);
+  const sameTarget = (a: LInst, b: LInst): boolean => a.op === b.op && a.ops.length === b.ops.length && a.ops.slice(0, -1).every((o, n) => {
+    const other = b.ops[n];
+    return !!other && same(o, other);
+  });
+  const sampled = (inst: LInst): boolean => (WRITES.has(inst.op) ? finals.some((final) => sameTarget(inst, final)) : !!pureOps[inst.op] && inst.ops[0]?.k === "r");
+  const from = before.findIndex((inst) => !sampled(inst));
+  const to = before.findLastIndex((inst) => !sampled(inst));
+  const split = after.length > 0;
+  const extra = split ? after : before.slice(from, to + 1);
+  const sample = split ? before : [...before.slice(0, from), ...before.slice(to + 1)];
+  const pushes = extra.filter((inst) => inst.op === "push").length;
+  const pointed = head.length > steps;
+  if (!steps || head.length > steps + 1 || pauseAt < 1 || body[pauseAt]?.op !== "yield" || once.at(-1)?.op !== "yield" || !finals.length
+    || (lead.length > 0 && (split || trail.length > 0)) || split !== from < 0 || !extra.length
+    || [...after, ...updates].some(pausesTick) || extra.some((inst) => inst.op === "pop" || inst.op === "peek") || pointed !== pushes > 0) {
+    return undefined;
+  }
+  const initials = new Map<number, number>();
+  for (const setup of head) {
+    const [target, value] = setup.ops;
+    const initial = literal(value);
+    if (setup.op !== "move" || target?.k !== "r" || initial === undefined || initials.has(target.id) || (target.id === STACK_POINTER && initial !== 0)) {
+      return undefined;
+    }
+    initials.set(target.id, initial);
+  }
+  const stepOf = new Map<number, number>();
+  for (const update of updates) {
+    const [target, source, amount] = update.ops;
+    const step = literal(amount);
+    if (update.op !== "add" || target?.k !== "r" || source?.k !== "r" || source.id !== target.id || !step
+      || target.id === STACK_POINTER || !initials.has(target.id) || stepOf.has(target.id)) {
+      return undefined;
+    }
+    stepOf.set(target.id, step);
+  }
+  const selfContained = (code: LInst[]): boolean => {
+    const defined = new Set<number>();
+    return code.every((inst) => {
+      const [target] = inst.ops;
+      const writes = target?.k === "r" && !WRITES.has(inst.op) && inst.op !== "push" && inst.op !== "poke" ? target.id : undefined;
+      const valid = !(writes !== undefined && (initials.has(writes) || writes === STACK_POINTER))
+        && inst.ops.every((o, n) => o.k !== "r" || (n === 0 && writes !== undefined) || initials.has(o.id) || defined.has(o.id));
+      if (writes !== undefined) {
+        defined.add(writes);
+      }
+      return valid;
+    });
+  };
+  if (stepOf.size !== steps || !(stepOf.has(controller.id) || (pointed && controller.id === STACK_POINTER))
+    || !selfContained(sample) || !selfContained(split ? [...sample, ...extra] : before)) {
+    return undefined;
+  }
+  const histories = new Map([...stepOf.keys()].map((register): [number, number[]] => [register, []]));
+  const current = new Map(initials);
+  let count = 0;
+  for (let n = 0; n < game.limits.stack && !count; ++n) {
+    for (const [register, step] of stepOf) {
+      const value = current.get(register) ?? NaN;
+      histories.get(register)?.push(value);
+      current.set(register, value + step);
+    }
+    current.set(STACK_POINTER, (n + 1) * pushes);
+    const value = current.get(controller.id) ?? NaN;
+    if (!(branch.op === "blt" ? value < bound.v : value > bound.v)) {
+      count = n + 1;
+    }
+  }
+  const wraps: Wrap[] = [];
+  for (const [register, step] of stepOf) {
+    const wrap = wrapThrough(register, histories.get(register) ?? [], step);
+    if (!wrap) {
+      return undefined;
+    }
+    wraps.push(wrap);
+  }
+  const [guard] = wraps;
+  const known = new Map<number, number>([[STACK_POINTER, 0], ...wraps.map((wrap): [number, number] => [wrap.register, wrap.start])]);
+  const resolve = (o: MOperand | undefined): number | undefined => (o?.k === "r" ? known.get(o.id) : literal(o));
+  let stored = 0;
+  for (const inst of sample) {
+    const [target, ...sources] = inst.ops;
+    const operation = pureOps[inst.op];
+    if (WRITES.has(inst.op)) {
+      const final = finals[stored++];
+      const value = resolve(inst.ops.at(-1));
+      if (!final || !sameTarget(inst, final) || value === undefined || !Object.is(value, literal(final.ops.at(-1)))) {
+        return undefined;
+      }
+    } else if (operation && target?.k === "r") {
+      const values = sources.map(resolve).filter((value) => value !== undefined);
+      if (values.length === sources.length && values.length === operation.arity) {
+        known.set(target.id, operation.eval(values));
+      } else {
+        known.delete(target.id);
+      }
+    }
+  }
+  if (!guard || !count || stored !== finals.length) {
+    return undefined;
+  }
+  const next = Math.min(0, ...plan.flatMap((inst) => inst.labels)) - 1;
+  const skip = next - 1;
+  const sp = reg(STACK_POINTER);
+  const labelled = (inst: LInst, label: number): LInst => ({ ...inst, labels: [...inst.labels, label] });
+  const advance: LInst[] = [
+    ...wraps.flatMap(({ register, step, period }): LInst[] => [
+      { op: "add", ops: [reg(register), reg(register), num(step)], labels: [] },
+      { op: "mod", ops: [reg(register), reg(register), num(period)], labels: [] },
+    ]),
+    ...(pushes ? [{ op: "mod", ops: [sp, sp, num(count * pushes)], labels: [] }] : []),
+  ];
+  const restart: LInst = { ...jump, labels: [], target: { label: next, yieldFirst: true } };
+  const test: LInst = { op: "beq", ops: [reg(guard.register), num(guard.start)], labels: [], target: { label: skip, yieldFirst: false } };
+  const front = split ? [] : [...advance, ...before.slice(0, from)];
+  const back = split ? [...advance, ...sample, restart] : [...before.slice(to + 1), restart];
+  const tick = [...front, test, ...extra, ...back.map((inst, n) => (n === 0 ? labelled(inst, skip) : inst))].map((inst, n) => (n === 0 ? labelled(inst, next) : inst));
+  const result: LInst[] = [
+    ...wraps.map(({ register, start, last }, n) => ({ op: "move", ops: [reg(register), num(lead.length ? last : start)], labels: n === 0 ? entry.labels : [] })),
+    ...tick,
+  ];
+  return result.length < plan.length && result.length <= game.limits.instructionsPerTick ? result : undefined;
 };
 
 const drainPointer = (plan: LInst[] | undefined): LInst[] | undefined => {
@@ -1112,7 +1428,8 @@ export const rollLoops = (input: LInst[], alloc: Map<number, number>): LInst[] |
   const counted = planLoops(input, alloc);
   const planned = drainPointer(counted) ?? counted;
   const sampled = wrapFinalSample(input, alloc, planned) ?? planned;
-  const wrapped = wrapFinalWrites(sampled, alloc) ?? sampled;
+  const guarded = wrapGuardedTick(sampled, alloc) ?? sampled;
+  const wrapped = wrapFinalWrites(guarded, alloc) ?? guarded;
   const mirrored = wrapMirror(wrapped, alloc) ?? wrapped;
   const doubled = doubleState(mirrored) ?? mirrored;
   const best = yieldOnWrap(doubled, alloc) ?? doubled;

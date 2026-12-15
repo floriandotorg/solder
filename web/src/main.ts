@@ -11,6 +11,7 @@ import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, hoverTooltip, keymap, lineNumbers } from "@codemirror/view";
 import { game } from "../../src/game";
+import { DEFAULT_LEVEL, LEVELS, type Level } from "../../src/level";
 import { completeAt, type CompletionKind } from "../../src/service/completions";
 import type { Diagnostic } from "../../src/service/diagnostics";
 import { hoverAt, ic10HoverAt } from "../../src/service/hover";
@@ -51,6 +52,8 @@ const ui = {
   agentToggle: element("agent-toggle", HTMLButtonElement),
   agentPanel: element("agent-panel", HTMLElement),
   copy: element("copy", HTMLButtonElement),
+  level: element("level", HTMLSelectElement),
+  hint: element("hint", HTMLParagraphElement),
   count: element("count", HTMLSpanElement),
   meter: element("meter", HTMLDivElement),
   status: element("status", HTMLButtonElement),
@@ -357,7 +360,7 @@ const showOutput = (output: CompiledOutput, final: boolean): void => {
     output.chars > game.limits.fileSize ? `Too large for one IC: ${output.chars} of ${game.limits.fileSize} characters.` : "",
     tooLong >= 0 ? `Line ${tooLong} has more than ${game.limits.lineLength} characters.` : "",
   ].filter(Boolean);
-  setStatus(problems.length ? "warn" : final ? "ok" : "busy", problems[0] ?? (final ? "Compiled and optimized" : "Still optimizing"));
+  setStatus(problems.length ? "warn" : final ? "ok" : "busy", problems[0] ?? (final ? DONE_TEXT[level] : "Still optimizing"));
   ui.details.textContent = [`${output.chars} characters`, `${Math.max(1, Math.round(output.ms))} ms`, output.encoding ? `enum encoding ${output.encoding}` : ""].filter(Boolean).join("   ");
 };
 
@@ -385,6 +388,16 @@ const createWorker = (): Worker => {
 };
 
 let worker = createWorker();
+const LEVEL_STORAGE = "solder.level";
+const JUMP_HINT = "Paste it into the IC editor unchanged. Jump targets are line numbers, and <code>j -3</code> means: wait one tick, then continue at line 3.";
+const LEVEL_HINTS: Record<Level, string> = {
+  0: "Readable code without optimization. Jumps use labels and devices keep their names. Paste it into the IC editor unchanged.",
+  1: JUMP_HINT,
+  2: `${JUMP_HINT} Experimental: this level also relies on game behavior that was checked against the game code but is not proven for every device.`,
+};
+const DONE_TEXT: Record<Level, string> = { 0: "Compiled without optimization", 1: "Compiled and optimized", 2: "Compiled and optimized, experimental" };
+const parseLevel = (text: string | null): Level => LEVELS.find((candidate) => String(candidate) === text) ?? DEFAULT_LEVEL;
+let level = parseLevel(localStorage.getItem(LEVEL_STORAGE));
 let busy = false;
 let jobId = 0;
 let busyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -435,7 +448,7 @@ const requestCompile = (): void => {
       setStatus("busy", "Compiling");
     }
   }, 250);
-  worker.postMessage({ id: jobId, source: sourceView.state.doc.toString() });
+  worker.postMessage({ id: jobId, source: sourceView.state.doc.toString(), level });
 };
 
 const scheduleCompile = (): void => {
@@ -583,6 +596,17 @@ const showChip = (visible: boolean): void => {
 };
 
 new MutationObserver(updateLayout).observe(ui.bench, { subtree: true, attributeFilter: ["hidden"] });
+const showLevel = (): void => {
+  ui.level.value = String(level);
+  ui.hint.innerHTML = LEVEL_HINTS[level];
+};
+showLevel();
+ui.level.addEventListener("change", () => {
+  level = parseLevel(ui.level.value);
+  localStorage.setItem(LEVEL_STORAGE, String(level));
+  showLevel();
+  requestCompile();
+});
 ui.chipToggle.addEventListener("click", () => showChip(isHidden(ui.chipPane)));
 ui.chipClose.addEventListener("click", () => {
   showChip(false);

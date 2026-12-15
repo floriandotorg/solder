@@ -1,5 +1,5 @@
 import { game } from "../game";
-import { pureOps } from "../ic10/semantics";
+import { netMax, netMin, pureOps } from "../ic10/semantics";
 import { konst, termEdges, useCounts, vref, type Block, type Func, type Inst, type Operand } from "../ir/ir";
 import { localStackAccess } from "./memory";
 import { nanFreeOperand, nanFreeVars } from "./ranges";
@@ -416,7 +416,7 @@ const clampActiveState = (state: Operand, active: Operand, ctx: FoldContext): Ex
     for (const a of lows) {
       for (const b of highs) {
         const expected = (x === key) === (low === yes) ? a : b;
-        if (!Object.is(Math.min(Math.max(x, a), b), expected)) {
+        if (!Object.is(netMin(netMax(x, a), b), expected)) {
           return undefined;
         }
       }
@@ -424,6 +424,21 @@ const clampActiveState = (state: Operand, active: Operand, ctx: FoldContext): Ex
   }
   const dst = ctx.fresh();
   return { k: "op", op: "clamp", dst, args: [state, low, high] };
+};
+
+const truthUnderGuard = (test: Extract<Inst, { k: "op" }>, guard: Operand, arm: number, ctx: FoldContext, isBool: (o: Operand | undefined) => boolean): Operand | undefined => {
+  const [subject, key] = test.args;
+  const picked = subject?.k === "v" ? ctx.defs.get(subject.id) : undefined;
+  const taken = picked?.args[arm + 1];
+  const compared = test.op === "snez" ? konst(0) : key;
+  const differs = test.op === "snez" || test.op === "sne";
+  if (!subject || !taken || compared?.k !== "c" || picked?.op !== "select" || !sameOperand(picked.args[0], guard) || (!differs && test.op !== "seq")) {
+    return undefined;
+  }
+  if (taken.k === "c") {
+    return konst((taken.v === compared.v) === differs ? 0 : 1);
+  }
+  return (differs ? compared.v === 0 : compared.v === 1 && isBool(taken)) ? subject : undefined;
 };
 
 const simplifyOp = (inst: Extract<Inst, { k: "op" }>, ctx: FoldContext): Rewrite => {
@@ -541,10 +556,19 @@ const simplifyOp = (inst: Extract<Inst, { k: "op" }>, ctx: FoldContext): Rewrite
           }
           const choice = cond?.k === "v" ? ctx.defs.get(cond.id) : undefined;
           const known = choice?.args[n + 1];
-          if (inner?.op === "select" && choice?.op === "select" && sameOperand(choice.args[0], a) && known) {
+          if (inner?.op === "select" && choice?.op === "select" && sameOperand(choice.args[0], a) && known
+            && (known.k === "c" || ctx.uses.get(choice.dst) === 1)) {
             const dst = ctx.fresh();
             return { insts: [
               { ...inner, dst, args: [known, ...inner.args.slice(1)] },
+              { ...inst, args: n === 0 ? [a, vref(dst), c] : [a, b, vref(dst)] },
+            ] };
+          }
+          const guarded = inner?.op === "select" && choice ? truthUnderGuard(choice, a, n, ctx, isBool) : undefined;
+          if (inner && guarded) {
+            const dst = ctx.fresh();
+            return { insts: [
+              { ...inner, dst, args: [guarded, ...inner.args.slice(1)] },
               { ...inst, args: n === 0 ? [a, vref(dst), c] : [a, b, vref(dst)] },
             ] };
           }

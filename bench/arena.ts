@@ -4,11 +4,14 @@ import { join } from "node:path";
 import { z } from "zod";
 import { compile } from "../src/compiler";
 import { game } from "../src/game";
-import { differentialTest } from "../src/interp/harness";
+import { differentialTest, type Rules } from "../src/interp/harness";
+import type { Level } from "../src/level";
 
 const scores = z.record(z.string(), z.object({ hash: z.string(), lines: z.number().int().positive() }));
 const args = process.argv.slice(2);
 const record = args.includes("--record");
+const level: Level = args.includes("--O1") ? 1 : 2;
+const rules: Rules = level === 2 ? "game" : "strict";
 const load = (path: string) => scores.parse(JSON.parse(readFileSync(path, "utf8")));
 const versions = ["--legacy", "--v2", "--v3", "--v4", "--v5", "--v6", "--v7"];
 const version = args.includes("--examples") ? 0 : versions.findIndex((flag) => args.includes(flag)) + 1 || versions.length + 1;
@@ -30,7 +33,7 @@ const history = option("--history");
 if (history && (record || option("--save") || option("--compare"))) {
   throw new Error("Use --history separately from --save, --compare and --record");
 }
-const rounds = history ? join(history, suite) : undefined;
+const rounds = history ? join(history, level === 2 ? suite : `${suite}-O${level}`) : undefined;
 if (rounds) {
   mkdirSync(rounds, { recursive: true });
 }
@@ -73,13 +76,13 @@ const validate = (path: string, source: string, code: string) => {
   }
   for (let n = 0; n <= 4; ++n) {
     const seed = n * 104729;
-    const failure = differentialTest(source, code, large ? 1100 : 600, seed, n === 0 ? "cold" : true);
+    const failure = differentialTest(source, code, large ? 1100 : 600, seed, n === 0 ? "cold" : true, false, rules);
     if (failure) {
       throw new Error(`${path} seed ${seed} tick ${failure.tick}\nexpected ${failure.expected}\nactual ${failure.actual}\n${code}`);
     }
   }
   for (const seed of [15485863, 32452843]) {
-    const failure = differentialTest(source, code, large ? 1100 : 600, seed, true, true);
+    const failure = differentialTest(source, code, large ? 1100 : 600, seed, true, true, rules);
     if (failure) {
       throw new Error(`${path} seed ${seed} with NaN and infinite readings, tick ${failure.tick}\nexpected ${failure.expected}\nactual ${failure.actual}\n${code}`);
     }
@@ -94,7 +97,7 @@ for (const path of programs) {
   if ([baseline, start, previous].some((snapshot) => snapshot && snapshot[path]?.hash !== hash)) {
     throw new Error(`Baseline mismatch for ${path}`);
   }
-  const { code } = compile(source);
+  const { code } = compile(source, { level });
   const { lines, overflow, profile, large } = validate(path, source, code);
   inputs.set(path, source);
   current[path] = { hash, lines };
@@ -135,7 +138,7 @@ if (version >= 8) {
 }
 const before = original66.before + examples.before;
 const after = original66.after + examples.after;
-report("Total", { before, after });
+report(`Total at O${level}`, { before, after });
 const total = (snapshot: z.infer<typeof scores>) => Object.values(snapshot).reduce((sum, item) => sum + item.lines, 0);
 if (start) {
   report("Since 8a4b7ee", { before: total(start), after });
@@ -147,7 +150,8 @@ if (save) {
   writeFileSync(save, JSON.stringify(current, null, 2) + "\n", { flag: "wx" });
   console.log(`Validated snapshot saved to ${save}`);
 }
-const exceeded = version === 0 ? after > 176 : version >= 7 ? original62.after > 849 || original66.after > 907 || after > 1083 : version >= 4
+const caps = level === 2 ? { original62: 782, original66: 838, total: 994 } : { original62: 821, original66: 877, total: 1046 };
+const exceeded = version === 0 ? after > 176 : version >= 7 ? original62.after > caps.original62 || original66.after > caps.original66 || after > caps.total : version >= 4
   ? existing.after > 608 || (version >= 5 && after * 20 > before) || (version >= 6 && prior.after > 739)
   : after * 10 > before * 7;
 if (record) {
@@ -163,7 +167,7 @@ if (args.includes("--sweep") && !record) {
   for (const search of [{ width: 2, patience: 2 }, { width: 12, patience: 5 }]) {
     const before = score;
     for (const [path, source] of inputs) {
-      const { code } = compile(source, { search });
+      const { code } = compile(source, { search, level });
       const lines = code.split("\n").length;
       const prior = best.get(path);
       if (prior === undefined || lines >= prior) {

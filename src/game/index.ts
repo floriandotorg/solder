@@ -90,6 +90,29 @@ export const game = {
 };
 
 
+const SETTING_LIMITS: Record<string, readonly [number, number]> = {
+  StructureVolumePump: [0, 10],
+  StructureLiquidVolumePump: [0, 10],
+  StructureTurboVolumePump: [0, 100],
+  StructureLiquidTurboVolumePump: [0, 100],
+};
+
+export const writeLimits = (prefab: string, name: string): readonly [number, number] | undefined =>
+  name === "Setting" ? SETTING_LIMITS[prefab] : undefined;
+
+export type ReadFact = "whole" | "unit" | "positive" | "flag";
+
+export const FLAG_READS = new Set(["On", "Open", "Lock", "Power"]);
+
+const READ_FACTS: Record<string, [RegExp, ReadFact][]> = {
+  StructureLogicDial: [[/^Setting$/, "whole"]],
+  StructureGasSensor: [[/^Ratio[A-Z]\w*$/, "unit"], [/^(Pressure|Temperature|TotalMoles)$/, "positive"]],
+  StructureBattery: [[/^Ratio$/, "unit"], [/^(Charge|Maximum)$/, "positive"]],
+};
+
+export const readFact = (prefab: string, name: string): ReadFact | undefined =>
+  READ_FACTS[prefab]?.find(([pattern]) => pattern.test(name))?.[1] ?? (FLAG_READS.has(name) ? "flag" : undefined);
+
 export const shortName = (prefab: string): string => prefab.replace(/^(Structure|Item|Dynamic|Appliance|Circuitboard|Motherboard|Cartridge)/, "");
 
 const buildDeviceTypes = (): Map<string, DeviceInfo> => {

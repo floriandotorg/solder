@@ -1,6 +1,7 @@
+import type { Level } from "../../src/level";
 import type { Diagnostic } from "../../src/service/diagnostics";
 
-export type CompileRequest = { id: number; source: string; draftOnly?: boolean };
+export type CompileRequest = { id: number; source: string; draftOnly?: boolean; level?: Level };
 
 export type CompiledOutput = { code: string; lines: number; chars: number; ms: number; encoding: string };
 

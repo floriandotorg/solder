@@ -19,6 +19,14 @@
           <span>Example</span>
           <select id="examples"></select>
         </label>
+        <label class="picker">
+          <span>Optimization</span>
+          <select id="level">
+            <option value="0">O0 readable</option>
+            <option value="1">O1 verified</option>
+            <option value="2">O2 experimental</option>
+          </select>
+        </label>
         <button id="chip-toggle" class="ghost" type="button" aria-expanded="true" aria-controls="chip-pane">IC10</button>
         <button id="agent-toggle" class="ghost" type="button" aria-expanded="false" aria-controls="agent-panel">Agent</button>
         <button id="docs-toggle" class="ghost" type="button" aria-expanded="false" aria-controls="docs-panel">Docs</button>
@@ -42,7 +50,7 @@
         </div>
         <div id="meter" class="meter" role="meter" aria-label="Lines used in the IC" aria-valuemin="0" aria-valuemax="128" aria-valuenow="0"></div>
         <div id="output" class="editor"></div>
-        <p class="hint">Paste it into the IC editor unchanged. Jump targets are line numbers, and <code>j -3</code> means: wait one tick, then continue at line 3.</p>
+        <p id="hint" class="hint"></p>
       </section>
       <aside id="docs-panel" class="docs" aria-label="Documentation" hidden></aside>
       <aside id="agent-panel" class="docs agent" aria-label="Coding agent" hidden></aside>

@@ -1,4 +1,5 @@
 import { konst, useCounts, type Func, type Inst, type Operand } from "../ir/ir";
+import { substitute } from "./util";
 import { valueRanges, type Range } from "./ranges";
 
 type Op = Extract<Inst, { k: "op" }>;
@@ -49,6 +50,14 @@ export const blendScaledSums = (func: Func): boolean => {
         inst.args = [lower.value, konst(limit)];
         changed = true;
       }
+      const bounded = definition(first);
+      const [inner, low, high] = bounded?.op === "clamp" ? bounded.args.map(numeric) : [];
+      const source = bounded?.args[0];
+      const inside = low !== undefined && high !== undefined && limit !== undefined && (inst.op === "sgt" ? low <= limit && limit < high : low < limit && limit <= high);
+      if (inside && inner === undefined && source) {
+        inst.args = [source, konst(limit)];
+        changed = true;
+      }
       continue;
     }
     for (const [fixed, scaled] of [[first, second], [second, first]]) {
@@ -83,4 +92,109 @@ export const blendScaledSums = (func: Func): boolean => {
     }
   }
   return changed;
+};
+
+const ROUNDS = new Set(["round", "floor", "ceil", "trunc", "abs"]);
+
+export const foldWholeReads = (func: Func): boolean => {
+  const whole = new Set<number>();
+  for (const block of func.blocks.values()) {
+    for (const inst of block.insts) {
+      if (inst.k === "load" && inst.fact === "whole") {
+        whole.add(inst.dst);
+      }
+    }
+  }
+  if (whole.size === 0) {
+    return false;
+  }
+  const is = (o: Operand | undefined): o is Extract<Operand, { k: "v" }> => o?.k === "v" && whole.has(o.id);
+  const replacements = new Map<number, Operand>();
+  for (const block of func.blocks.values()) {
+    block.insts = block.insts.filter((inst) => {
+      if (inst.k !== "op") {
+        return true;
+      }
+      const [a, b] = inst.args;
+      const kept = ROUNDS.has(inst.op) && is(a) ? a
+        : inst.op === "max" && is(a) && (numeric(b) ?? 1) <= 0 ? a
+          : inst.op === "max" && is(b) && (numeric(a) ?? 1) <= 0 ? b : undefined;
+      if (!kept) {
+        return true;
+      }
+      replacements.set(inst.dst, kept);
+      return false;
+    });
+  }
+  substitute(func, replacements);
+  return replacements.size > 0;
+};
+
+export const dropDeviceClamps = (func: Func): boolean => {
+  const defs = new Map<number, Op>();
+  for (const block of func.blocks.values()) {
+    for (const inst of block.insts) {
+      if (inst.k === "op") {
+        defs.set(inst.dst, inst);
+      }
+    }
+  }
+  const unclamped = (value: Operand, [low, high]: readonly [number, number]): Operand | undefined => {
+    const def = value.k === "v" ? defs.get(value.id) : undefined;
+    const [a, b, c] = def?.args ?? [];
+    if (!def || !a) {
+      return undefined;
+    }
+    if (def.op === "clamp" && (numeric(b) ?? Infinity) <= low && (numeric(c) ?? -Infinity) >= high) {
+      return a;
+    }
+    const bound = numeric(a) ?? numeric(b);
+    const inner = numeric(a) === undefined ? a : b;
+    const loose = def.op === "max" ? (bound ?? Infinity) <= low : def.op === "min" ? (bound ?? -Infinity) >= high : false;
+    return loose && inner?.k === "v" ? inner : undefined;
+  };
+  let changed = false;
+  for (const block of func.blocks.values()) {
+    for (const inst of block.insts) {
+      if ((inst.k !== "store" && inst.k !== "storeBatch") || !inst.limits) {
+        continue;
+      }
+      for (let inner = unclamped(inst.value, inst.limits); inner; inner = unclamped(inst.value, inst.limits)) {
+        inst.value = inner;
+        changed = true;
+      }
+    }
+  }
+  return changed;
+};
+
+export const dropSettledLimits = (func: Func): boolean => {
+  const limits = [...func.blocks.values()].flatMap((block) => block.insts.flatMap((inst) => (inst.k === "op" && (inst.op === "max" || inst.op === "min") ? [inst] : [])));
+  if (limits.length === 0) {
+    return false;
+  }
+  const ranges = valueRanges(func);
+  const replacements = new Map<number, Operand>();
+  for (const inst of limits) {
+    const [first, second] = inst.args;
+    const value = first?.k === "v" ? first : second?.k === "v" ? second : undefined;
+    const bound = numeric(first?.k === "c" ? first : second);
+    const range = value ? ranges.get(value.id) : undefined;
+    if (!value || bound === undefined || !range || range.nan || first?.k === second?.k) {
+      continue;
+    }
+    const leading = first?.k === "c";
+    const settled = inst.op === "max" ? (leading ? range.lo >= bound : range.lo > bound) : leading ? range.hi <= bound : range.hi < bound;
+    if (settled) {
+      replacements.set(inst.dst, value);
+    }
+  }
+  if (replacements.size === 0) {
+    return false;
+  }
+  for (const block of func.blocks.values()) {
+    block.insts = block.insts.filter((inst) => !("dst" in inst) || !replacements.has(inst.dst));
+  }
+  substitute(func, replacements);
+  return true;
 };

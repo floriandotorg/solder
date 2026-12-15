@@ -128,3 +128,75 @@ test("generator, display and lamp fit in fourteen lines", () => {
     expect(differentialTest(GOAL, code, 600, seed * 7919, seed % 2 === 0 ? "cold" : true, seed % 3 !== 0)).toBeUndefined();
   }
 });
+
+const AIR = (state: string, extra: string, color: string): string => `
+enum Air { Good, Thin, Toxic }
+device room: GasSensor at d0
+device battery: Battery at d1
+device generator: SolidFuelGenerator at d2
+device vent: ActiveVent at d3
+device door: Airlock at d4
+device panel: ConsoleLED5 at d5
+fn main(${state}) {
+  let air = if room.RatioCarbonDioxide > 0.02 { Toxic } else if room.Pressure < 90 { Thin } else { Good }
+  ${extra}
+  vent.On <- air == Thin
+  door.Lock <- air != Good
+  panel.Color <- match air { Toxic => Color.Red, Thin => Color.Orange, Good => ${color} }
+  yield
+  main(${state ? "on" : ""})
+}`;
+
+test("a test of a two-flag choice written to a switch reads the second flag through the first", () => {
+  const hysteresis = `let charge = battery.Ratio
+  let on = if running { charge <= 0.9 } else { charge < 0.4 }
+  generator.On <- on`;
+  const code = faithful(AIR("running: bool = false", hysteresis, "if on { Color.Yellow } else { Color.Green }"));
+  expect(code).toMatch(/^s d3 On rr\d+$/m);
+  expect(code).not.toMatch(/^seq /m);
+  expect(code.split("\n").length).toBeLessThanOrEqual(17);
+}, 30000);
+
+test("a test of a two-flag choice keeps its comparison when no register stores the off state", () => {
+  const code = faithful(AIR("", "", "Color.Green"));
+  expect(code).toMatch(/^seq /m);
+  expect(code).not.toContain(" rr");
+});
+
+const ROOMS = (low: number, high: number, gate: "or" | "and"): string => `
+device sensorA: GasSensor at d0
+device sensorB: GasSensor at d1
+device heaterA: WallHeater at d2
+device heaterB: WallHeater at d3
+device beacon: FlashingLight at d4
+fn main(a: bool = false, b: bool = false) {
+  let ta = sensorA.Temperature
+  let tb = sensorB.Temperature
+  let na = if a { ta <= ${high} } else { ta < ${low} }
+  let nb = if b { tb <= ${high} } else { tb < ${low} }
+  heaterA.On <- na
+  heaterB.On <- nb
+  beacon.On <- na ${gate} nb
+  yield
+  main(na, nb)
+}`;
+
+test("a state that gates a switch moves to sp when a threshold register can stand in for it", () => {
+  for (const source of [ROOMS(288, 294, "or"), ROOMS(0.4, 0.9, "and")]) {
+    const code = faithful(source);
+    const lines = code.split("\n");
+    expect(lines.filter((line) => /^move \S+ 0$/.test(line)).length).toBe(1);
+    expect(lines).toContain("s d4 On rr16");
+    expect(lines.at(-1)).toBe("j -1");
+    expect(lines.length).toBe(11);
+  }
+});
+
+test("a state that gates a switch stays in its table register when no threshold stores the same bit", () => {
+  for (const source of [ROOMS(0.4, 0.9, "or"), ROOMS(288, 294, "and")]) {
+    const code = faithful(source);
+    expect(code).not.toContain("rr16");
+    expect(code).toMatch(/^s d4 On rr[01]$/m);
+    expect(code.split("\n").length).toBe(12);
+  }
+});

@@ -4,6 +4,7 @@ import { termEdges, type Func, type Inst, type Operand } from "../ir/ir";
 export type Range = { lo: number; hi: number; nan: boolean };
 
 const TOP: Range = { lo: -Infinity, hi: Infinity, nan: true };
+const SINGLE_MAX = 3.4028234663852886e38;
 const UNREACHED: Range = { lo: Infinity, hi: -Infinity, nan: false };
 const BOOLEAN: Range = { lo: 0, hi: 1, nan: false };
 const INTEGER: Range = { lo: -(2 ** 53), hi: 2 ** 53, nan: false };
@@ -128,6 +129,14 @@ const transfer = (op: string, args: Range[]): Range => {
       return maximum(a, b);
     case "mod":
       return b.lo === b.hi && b.lo > 0 && Number.isFinite(b.lo) && !b.nan ? { lo: 0, hi: b.lo, nan: a.nan || hasInfinity(a) } : TOP;
+    case "pow": {
+      const base = a.lo === a.hi && a.lo > 0 && Number.isFinite(a.lo) && !a.nan ? a.lo : undefined;
+      if (base === undefined || b.nan) {
+        return TOP;
+      }
+      const ends = [Math.pow(base, b.lo), Math.pow(base, b.hi)];
+      return { lo: Math.min(...ends), hi: Math.max(...ends), nan: false };
+    }
   }
   if (!c) {
     return TOP;
@@ -179,6 +188,8 @@ const defined = (inst: Inst, of: (o: Operand | undefined) => Range, defs: Map<nu
     case "rand":
     case "devSet":
       return BOOLEAN;
+    case "load":
+      return inst.fact === "whole" ? { lo: 0, hi: Infinity, nan: false } : inst.fact === "unit" || inst.fact === "flag" ? { lo: 0, hi: 1, nan: false } : inst.fact === "positive" ? { lo: 0, hi: SINGLE_MAX, nan: false } : TOP;
     default:
       return TOP;
   }

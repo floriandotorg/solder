@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { compile } from "../src/compiler";
+import { differentialTest } from "../src/interp/harness";
 import { Func, konst, vref, type Inst, type Operand } from "../src/ir/ir";
 import { nanFreeVars, valueRanges } from "../src/opt/ranges";
 
@@ -101,4 +102,102 @@ test("a packed table read is bounded by the fields it can reach", () => {
   const ranges = valueRanges(func);
   expect(ranges.get("dst" in field ? field.dst : -1)).toEqual({ lo: 2, hi: 5, nan: false });
   expect(ranges.get("dst" in loose ? loose.dst : -1)?.lo).toBeLessThan(0);
+});
+
+test("the experimental level trusts that a gas sensor never reads NaN", () => {
+  const source = `device sensor: GasSensor at d0
+device light: WallLight at d1
+device display: ConsoleLED5 at d2
+fn main() {
+  let p = sensor.Pressure
+  if p < 5 { display.Setting <- sensor.Temperature }
+  light.On <- true
+  yield
+  main()
+}`;
+  const { code } = compile(source, { level: 2 });
+  expect(code).toMatch(/^bge \S+ 5 /m);
+  expect(compile(source).code).not.toMatch(/^bge /m);
+  for (let seed = 1; seed <= 4; ++seed) {
+    expect(differentialTest(source, code, 200, seed * 31, true, true, "game")).toBeUndefined();
+  }
+});
+
+test("the experimental level trusts that a dial setting is a whole number", () => {
+  const body = (value: string): string => `device dial: LogicDial at d0
+device display: ConsoleLED5 at d1
+fn main() {
+  display.Setting <- ${value}
+  yield
+  main()
+}`;
+  const rounded = compile(body("max(0, round(dial.Setting)) + 1"), { level: 2 });
+  const plain = compile(body("dial.Setting + 1"), { level: 2 });
+  expect(rounded.code).toBe(plain.code);
+  expect(compile(body("max(0, round(dial.Setting)) + 1")).code).toMatch(/^round /m);
+  expect(differentialTest(body("max(0, round(dial.Setting)) + 1"), rounded.code, 200, 7, true, true, "game")).toBeUndefined();
+  const ratio = compile(body("round(dial.Ratio) + 1"), { level: 2 });
+  expect(ratio.code).toMatch(/^round /m);
+});
+
+test("a comparison inside the clamp bounds reads the unclamped value", () => {
+  const source = `device sensor: PipeAnalysizer at d0
+device light: WallLight at d1
+device display: ConsoleLED5 at d2
+fn main() {
+  let level = clamp(sensor.Pressure * 2, 0, 100)
+  light.On <- level > 1
+  yield
+  main()
+}`;
+  const { code } = compile(source);
+  expect(code).not.toContain("clamp");
+  for (let seed = 1; seed <= 4; ++seed) {
+    expect(differentialTest(source, code, 300, seed * 17, true, seed % 2 === 0)).toBeUndefined();
+  }
+  expect(compile(source.replace("level > 1", "level > 100")).code).toContain("clamp");
+});
+
+test("the experimental level leaves the clamp of a pump setting to the pump", () => {
+  const source = `device dial: LogicDial at d0
+device pump: VolumePump at d1
+device turbo: TurboVolumePump at d2
+fn main() {
+  pump.Setting <- clamp(dial.Setting * 0.5, 0, 100)
+  turbo.Setting <- clamp(dial.Setting * 0.25, 0, 50)
+  yield
+  main()
+}`;
+  const verified = compile(source).code;
+  const experimental = compile(source, { level: 2 }).code;
+  expect(verified.match(/^clamp /gm)?.length).toBe(2);
+  expect(experimental.match(/^clamp /gm)?.length).toBe(1);
+  expect(experimental).toMatch(/^clamp \S+ \S+ 0 50$/m);
+  for (let seed = 1; seed <= 4; ++seed) {
+    expect(differentialTest(source, experimental, 300, seed * 17, true, false, "game")).toBeUndefined();
+    expect(differentialTest(source, verified, 300, seed * 17, true, seed % 2 === 0)).toBeUndefined();
+  }
+});
+
+test("a limit that the value range already keeps is dropped", () => {
+  const source = `device sensor: GasSensor at d0
+device display: ConsoleLED5 at d1
+fn main() {
+  let start = sensor.Pressure
+  range(1, 9).forEach(fn(n) => {
+    display.Setting <- max(0, start * (0.25 ** n))
+    yield
+  })
+  main()
+}`;
+  const verified = compile(source).code;
+  const experimental = compile(source, { level: 2 }).code;
+  expect(verified).toMatch(/^max /m);
+  expect(experimental).not.toMatch(/^max /m);
+  for (let seed = 1; seed <= 4; ++seed) {
+    expect(differentialTest(source, experimental, 300, seed * 17, true, false, "game")).toBeUndefined();
+    expect(differentialTest(source, verified, 300, seed * 17, true, seed % 2 === 0)).toBeUndefined();
+  }
+  const reversed = compile(source.replace("max(0, start * (0.25 ** n))", "max(start * (0.25 ** n), 0)"), { level: 2 }).code;
+  expect(reversed).toMatch(/^max /m);
 });

@@ -71,7 +71,7 @@ Prefab and name hashes appear as `HASH("StructureWallLight")` rather than as lon
 
 Paste the output into the IC editor exactly as it is: jump targets are absolute line numbers, and extra lines in front would shift them. A negative jump target like `j -3` is intentional (pause until the next tick, then continue at line 3).
 
-CLI options: `--stats` (lines, characters, search statistics), `--effort <n>` (number of enum encodings to try, default 120; the search is deterministic), `--fast` (faster, narrower search), `--ir` (print the optimized IR), `--O0` (no optimization). The compiler warns when a program exceeds the game's limits (128 lines, 90 characters per line, 4096 characters in total).
+CLI options: `--stats` (lines, characters, search statistics), `--effort <n>` (number of enum encodings to try, default 120; the search is deterministic), `--fast` (faster, narrower search), `--ir` (print the optimized IR), `--O0`, `--O1` (default) and `--O2` (see [optimization levels](#optimization-levels)). The compiler warns when a program exceeds the game's limits (128 lines, 90 characters per line, 4096 characters in total).
 
 Run `bun run arena --history /tmp/solder-arena` before and after a compiler change to compare validated assembly line counts. Add `--examples` to measure the ten examples alone, `--v7` for the suite without them, or `--sweep` to try two more search widths. The [arena guide](bench/README.md) records the savings from each iteration.
 
@@ -302,6 +302,31 @@ Constants can hold structs, tuples and arrays too, as long as everything in them
 
 The website's docs panel holds the whole language reference (programs and devices, values, expressions, loops, functions, arrays, structs, imports and how programs compile) next to an article with examples for every library function, built-in and array method, an article with all values for every game enum (including the `LogicType`, `LogicSlotType`, `BatchMode` and `ReagentMode` id enums documented for reference), an article for every one of the 1,177 device types listing its prefab, hash, slots and the properties it can read and write, and an article for each of the 154 IC10 instructions with the game's own operand pattern and description. Every example that shows a result (`math.hypot(3, 4) // => 5`) is executed by the test suite, and every example program — including the generated enum and device examples — is compiled.
 
+### Optimization levels
+
+One rule stands above everything else: the emitted program has to behave in the game exactly as the source says. The three levels differ in how that is known.
+
+| Level | Output | What it relies on |
+| --- | --- | --- |
+| `O0` | Readable, no optimization. Devices keep their names (`alias room d0`), jump targets are labels, every pause is a `yield`. | Nothing beyond the instruction set. |
+| `O1` (default) | Everything the compiler can prove from the instruction set alone. | Chip behavior that is checked against the decompiled game and exercised by the simulator with arbitrary inputs, including NaN and infinite readings on every device. |
+| `O2` | `O1` plus optimizations that depend on how particular devices behave. | Device behavior read from the decompiled game code and the prefab data of game version 0.2.6429. It is checked as closely as possible, but a game update or an unusual device state can break it. |
+
+What `O2` adds today:
+
+* A `LogicDial` setting is a whole number that is never negative, so rounding it or taking `max(0, ...)` is dropped.
+* `GasSensor` pressure, temperature, mole count and gas ratios, and `Battery` ratio, charge and maximum are never NaN, so comparisons on them may be inverted.
+* `On`, `Open`, `Lock` and `Power` read 0 or 1 on every device.
+* Volume pumps clamp a written `Setting` to their own range (0 to 10 litres, turbo pumps 0 to 100), so a wider `clamp` in the program is left to the pump.
+* A state with a rest value and two opposite bands on a reading that is never NaN is kept as two flags, or, when the bands mirror each other around the shared return threshold, as one index that picks both comparison operands.
+* A two-sided range test on a reading that is never infinite becomes one `sap` with searched constants.
+* A counter can count in the register of a guard that bounds a non-negative reading, or hold a threshold itself when a non-negative reading never compares below its wrap value.
+* Two loops that end in the same instructions share that tail, and a closing tick may be folded into a loop, even when that changes the order of writes to different devices within a tick. At `O1` both only happen when no device access changes its place.
+* A constant written to a pump outside its range is replaced by the bound, and a repeated write of the current value that a later write of the same tick replaces may be added.
+* A loop that keeps no state and only writes levels to devices it does not read, or values to the chip's memory, runs without `yield`. The chip repeats it until the 128 instructions of the tick are used up, and the state after every tick is the same. Such a chip always uses its full instruction budget.
+
+The website has the same choice in the top bar, the CLI takes `--O0`, `--O1` and `--O2`, and `compile(source, { level })` takes 0, 1 or 2.
+
 ### Semantics
 
 * Every write is executed as often as it appears in the program. The compiler never merges writes across ticks, because players or other chips might change values in between.
@@ -369,6 +394,7 @@ A device type declaration has the syntax `prefab <name> "<display>" [ = <hash> ]
 * `tests/machine.test.ts`: the emulator against known game semantics.
 * `tests/equivalence.test.ts`: every example and benchmark is compiled and fuzzed tick by tick against the IR interpreter (random sensor values, edge values around program constants).
 * `tests/fidelity.test.ts`: the same comparison with NaN and infinite readings mixed in, for the default compiler, the draft settings of the editor and `--O0`, plus regression tests for pauses and signed zero.
+* `tests/levels.test.ts`: the three optimization levels. Readable `O0` code with labels and device names behaves like the source, `O1` is the default, and `O2` is never longer.
 * `tests/passes.test.ts`: every single optimization pass and search transformation is checked on its own against the reference semantics.
 * `tests/service.test.ts`: the editor's autocompletion, hover (including IC10 instructions in the output) and error positions, and the game enum/device documentation index, search and links.
 * `tests/agent.test.ts`: the agent's tools, the stream parser, the agent loop with a scripted model, and that every example in the system prompt compiles.

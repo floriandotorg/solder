@@ -1,3 +1,5 @@
+import type { ReadFact } from "../game";
+import { parseGameNumber } from "../ic10/number";
 import { pureOps } from "../ic10/semantics";
 import { INVERSE, num, mSuccessors, type MFunc, type MOperand } from "./mir";
 
@@ -5,11 +7,40 @@ export const END = -1;
 
 export type Target = { label: number; yieldFirst: boolean };
 
-export type LInst = { op: string; ops: MOperand[]; target?: Target; labels: number[]; invertible?: boolean };
+export type LInst = { op: string; ops: MOperand[]; target?: Target; labels: number[]; invertible?: boolean; fact?: ReadFact };
 
 const REGISTER_NAMES = (index: number): string => (index === 16 ? "sp" : index === 17 ? "ra" : `r${index}`);
 
+const plainDecimal = (text: string): string => {
+  const match = /^(-?)(\d)(?:\.(\d+))?e([-+]\d+)$/.exec(text);
+  if (!match) {
+    return text;
+  }
+  const [, sign = "", lead = "", rest = "", power = "0"] = match;
+  const digits = lead + rest;
+  const exponent = Number(power);
+  if (exponent < 0) {
+    return `${sign}0.${"0".repeat(-exponent - 1)}${digits}`;
+  }
+  return digits.length - 1 <= exponent ? `${sign}${digits}${"0".repeat(exponent - digits.length + 1)}` : `${sign}${digits.slice(0, exponent + 1)}.${digits.slice(exponent + 1)}`;
+};
+
 export const formatNumber = (v: number): string => {
+  const shortest = shortestNumber(v);
+  if (!Number.isFinite(v) || v === 0 || Object.is(parseGameNumber(shortest), v)) {
+    return shortest;
+  }
+  for (const precision of [16, 17, 18]) {
+    const plain = plainDecimal(v.toPrecision(precision));
+    const text = plain.includes(".") ? plain.replace(/0+$/, "").replace(/\.$/, "") : plain;
+    if (Object.is(parseGameNumber(text), v)) {
+      return text;
+    }
+  }
+  return shortest;
+};
+
+const shortestNumber = (v: number): string => {
   if (Number.isNaN(v)) {
     return "nan";
   }
@@ -62,7 +93,7 @@ export const linearize = (func: MFunc, order: number[]): LInst[] => {
     }
     pendingLabels.push(id);
     for (const inst of block.insts) {
-      push({ op: inst.op, ops: inst.ops });
+      push({ op: inst.op, ops: inst.ops, ...(inst.fact ? { fact: inst.fact } : {}) });
     }
     const next = order[index + 1];
     const term = block.term;
@@ -386,6 +417,143 @@ export const joinPauses = (input: LInst[]): LInst[] => {
   return code;
 };
 
+const STACK_POINTER = 16;
+const ORDERINGS: Record<string, (a: number, b: number) => boolean> = {
+  lt: (a, b) => a < b,
+  gt: (a, b) => a > b,
+  le: (a, b) => a <= b,
+  ge: (a, b) => a >= b,
+  eq: (a, b) => a === b,
+  ne: (a, b) => a !== b,
+};
+
+const pointerTest = (inst: LInst | undefined): { holds: (pointer: number) => boolean; bound: number } | undefined => {
+  if (!inst?.target || !inst.op.startsWith("b") || inst.op.endsWith("al")) {
+    return undefined;
+  }
+  const zero = inst.op.endsWith("z");
+  const compare = ORDERINGS[inst.op.slice(1, zero ? -1 : undefined)];
+  const [subject, limit] = inst.ops;
+  const bound = zero ? 0 : limit?.k === "n" ? limit.v : undefined;
+  if (!compare || subject?.k !== "r" || subject.id !== STACK_POINTER || bound === undefined || !Number.isFinite(bound) || inst.ops.length !== (zero ? 1 : 2)) {
+    return undefined;
+  }
+  return { holds: (pointer) => compare(pointer, bound), bound };
+};
+
+const countsPointer = (code: LInst[]): boolean => code.every((inst) => {
+  const [dst, a, b] = inst.ops;
+  if (dst?.k === "x" && inst.ops.length > 1 && (pureOps[inst.op] || inst.op === "move")) {
+    return false;
+  }
+  if (dst?.k !== "r" || dst.id !== STACK_POINTER || inst.target || !(pureOps[inst.op] || ["move", "l", "ls", "lb", "lbn", "lr", "get", "getd", "pop", "peek", "rand"].includes(inst.op))) {
+    return true;
+  }
+  const finite = (o: MOperand | undefined): boolean => o?.k === "n" && Number.isFinite(o.v);
+  const self = (o: MOperand | undefined): boolean => o?.k === "r" && o.id === STACK_POINTER;
+  return (inst.op === "move" && finite(a)) || ((inst.op === "add" || inst.op === "sub") && ((self(a) && finite(b)) || (inst.op === "add" && finite(a) && self(b))));
+});
+
+export const sharePauses = (input: LInst[]): LInst[] => {
+  if (!countsPointer(input)) {
+    return input;
+  }
+  const refs = referenced(input);
+  const positions = labelPositions(input);
+  for (let n = 0; n + 2 < input.length; ++n) {
+    const pause = input[n];
+    let at = n + 1;
+    while (crossesPause(input[at])) {
+      ++at;
+    }
+    const branch = input[at];
+    const exit = input[at + 1];
+    const loop = pointerTest(branch);
+    if (pause?.op !== "yield" || pause.labels.some((l) => refs.has(l)) || !branch?.target || branch.target.yieldFirst || !loop
+      || exit?.op !== "j" || !exit.target || exit.target.yieldFirst || resolveLine(input, positions, branch.target.label) < 1) {
+      continue;
+    }
+    const destination = resolveLine(input, positions, exit.target.label);
+    const shared = input.findIndex((other, y) => {
+      const next = input[y + 1];
+      const test = pointerTest(next);
+      if (y === n || other.op !== "yield" || !next?.target || next.target.yieldFirst || !test || resolveLine(input, positions, next.target.label) !== destination) {
+        return false;
+      }
+      const samples = [loop.bound, test.bound].flatMap((v) => [v - 1, v - 0.5, v, v + 0.5, v + 1]);
+      return [...samples, -1e9, 1e9].every((pointer) => loop.holds(pointer) || test.holds(pointer));
+    });
+    if (shared < 0) {
+      continue;
+    }
+    const result = input.map((inst) => ({ ...inst, labels: [...inst.labels], target: inst.target ? { ...inst.target } : undefined }));
+    const label = ensureLabel(result, shared);
+    const joined = result[at];
+    const leave = result[at + 1];
+    if (!joined?.target || !leave?.target) {
+      continue;
+    }
+    joined.target.yieldFirst = true;
+    leave.target = { label, yieldFirst: false };
+    removeAt(result, n);
+    return sharePauses(result);
+  }
+  return input;
+};
+
+const steadyCounter = (code: LInst[], counter: number): boolean => code.every((inst) => {
+  const [dst, a, b] = inst.ops;
+  if (dst?.k === "x" && inst.ops.length > 1 && (pureOps[inst.op] || inst.op === "move")) {
+    return false;
+  }
+  if (dst?.k !== "r" || dst.id !== counter || inst.target || !(pureOps[inst.op] || ["move", "l", "ls", "lb", "lbn", "lr", "get", "getd", "pop", "peek", "rand"].includes(inst.op))) {
+    return counter !== STACK_POINTER || !["push", "pop", "peek"].includes(inst.op);
+  }
+  const finite = (o: MOperand | undefined): boolean => o?.k === "n" && Number.isFinite(o.v);
+  const self = (o: MOperand | undefined): boolean => o?.k === "r" && o.id === counter;
+  return (inst.op === "move" && finite(a)) || (["add", "sub", "mul"].includes(inst.op) && self(a) && finite(b) && (inst.op !== "mul" || (b?.k === "n" && b.v !== 0)));
+});
+
+export const testFirst = (input: LInst[]): LInst[] => {
+  const refs = referenced(input);
+  const positions = labelPositions(input);
+  for (let n = 0; n + 2 < input.length; ++n) {
+    let at = n + 1;
+    while (crossesPause(input[at])) {
+      ++at;
+    }
+    const pause = input[n];
+    const branch = input[at];
+    const exit = input[at + 1];
+    const zero = !!branch?.op.endsWith("z");
+    const cond = branch?.op.slice(1, zero ? -1 : undefined) ?? "";
+    const inverse = INVERSE[cond];
+    const compare = ORDERINGS[inverse ?? ""];
+    const [subject, limit] = branch?.ops ?? [];
+    const bound = zero ? 0 : limit?.k === "n" ? limit.v : undefined;
+    if (pause?.op !== "yield" || pause.labels.some((l) => refs.has(l)) || !branch?.target || branch.target.yieldFirst || !branch.op.startsWith("b") || !inverse || !compare
+      || subject?.k !== "r" || bound === undefined || !Number.isFinite(bound) || branch.ops.length !== (zero ? 1 : 2)
+      || exit?.op !== "j" || !exit.target || exit.target.yieldFirst || exit.labels.some((l) => refs.has(l)) || branch.labels.some((l) => refs.has(l))) {
+      continue;
+    }
+    const top = resolveLine(input, positions, branch.target.label);
+    const start = input[top - 1];
+    const [written, value] = start?.ops ?? [];
+    if (top < 1 || top > n || start?.op !== "move" || written?.k !== "r" || written.id !== subject.id || value?.k !== "n" || compare(value.v, bound)
+      || input[top]?.labels.some((l) => l !== branch.target?.label && refs.has(l)) || !steadyCounter(input, subject.id)) {
+      continue;
+    }
+    const result: LInst[] = input.map((inst) => ({ ...inst, labels: [...inst.labels], ...(inst.target ? { target: { ...inst.target } } : {}) }));
+    const check = ++labelCounter;
+    const test: LInst = { op: `b${inverse}${zero ? "z" : ""}`, ops: branch.ops, target: { ...exit.target }, labels: [check] };
+    result.splice(at, 2, { op: "j", ops: [], target: { label: check, yieldFirst: true }, labels: [] });
+    removeAt(result, n);
+    result.splice(top, 0, test);
+    return testFirst(result);
+  }
+  return input;
+};
+
 const RETURN_ADDRESS = 17;
 const LINKING = /^(j|b(lt|gt|le|ge|eq|ne|ltz|gtz|lez|gez|eqz|nez))$/;
 const COUNTED: Record<string, (a: number, b: number) => boolean> = {
@@ -480,6 +648,7 @@ export const linkStates = (input: LInst[]): LInst[] => {
     const others = code.filter((inst) => inst !== setup && uses(inst, state.id));
     const written: number[] = [];
     const compared: LInst[] = [];
+    let truthTested = false;
     const sound = others.every((inst) => {
       const sources = inst.ops.slice(1);
       if (inst.op === "move" && own(inst.ops[0]) && literal(inst.ops[1]) !== undefined && literal(inst.ops[1]) !== value.v) {
@@ -492,9 +661,11 @@ export const linkStates = (input: LInst[]): LInst[] => {
       }
       const tested = inst.target ? inst.ops : sources;
       if (ZERO_TESTS.has(inst.op) && tested.length === 1 && own(tested[0]) && (inst.target || !own(inst.ops[0]))) {
+        truthTested = true;
         return true;
       }
       if (inst.op === "select" && own(inst.ops[1]) && inst.ops.filter(own).length === 1) {
+        truthTested = true;
         return true;
       }
       if (STATE_TESTS.has(inst.op) && !(inst.target ? false : own(inst.ops[0])) && tested.length === 2 && own(tested[0]) && literal(tested[1]) !== undefined) {
@@ -504,7 +675,7 @@ export const linkStates = (input: LInst[]): LInst[] => {
       return false;
     });
     const linked = at + 1;
-    if (!sound || written.includes(linked) || !Number.isFinite(value.v)) {
+    if (!sound || written.includes(linked) || written.includes(value.v) || (truthTested && value.v === 0) || !Number.isFinite(value.v)) {
       continue;
     }
     const link: MOperand = { k: "r", id: RETURN_ADDRESS };
@@ -564,6 +735,26 @@ export const render = (code: LInst[], alloc: Map<number, number>): string[] => {
       }
       return parts.join(" ");
     });
+};
+
+export const renderReadable = (code: LInst[], alloc: Map<number, number>): string[] => {
+  const targets = code.flatMap((inst) => (inst.target ? [inst.target.label] : []));
+  if (code.some((inst) => inst.target?.yieldFirst)) {
+    throw new Error("readable code keeps every pause as its own instruction");
+  }
+  const defined = code.flatMap((inst) => inst.labels).filter((label) => targets.includes(label));
+  const names = new Map(defined.map((label, n) => [label, n === 0 && code[0]?.labels.includes(label) ? "start" : `step${n + 1}`]));
+  const name = (label: number): string => names.get(label) ?? "end";
+  const body = code.flatMap((original) => {
+    const labels = original.labels.filter((label) => names.has(label)).map((label) => `${name(label)}:`);
+    if (original.op === "__end") {
+      return labels;
+    }
+    const inst = { ...original, ...zeroForm(original.op, original.ops) };
+    const parts = [inst.op, ...inst.ops.map((o) => formatOperand(o, alloc)), ...(inst.target ? [name(inst.target.label)] : [])];
+    return [...labels, parts.join(" ")];
+  });
+  return targets.some((label) => !names.has(label)) ? [...body, "end:"] : body;
 };
 
 export const chainLayout = (func: MFunc, preferElse = true): number[] => {

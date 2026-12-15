@@ -1,5 +1,4 @@
-import { pureOps } from "../ic10/semantics";
-import { IcError } from "../ic10/semantics";
+import { IcError, PICK, pickValue, pureOps } from "../ic10/semantics";
 import type { World } from "../ic10/world";
 import type { BatchRef, DeviceRef, Func, Inst, Operand } from "../ir/ir";
 
@@ -102,11 +101,11 @@ export class IrInterpreter {
     const w = this.world;
     switch (inst.k) {
       case "op": {
-        const op = pureOps[inst.op];
-        if (!op) {
+        const evaluate = inst.op === PICK ? pickValue : pureOps[inst.op]?.eval;
+        if (!evaluate) {
           throw new Error(`unknown op ${inst.op}`);
         }
-        this.values.set(inst.dst, op.eval(inst.args.map((a) => this.value(a))));
+        this.values.set(inst.dst, evaluate(inst.args.map((a) => this.value(a))));
         return;
       }
       case "rand":

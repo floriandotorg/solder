@@ -1,4 +1,4 @@
-import { game, prefabHash, type DeviceInfo } from "../game";
+import { game, prefabHash, writeLimits, type DeviceInfo } from "../game";
 import { IcError } from "./semantics";
 
 export type SimDevice = {
@@ -18,12 +18,14 @@ export type WriteEvent = { tick: number; device: SimDevice; logicType: number; v
 const BOOLEAN_TYPES = new Set(["On", "Open", "Lock", "Activate"].map((n) => game.logicTypes[n]));
 const COLOR_TYPE = game.logicTypes["Color"];
 const MODE_TYPE = game.logicTypes["Mode"];
+const SETTING_TYPE = game.logicTypes["Setting"];
 const PREFAB_HASH = game.logicTypes["PrefabHash"];
 const REFERENCE_ID = game.logicTypes["ReferenceId"];
 const NAME_HASH = game.logicTypes["NameHash"];
 
 export class World {
   readonly writes: WriteEvent[] = [];
+  deviceLimits = false;
   readonly stack = new Float64Array(512);
   tick = 0;
 
@@ -86,6 +88,14 @@ export class World {
       stored = Math.trunc(Math.min(Math.max(value, 0), 11));
     } else if (logicType === MODE_TYPE) {
       stored = Math.trunc(Math.max(value, 0));
+    } else if (this.deviceLimits && logicType === SETTING_TYPE) {
+      const limits = writeLimits(device.prefab, "Setting");
+      const single = Math.fround(value);
+      const current = device.values.get(logicType) ?? 0;
+      stored = !limits ? value : single < limits[0] ? limits[0] : single > limits[1] ? limits[1] : single;
+      if (limits && Math.abs(Math.fround(current - stored)) < Math.fround(1e-7)) {
+        return;
+      }
     }
     if (Object.is(device.values.get(logicType), stored)) {
       return;

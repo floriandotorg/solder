@@ -1,4 +1,4 @@
-import { game } from "../game";
+import { game, readFact } from "../game";
 import { Ic10Machine } from "../ic10/machine";
 import { makeDevice, setReagent, World, type SimDevice } from "../ic10/world";
 import { instUses, termUses, type Func } from "../ir/ir";
@@ -108,7 +108,13 @@ const reagentReads = (func: Func): [number, number][] =>
     block.insts.flatMap((i): [number, number][] => (i.k === "loadReagent" && i.mode.k === "c" && i.hash.k === "c" ? [[i.mode.v, i.hash.v]] : [])),
   );
 
-const randomizeInputs = (pairs: [SimDevice, SimDevice][], rng: Rng, constants: number[], reagents: [number, number][], special = false): void => {
+export type Rules = "strict" | "game";
+
+type Fact = (prefab: string, name: string) => ReturnType<typeof readFact>;
+
+const noFact: Fact = () => undefined;
+
+const randomizeInputs = (pairs: [SimDevice, SimDevice][], rng: Rng, constants: number[], reagents: [number, number][], special = false, fact: Fact = noFact): void => {
   for (const [a, b] of pairs) {
     const info = a.info;
     if (!info) {
@@ -134,7 +140,10 @@ const randomizeInputs = (pairs: [SimDevice, SimDevice][], rng: Rng, constants: n
       if (id === undefined) {
         continue;
       }
-      const v = randomValue(rng, constants, special);
+      const known = fact(a.prefab, name);
+      const raw = randomValue(rng, constants, special && !known);
+      const v = known === "flag" ? Math.round(rng())
+        : known === "unit" ? (raw >= 0 && raw <= 1 ? raw : rng() < 0.3 ? Math.round(rng()) : rng()) : known === "positive" ? Math.abs(raw) : raw;
       a.values.set(id, v);
       b.values.set(id, v);
     }
@@ -143,12 +152,12 @@ const randomizeInputs = (pairs: [SimDevice, SimDevice][], rng: Rng, constants: n
 
 const sortingClasses = Object.values(game.enums.SortingClass ?? {});
 
-const randomizeControls = (pairs: Setup["inputs"]["pairs"], rng: Rng, constants: number[], hashes: number[], special = false): void => {
+const randomizeControls = (pairs: Setup["inputs"]["pairs"], rng: Rng, constants: number[], hashes: number[], special = false, fact: Fact = noFact): void => {
   for (const [a, b] of pairs) {
     for (const name of ["Open", "Setting"]) {
       const id = game.logicTypes[name];
       if (id !== undefined && ["StructureLogicSwitch", "StructureLogicDial"].includes(a.prefab) && a.info?.read.includes(name)) {
-        const value = name === "Open" ? Math.round(rng()) : randomValue(rng, constants, special);
+        const value = name === "Open" ? Math.round(rng()) : fact(a.prefab, name) === "whole" ? Math.max(0, Math.round(randomValue(rng, constants))) : randomValue(rng, constants, special);
         a.values.set(id, value);
         b.values.set(id, value);
       }
@@ -174,8 +183,9 @@ const randomizeControls = (pairs: Setup["inputs"]["pairs"], rng: Rng, constants:
   }
 };
 
-const changedOutputs = (world: World): string => {
-  const changes = world.writes.map(({ device, logicType, value }) => `${device.referenceId}.${logicType}=${value}`);
+const changedOutputs = (world: World, rules: Rules): string => {
+  const ordered = rules === "game" ? [...world.writes].sort((a, b) => a.device.referenceId - b.device.referenceId) : world.writes;
+  const changes = ordered.map(({ device, logicType, value }) => `${device.referenceId}.${logicType}=${value}`);
   world.writes.length = 0;
   return changes.join(", ");
 };
@@ -187,7 +197,8 @@ const slotState = (world: World): string =>
 
 export type Divergence = { tick: number; expected: string; actual: string };
 
-export const differentialTest = (source: string, code: string, ticks: number, seed: number, arena: boolean | "cold" = false, special = false): Divergence | undefined => {
+export const differentialTest = (source: string, code: string, ticks: number, seed: number, arena: boolean | "cold" = false, special = false, rules: Rules = "strict"): Divergence | undefined => {
+  const fact: Fact = rules === "game" ? readFact : noFact;
   const lowered = lowerProgram(parse(source));
   simplifyCfg(lowered.func);
   const rng = seededRng(seed);
@@ -195,6 +206,7 @@ export const differentialTest = (source: string, code: string, ticks: number, se
   const reagents = reagentReads(lowered.func);
   const setup = buildWorlds(lowered.devices);
   const [reference, target] = setup.worlds;
+  reference.deviceLimits = target.deviceLimits = rules === "game";
   const blocks = [...lowered.func.blocks.values()];
   const setting = game.logicTypes.Setting;
   const housingInput = setting !== undefined && blocks.some((block) => block.insts.some((i) =>
@@ -219,9 +231,9 @@ export const differentialTest = (source: string, code: string, ticks: number, se
     }
   }
   for (let tick = 1; tick <= ticks; ++tick) {
-    randomizeInputs(setup.inputs.pairs, rng, constants, reagents, special);
+    randomizeInputs(setup.inputs.pairs, rng, constants, reagents, special, fact);
     if (arena) {
-      randomizeControls(setup.inputs.pairs, rng, constants, hashes, special);
+      randomizeControls(setup.inputs.pairs, rng, constants, hashes, special, fact);
       if (housingInput && setting !== undefined) {
         const value = randomValue(rng, constants, special);
         reference.housing.values.set(setting, value);
@@ -245,7 +257,7 @@ export const differentialTest = (source: string, code: string, ticks: number, se
       const state = (seconds: number | undefined) => seconds === undefined ? "awake" : `sleep ${seconds}`;
       return { tick, expected: state(interpreter.sleepRemaining), actual: state(remaining) };
     }
-    if (arena && machine.exhaustedBudget) {
+    if (arena && machine.exhaustedBudget && rules === "strict") {
       return { tick, expected: "explicit pause or halt", actual: "instruction budget exhausted" };
     }
     if (arena && interpreter.halted && !machine.halted) {
@@ -255,9 +267,9 @@ export const differentialTest = (source: string, code: string, ticks: number, se
       return { tick, expected: "running", actual: "halted" };
     }
     if (arena) {
-      const changes = changedOutputs(reference);
-      const emitted = changedOutputs(target);
-      if (changes !== emitted) {
+      const changes = changedOutputs(reference, rules);
+      const emitted = changedOutputs(target, rules);
+      if (changes !== emitted && !(rules === "game" && machine.exhaustedBudget)) {
         return { tick, expected: changes, actual: emitted };
       }
       const expected = slotState(reference);

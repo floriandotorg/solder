@@ -1,11 +1,13 @@
-import { pureOps } from "../ic10/semantics";
+import { PICK, pureOps } from "../ic10/semantics";
 import { Func, konst, operandKey, useCounts, vref, type DeviceRef, type Edge, type Inst, type Operand } from "../ir/ir";
-import { nanFreeVars } from "../opt/ranges";
+import { CompileError } from "../lang/ast";
+import { nanFreeVars, valueRanges, type Range } from "../opt/ranges";
 import { game } from "../game";
 import { booleanVars } from "../opt/fold";
 import { tableReads, type TableRead } from "./indirect";
+import { bandTest } from "./band";
 import { adjacent, bisectLadders, thresholdTest, type Lookup } from "./ladder";
-import { indirect, NAN_SENSITIVE, num, reg, SPARE, type MFunc, type MInst, type MOperand, type MTerm } from "./mir";
+import { indirect, instUsesRegs, NAN_SENSITIVE, num, reg, SPARE, type MBlock, type MFunc, type MInst, type MOperand, type MTerm } from "./mir";
 
 const COMPARE_TO_BRANCH: Record<string, string> = {
   slt: "lt",
@@ -62,7 +64,7 @@ const selectInst = (inst: Inst, value: (o: Operand) => MOperand): MInst => {
     case "rand":
       return { op: "rand", ops: [reg(inst.dst)], def: inst.dst };
     case "load":
-      return { op: inst.dev.k === "ref" ? "ld" : "l", ops: [reg(inst.dst), device(inst.dev), lt(inst.prop)], def: inst.dst };
+      return { op: inst.dev.k === "ref" ? "ld" : "l", ops: [reg(inst.dst), device(inst.dev), lt(inst.prop)], def: inst.dst, ...(inst.fact ? { fact: inst.fact } : {}) };
     case "loadSlot":
       return { op: "ls", ops: [reg(inst.dst), device(inst.dev), operand(inst.slot), st(inst.prop)], def: inst.dst };
     case "loadReagent":
@@ -190,7 +192,7 @@ const comparison = (i: Inst | undefined) => {
   return test ? { inst: test.inst, x: { k: "v" as const, id: test.x }, limit: test.limit, below: test.below, strict: test.strict } : undefined;
 };
 
-const selectThresholds = (instructions: Inst[], uses: Map<number, number>): Inst[] => {
+const selectThresholds = (instructions: Inst[], uses: Map<number, number>, finite: (id: number) => boolean): Inst[] => {
   if (!instructions.some((i) => i.k === "op" && (i.op === "select" || i.op === "and"))) {
     return instructions;
   }
@@ -216,6 +218,13 @@ const selectThresholds = (instructions: Inst[], uses: Map<number, number>): Inst
       const left = comparison(single(a));
       const right = comparison(single(b));
       const bounds = inst.op === "and" ? range(left, right) : undefined;
+      const band = left && bounds && finite(left.x.id) ? bandTest(...bounds) : undefined;
+      if (left && right && band) {
+        removed.add(left.inst);
+        removed.add(right.inst);
+        result.push({ ...inst, op: "sap", args: [left.x, konst(band.center), konst(band.tolerance)] });
+        continue;
+      }
       if (left && right && bounds) {
         removed.add(left.inst);
         removed.add(right.inst);
@@ -241,6 +250,12 @@ const selectThresholds = (instructions: Inst[], uses: Map<number, number>): Inst
         removed.add(first.inst);
         removed.add(second.inst);
         removed.add(inner);
+        const joined = finite(first.x.id) ? bandTest(...limits) : undefined;
+        if (joined) {
+          result.push({ ...inst, op: "sap", dst: second.inst.dst, args: [first.x, konst(joined.center), konst(joined.tolerance)] });
+          result.push({ ...inst, args: [vref(second.inst.dst), other] });
+          continue;
+        }
         result.push({ ...inst, op: "clamp", dst: first.inst.dst, args: [first.x, konst(limits[0]), konst(limits[1])] });
         result.push({ ...inst, op: "seq", dst: second.inst.dst, args: [first.x, vref(first.inst.dst)] });
         result.push({ ...inst, args: [vref(second.inst.dst), other] });
@@ -302,7 +317,79 @@ const holdState = (instructions: Inst[], uses: Map<number, number>, bools: Set<n
 
 const MAX_WRITE_SIZE = 200;
 
-export type Features = { ladders: boolean; tables: boolean; lookups: boolean; writes?: boolean };
+export type Features = { ladders: boolean; tables: boolean; lookups: boolean; writes?: boolean; detach?: boolean };
+
+const renamed = (inst: MInst, from: number, to: number): MInst => {
+  const swap = (id: number): number => (id === from ? to : id);
+  return {
+    ...inst,
+    ops: inst.ops.map((o) => (o.k === "r" ? reg(swap(o.id)) : o.k === "x" ? indirect(swap(o.id), o.table.map(swap)) : o)),
+    ...(inst.def === undefined ? {} : { def: swap(inst.def) }),
+  };
+};
+
+const shiftEarly = (insts: MInst[], copies: MInst[], params: Set<number>): MInst[] | undefined => {
+  const source = (copy: MInst): number | undefined => (copy.ops[1]?.k === "r" ? copy.ops[1].id : undefined);
+  const produced = copies.filter((copy) => !params.has(source(copy) ?? -1));
+  const [last] = produced;
+  const value = last ? source(last) : undefined;
+  const state = last?.def;
+  const start = insts.findIndex((inst) => inst.def === value);
+  const shifts = copies.filter((copy) => copy !== last);
+  if (produced.length !== 1 || value === undefined || state === undefined || start < 0 || shifts.length === 0 || copies.some((copy) => !params.has(copy.def ?? -1) || source(copy) === undefined)) {
+    return undefined;
+  }
+  const replaced = new Set([state, ...shifts.flatMap((copy) => (copy.def === undefined ? [] : [copy.def]))]);
+  const defines = (inst: MInst, id: number): boolean => inst.def === id || inst.keeps === id;
+  const reads = (inst: MInst): boolean => instUsesRegs(inst).some((id) => replaced.has(id));
+  const from = insts.findLastIndex(reads) + 1;
+  if (from > start || insts.some((inst, n) => [...replaced].some((id) => defines(inst, id)) || (n > start && defines(inst, value)) || inst.op === SPARE)) {
+    return undefined;
+  }
+  return [...insts.slice(0, from), ...shifts, ...insts.slice(from, start), ...insts.slice(start).map((inst) => renamed(inst, value, state))];
+};
+
+const isNegativeZero = (o: MOperand): boolean => o.k === "n" && Object.is(o.v, -0);
+
+const negativeZero = (id: number): MInst => ({ op: "mul", ops: [reg(id), num(0), num(-1)], def: id });
+
+const materializeNegativeZero = (block: MBlock, fresh: () => number): MInst[] => {
+  const insts = block.insts.flatMap((inst): MInst[] => {
+    if (!inst.ops.some(isNegativeZero)) {
+      return [inst];
+    }
+    if (inst.op === "move" && inst.def !== undefined) {
+      return [negativeZero(inst.def)];
+    }
+    const id = fresh();
+    return [negativeZero(id), { ...inst, ops: inst.ops.map((o) => (isNegativeZero(o) ? reg(id) : o)) }];
+  });
+  if (block.term.k === "branch") {
+    block.term = { ...block.term, ops: block.term.ops.map((o) => (isNegativeZero(o) ? num(0) : o)) };
+  }
+  return insts;
+};
+
+const pickReads = (func: Func, uses: Map<number, number>, held: (value: number) => number): Map<number, TableRead> => {
+  const reads = new Map<number, TableRead>();
+  for (const block of func.blocks.values()) {
+    for (const [position, inst] of block.insts.entries()) {
+      if (inst.k !== "op" || inst.op !== PICK) {
+        continue;
+      }
+      const [index, ...entries] = inst.args.map((o, n) => (o.k === "v" ? o.id : n > 0 && Number.isFinite(o.v) ? held(o.v) : undefined));
+      const table = entries.flatMap((id) => (id === undefined ? [] : [id]));
+      const readers = block.insts.slice(position + 1).flatMap((other) => (other.k === "op" && other.op !== PICK ? other.args : []))
+        .filter((o) => o.k === "v" && o.id === inst.dst).length;
+      if (index === undefined || table.length !== entries.length || table.length < 2 || new Set([index, ...table]).size !== table.length + 1
+        || readers !== (uses.get(inst.dst) ?? 0)) {
+        throw new CompileError("a state lookup cannot be read through a register table");
+      }
+      reads.set(inst.dst, { index, table });
+    }
+  }
+  return reads;
+};
 
 export const selectInstructions = (func: Func, optimize = true, features: Features = { ladders: false, tables: false, lookups: false }): { mfunc: MFunc; applied: Features } => {
   const uses = useCounts(func);
@@ -325,28 +412,44 @@ export const selectInstructions = (func: Func, optimize = true, features: Featur
   const applied: Features = { ladders: false, tables: false, lookups: false, writes: false };
   const lowered = new Map<number, Inst[]>();
   const lookup: Lookup | undefined = features.lookups ? { nanFree, used: false } : undefined;
+  let ranges: Map<number, Range> | undefined;
+  const finite = (id: number): boolean => {
+    ranges ??= valueRanges(func);
+    const range = ranges.get(id);
+    return range !== undefined && range.lo > -Infinity && range.hi < Infinity;
+  };
   for (const block of func.blocks.values()) {
     const shared = optimize ? shareEqualityTests(block.insts, uses) : block.insts;
     const bisected = optimize && features.ladders ? bisectLadders(shared, uses, fresh, lookup) : shared;
     applied.ladders ||= bisected !== shared;
     applied.lookups ||= lookup?.used ?? false;
-    lowered.set(block.id, optimize ? selectThresholds(bisected, uses) : bisected);
+    lowered.set(block.id, optimize ? selectThresholds(bisected, uses, finite) : bisected);
   }
-  let reads = new Map<number, TableRead>();
-  let kept = new Map<number, number>();
+  const pinned = new Map<number, number>();
+  const held = (value: number): number => {
+    const id = [...pinned].find(([, other]) => Object.is(other, value))?.[0] ?? fresh();
+    pinned.set(id, value);
+    return id;
+  };
+  let reads = pickReads(func, uses, held);
+  let kept = pinned;
   if (optimize && features.tables) {
     const shadow = new Func();
     shadow.entry = func.entry;
     for (const block of func.blocks.values()) {
       shadow.blocks.set(block.id, { ...block, insts: lowered.get(block.id) ?? block.insts });
     }
-    const found = tableReads(shadow, fresh);
-    reads = found.reads;
-    kept = found.constants;
-    applied.tables = reads.size > 0;
+    const found = tableReads(shadow, fresh, features.detach);
+    reads = new Map([...reads, ...found.reads]);
+    kept = new Map([...pinned, ...found.constants]);
+    applied.tables = found.reads.size > 0;
+    applied.detach = found.detachable;
     for (const [id, insts] of lowered) {
       lowered.set(id, insts.filter((i) => !found.removed.has(i)));
     }
+  }
+  for (const [id, insts] of lowered) {
+    lowered.set(id, insts.filter((i) => !(i.k === "op" && i.op === PICK)));
   }
   const value = (o: Operand): MOperand => {
     const read = o.k === "v" ? reads.get(o.id) : undefined;
@@ -403,7 +506,9 @@ export const selectInstructions = (func: Func, optimize = true, features: Featur
     if (t.k === "halt") {
       term = { k: "halt" };
     } else if (t.k === "jump") {
-      insts.push(...copiesFor(t.edge));
+      const copies = copiesFor(t.edge);
+      const early = optimize && t.edge.block === block.id ? shiftEarly(insts, copies, new Set(block.params)) : undefined;
+      insts.splice(0, insts.length, ...(early ?? [...insts, ...copies]));
       term = { k: "jump", target: t.edge.block };
     } else {
       const edgeTarget = (edge: Edge): number => {
@@ -423,6 +528,9 @@ export const selectInstructions = (func: Func, optimize = true, features: Featur
     mfunc.blocks.set(block.id, { id: block.id, insts, term });
   }
   mfunc.blocks.get(func.entry)?.insts.unshift(...[...kept].map(([id, v]): MInst => ({ op: "move", ops: [reg(id), { k: "n", v }], def: id })));
+  for (const block of mfunc.blocks.values()) {
+    block.insts = materializeNegativeZero(block, fresh);
+  }
   mfunc.nextReg = nextReg;
   mfunc.nextBlock = nextBlock;
   return { mfunc, applied };

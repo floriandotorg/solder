@@ -10,7 +10,9 @@ options:
   -o <file>        write IC10 code to a file instead of stdout
   --effort <n>     number of enum encodings to try (default 120)
   --fast           skip the enum encoding search and use a narrow beam
-  --O0             no optimization (for debugging)
+  --O0             no optimization, readable code with labels and device names
+  --O1             verified optimizations (default)
+  --O2             also experimental optimizations that rely on observed game behavior
   --ir             print the optimized intermediate representation to stderr
   --stats          print line, character and search statistics to stderr`;
 
@@ -29,7 +31,7 @@ if (!input || has("--help") || has("-h")) {
 }
 
 const options: CompileOptions = {
-  optimize: !has("--O0"),
+  level: has("--O0") ? 0 : has("--O2") ? 2 : 1,
   effort: Number(value("--effort") ?? 120),
   ...(has("--fast") ? { encodings: false, search: { width: 2, patience: 2 } } : {}),
 };

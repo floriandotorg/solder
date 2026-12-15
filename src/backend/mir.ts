@@ -1,6 +1,8 @@
+import type { ReadFact } from "../game";
+
 export type MOperand = { k: "r"; id: number } | { k: "n"; v: number; text?: string } | { k: "d"; text: string } | { k: "x"; id: number; table: number[] };
 
-export type MInst = { op: string; ops: MOperand[]; def?: number; keeps?: number };
+export type MInst = { op: string; ops: MOperand[]; def?: number; keeps?: number; fact?: ReadFact };
 
 export const SPARE = "__spare";
 
@@ -23,7 +25,7 @@ export const termUsesRegs = (term: MTerm): number[] => (term.k === "branch" ? te
 
 export const mSuccessors = (term: MTerm): number[] => (term.k === "jump" ? [term.target] : term.k === "branch" ? [term.then, term.else] : []);
 
-export const NAN_SENSITIVE = new Set(["lt", "ge", "gt", "le", "ltz", "gez", "gtz", "lez"]);
+export const NAN_SENSITIVE = new Set(["lt", "ge", "gt", "le", "ltz", "gez", "gtz", "lez", "ap", "na", "apz", "naz"]);
 
 export const INVERSE: Record<string, string> = {
   lt: "ge",

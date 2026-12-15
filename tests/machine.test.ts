@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+import { formatNumber } from "../src/backend/emit";
 import { Ic10Machine, makeDevice, World } from "../src/ic10/machine";
+import { parseGameNumber } from "../src/ic10/number";
 import { setReagent } from "../src/ic10/world";
 import { game, prefabHash } from "../src/game";
 
@@ -67,4 +69,43 @@ test("lr reads the reagents of a device by mode and hash", () => {
   m.tick();
   expect(m.error).toBeUndefined();
   expect([m.registers[0], m.registers[1], m.registers[2]]).toEqual([4, 2, 0]);
+});
+
+test("number literals are read like the game reads them", () => {
+  for (const text of ["1", "0.5", "293.15", "-60", "0.001667022705078125", "2.00042724609375", "29.999999999999996", "16777215", "0.000000476837158203125"]) {
+    expect(parseGameNumber(text)).toBe(Number(text));
+  }
+  expect(parseGameNumber("1e5")).toBeUndefined();
+  expect(Object.is(parseGameNumber("-0"), 0)).toBe(true);
+  expect(parseGameNumber("0.12345678901234567891")).toBe(parseGameNumber("0.123456789012345678"));
+  let seed = 12345;
+  const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  let inexact = 0;
+  for (let n = 0; n < 20000; ++n) {
+    const value = (next() - 0.3) * 10 ** Math.floor(next() * 12 - 4);
+    inexact += Number(!Object.is(parseGameNumber(String(value)) ?? value, value) && !String(value).includes("e"));
+    expect(parseGameNumber(formatNumber(value))).toBe(value);
+  }
+  expect(inexact).toBeGreaterThan(0);
+});
+
+test("an indirect register index rounds half to even like the game", () => {
+  const world = new World([], [], makeDevice("StructureCircuitHousing"));
+  const machine = new Ic10Machine("move r0 0.5\nmove r1 7\nmove r2 rr0\nmove r0 1.5\nmove r3 9\nmove r4 rr0", world);
+  machine.tick();
+  expect(machine.registers[2]).toBe(0.5);
+  expect(machine.registers[4]).toBe(0.5);
+});
+
+test("max and min return the second operand for equal values like the game", () => {
+  const run = (line: string): number => {
+    const machine = new Ic10Machine(`mul r1 0 -1\n${line}\ndiv r0 1 r0`, new World([], [], makeDevice("StructureCircuitHousing")));
+    machine.tick();
+    return machine.registers[0] ?? NaN;
+  };
+  expect(run("max r0 0 r1")).toBe(-Infinity);
+  expect(run("max r0 r1 0")).toBe(Infinity);
+  expect(run("min r0 r1 0")).toBe(Infinity);
+  expect(run("min r0 0 r1")).toBe(-Infinity);
+  expect(run("clamp r0 r1 0 1")).toBe(Infinity);
 });
