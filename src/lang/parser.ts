@@ -6,7 +6,7 @@ const NORMALIZED: Record<string, string> = { "||": "or", "&&": "and", "!": "not"
 const CONTINUATION_OPS = new Set(["or", "||", "and", "&&", "==", "!=", "<", "<=", ">", ">=", "|", "^", "&", "*", "/", "%"]);
 const STATEMENT_KEYWORDS = new Set(["let", "yield", "sleep", "wait", "halt"]);
 
-const docLookup = (source: string): ((line: number) => string | undefined) => {
+export const docLookup = (source: string): ((line: number) => string | undefined) => {
   const lines = source.split("\n");
   return (line) => {
     const docs: string[] = [];
@@ -22,6 +22,8 @@ const docLookup = (source: string): ((line: number) => string | undefined) => {
 };
 
 export const parse = (source: string, file?: string): Program => new Parser(lex(source, file), docLookup(source)).program();
+
+export const parseDeclarations = (source: string): Program => new Parser(lex(source), docLookup(source)).program(true);
 
 class Parser {
   private pos = 0;
@@ -100,11 +102,18 @@ class Parser {
     }
   }
 
-  program(): Program {
+  program(allowIncomplete = false): Program {
     const items: Item[] = [];
     this.skipNewlines();
     while (this.peek().t !== "eof") {
-      items.push(this.item());
+      try {
+        items.push(this.item());
+      } catch (error) {
+        if (!allowIncomplete || !(error instanceof CompileError)) {
+          throw error;
+        }
+        break;
+      }
       this.skipNewlines();
     }
     return { items };
@@ -122,7 +131,10 @@ class Parser {
         this.next();
         const { name, span } = this.ident();
         this.expectOp("=");
-        return { k: "const", name, value: this.afterNewlines(() => this.expr()), doc: this.docAt(token.span.line), span };
+        this.skipNewlines();
+        const start = this.peek().span;
+        const value = this.expr();
+        return { k: "const", name, value, start, end: this.peek().span, doc: this.docAt(token.span.line), span };
       }
       case "prefab":
         return this.prefabItem();

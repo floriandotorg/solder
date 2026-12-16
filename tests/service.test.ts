@@ -188,6 +188,49 @@ describe("hover", () => {
     expect(hover("device s: GasSensor at d0\nfn main() { self.Setting <- s.Temp|erature }")?.signature).toBe("GasSensor: read");
   });
 
+  test("local types, variants and their documentation", () => {
+    const source = "/// Controller state\nenum Mode { Idle,\n  /// Heater is active\n  Heating = 7 }\n";
+    const type = hover(source + "fn next(m: Mo|de) = m");
+    expect(type?.signature).toBe("enum Mode { Idle, Heating = 7 }");
+    expect(type?.markdown).toContain("Controller state");
+    expect(hover(source + "fn main() = Mode.Hea|ting")?.markdown).toContain("Heater is active");
+    expect(hover(source + "fn main() = Hea|ting")?.signature).toBe("Mode.Heating = 7");
+    expect(hover("enum Col|or { Custom }")?.signature).toBe("enum Color { Custom }");
+    expect(hover("enum Mode { Idle, Heat }\nfn main(m: Mo|de")?.signature).toBe("enum Mode { Idle, Heat }");
+    expect(hover("fn main() = Col|or.Red")?.signature).toContain("Red = 4");
+    expect(hover("struct Pair { x: num, done: bool }\nfn f(p: Pa|ir) = p")?.signature).toBe("struct Pair { x: num, done: bool }");
+    expect(hover("fn f(n: n|um) = n")?.docId).toBe("guide.values");
+    expect(hover("fn f(b: bo|ol) = b")?.docId).toBe("guide.values");
+  });
+
+  test("variables show their own types at declarations and references", () => {
+    const source = "device room: GasSensor at d0\nfn main() {\n  let t = room.Temperature\n";
+    expect(hover(source.replace("let t", "let |t") + "}")?.signature).toBe("let t: num");
+    expect(hover(source + "  self.Setting <- |t\n}")?.signature).toBe("let t: num");
+    expect(hover(source + "  if true { let t = false; self.On <- |t }\n}")?.signature).toBe("let t: bool");
+    expect(hover(source + "  if true { let t = false }; self.Setting <- |t\n}")?.signature).toBe("let t: num");
+    expect(hover("fn main() { let (a, b) = (1, true); self.On <- |b }")?.signature).toBe("let b: bool");
+    expect(hover("enum Mode { Idle }\nfn main(mode: Mode = Idle) { main(mo|de) }")?.signature).toBe("mode: Mode");
+    expect(hover("fn first(x: num) = x\nfn other(x: bool) = |x")?.signature).toBe("x: bool");
+  });
+
+  test("constants show the evaluated value, type and declaration docs", () => {
+    const source = "const BASE = 20\n/// Upper limit\nconst LIMIT = BASE * 2 + 1\n";
+    expect(hover(source.replace("LIMIT", "LIM|IT"))?.signature).toBe("const LIMIT: num = BASE * 2 + 1");
+    const use = hover(source + "fn main() { self.Setting <- LIM|IT }");
+    expect(use?.signature).toBe("const LIMIT: num = BASE * 2 + 1");
+    expect(use?.markdown).toContain("Result: `41`");
+    expect(use?.markdown).toContain("Upper limit");
+    expect(hover("const EN|ABLED = 3 > 2")?.signature).toBe("const ENABLED: bool = 3 > 2");
+    expect(hover("const EN|ABLED = 3 > 2")?.markdown).toContain("Result: `true`");
+    expect(hover("const BASE = 5\nconst SC|ALED =\n  BASE * (2 + 3) // scale\nfn main() {}")?.signature).toBe("const SCALED: num = BASE * (2 + 3)");
+    expect(hover("import std.math\nfn main() = math.P|I")?.signature).toBe("const PI: num = 3.141592653589793");
+    expect(hover("enum Mode { Idle, Heat }\nconst START|ING = Mode.Heat")?.signature).toBe("const STARTING: Mode = Mode.Heat");
+    expect(hover("const STE|PS = [1, 2 + 1]")?.markdown).toContain("Result: `[1, 3]`");
+    expect(hover("const LI|MIT = unknown")?.signature).toBe("const LIMIT = unknown");
+    expect(hover("const LIMIT = 7 * 6\nfn main() { self.Setting <- LI|MIT +")?.markdown).toContain("Result: `42`");
+  });
+
   test("built-in device types link to the wiki by display name", () => {
     expect(hover("device s: GasSen|sor at d0\nfn main() { }")?.externalUrl).toBe("https://stationeers-wiki.com/index.php?title=Gas%20Sensor");
     expect(hover("device g: SolidFuelGen|erator at d0\nfn main() { }")?.externalUrl).toBe("https://stationeers-wiki.com/index.php?title=Generator%20(Solid%20Fuel)");

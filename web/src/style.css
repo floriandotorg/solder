@@ -265,11 +265,9 @@ a.ghost {
   font-size: 13px;
 }
 
-.hint code {
-  white-space: nowrap;
-  font-family: var(--code);
-  font-stretch: 87.5%;
-  color: var(--solder);
+.hint strong {
+  color: var(--hazard);
+  font-weight: 500;
 }
 
 .status {
@@ -306,7 +304,14 @@ a.ghost {
   background: var(--ok);
 }
 
+.chip[aria-busy="true"] .count {
+  font-size: 0;
+}
+
+.chip[aria-busy="true"] .count::before,
 .status-message[data-kind="busy"]::before {
+  content: "";
+  display: block;
   background: transparent;
 }
 
@@ -991,6 +996,7 @@ a.ghost {
   font-size: 13px;
 }
 
+.chip[aria-busy="true"] .count::before,
 .status-message[data-kind="busy"]::before,
 .agent-spinner {
   width: 14px;
@@ -1028,6 +1034,7 @@ a.ghost {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .chip[aria-busy="true"] .count::before,
   .status-message[data-kind="busy"]::before {
     animation: none;
   }

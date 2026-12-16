@@ -68,7 +68,7 @@ export type ImportName = { name: string; alias?: string; span: Span };
 export type Item =
   | { k: "import"; path: string[]; alias?: string; names?: ImportName[] | "all"; span: Span }
   | { k: "enum"; name: string; variants: EnumVariant[]; doc?: string; span: Span }
-  | { k: "const"; name: string; value: Expr; doc?: string; span: Span }
+  | { k: "const"; name: string; value: Expr; start: Span; end: Span; doc?: string; span: Span }
   | { k: "prefab"; prefab: string; title: string; hash?: number; logic?: PrefabLogic; doc?: string; span: Span }
   | { k: "device"; name: string; type: string; binding: DeviceBinding; span: Span }
   | { k: "fn"; name: string; params: Param[]; ret?: TypeExpr; body: Expr; span: Span }

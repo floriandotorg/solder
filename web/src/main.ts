@@ -319,7 +319,7 @@ const outputView = new EditorView({
   state: EditorState.create({
     doc: "",
     extensions: [
-      lineNumbers({ formatNumber: (n) => String(n - 1) }),
+      lineNumbers(),
       EditorState.readOnly.of(true),
       EditorView.editable.of(false),
       EditorView.contentAttributes.of({ "aria-label": "IC10 output", tabindex: "0" }),
@@ -358,7 +358,7 @@ const showOutput = (output: CompiledOutput): void => {
   const problems = [
     over ? `Too long for one IC: ${output.lines} of ${LINE_LIMIT} lines.` : "",
     output.chars > game.limits.fileSize ? `Too large for one IC: ${output.chars} of ${game.limits.fileSize} characters.` : "",
-    tooLong >= 0 ? `Line ${tooLong} has more than ${game.limits.lineLength} characters.` : "",
+    tooLong >= 0 ? `Line ${tooLong + 1} has more than ${game.limits.lineLength} characters.` : "",
   ].filter(Boolean);
   setStatus(problems.length ? "warn" : "ok", problems[0] ?? DONE_TEXT[level]);
   ui.details.textContent = [`${output.chars} characters`, `${Math.max(1, Math.round(output.ms))} ms`, output.encoding ? `enum encoding ${output.encoding}` : ""].filter(Boolean).join("   ");
@@ -392,12 +392,6 @@ const compileWith = (worker: Worker, source: string): Promise<CompileResponse> =
   });
 
 const LEVEL_STORAGE = "solder.level";
-const JUMP_HINT = "Paste it into the IC editor unchanged. Jump targets are line numbers, and <code>j -3</code> means: wait one tick, then continue at line 3.";
-const LEVEL_HINTS: Record<Level, string> = {
-  0: "Readable code without optimization. Jumps use labels and devices keep their names. Paste it into the IC editor unchanged.",
-  1: JUMP_HINT,
-  2: `${JUMP_HINT} Experimental: this level also relies on game behavior that was checked against the game code but is not proven for every device.`,
-};
 const DONE_TEXT: Record<Level, string> = { 0: "Compiled without optimization", 1: "Compiled and optimized", 2: "Compiled and optimized, experimental" };
 const parseLevel = (text: string | null): Level => LEVELS.find((candidate) => String(candidate) === text) ?? DEFAULT_LEVEL;
 let level = parseLevel(localStorage.getItem(LEVEL_STORAGE));
@@ -594,7 +588,7 @@ const showChip = (visible: boolean): void => {
 new MutationObserver(updateLayout).observe(ui.bench, { subtree: true, attributeFilter: ["hidden"] });
 const showLevel = (): void => {
   ui.level.value = String(level);
-  ui.hint.innerHTML = LEVEL_HINTS[level];
+  ui.hint.hidden = level !== 2;
 };
 showLevel();
 ui.level.addEventListener("change", () => {

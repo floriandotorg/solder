@@ -85,6 +85,12 @@ export type LowerResult = {
 
 export const lowerProgram = (program: Program, encoding?: EnumEncoding): LowerResult => new Lowerer(program, encoding).run();
 
+type BindingVisitor = (span: Span, value: CVal) => void;
+
+export const inspectBindings = (program: Program, visit: BindingVisitor): void => {
+  new Lowerer(program, undefined, visit).inspect();
+};
+
 class Lowerer {
   private readonly func = new Func();
   private cur: Block | undefined;
@@ -111,10 +117,36 @@ class Lowerer {
   constructor(
     private readonly program: Program,
     private readonly encoding?: EnumEncoding,
+    private readonly visitBinding?: BindingVisitor,
   ) {}
+
+  inspect(): void {
+    this.declareAll(this.program.items, this.mainScope);
+    const attempt = (inspect: () => void): void => {
+      try {
+        inspect();
+      } catch (error) {
+        if (!(error instanceof CompileError)) {
+          throw error;
+        }
+      }
+    };
+    if (this.globals.vars.has("main")) {
+      attempt(() => this.lowerMain());
+    }
+    for (const item of this.program.items) {
+      if (item.k === "const") {
+        attempt(() => this.visitBinding?.(item.span, this.constant(item.name, item.value, this.mainScope, item.span)));
+      }
+    }
+  }
 
   run(): LowerResult {
     this.declareAll(this.program.items, this.mainScope);
+    return this.lowerMain();
+  }
+
+  private lowerMain(): LowerResult {
     const main = this.globals.vars.get("main");
     if (!main || main.k !== "fn") {
       throw new CompileError("program needs a 'fn main()'");
@@ -1532,6 +1564,7 @@ class Lowerer {
       const rebuilt = rebuild(shape, params.slice(cursor));
       cursor += countScalars(shape);
       scope.vars.set(param.name, rebuilt);
+      this.visitBinding?.(param.span, rebuilt);
     });
     const previous = this.active.get(fn.id);
     this.active.set(fn.id, cont.id);
@@ -1725,6 +1758,7 @@ class Lowerer {
         return;
       case "name":
         scope.vars.set(pattern.name, value);
+        this.visitBinding?.(pattern.span, value);
         return;
       case "tuple":
         if (value.k !== "tuple" || value.items.length !== pattern.items.length) {
@@ -2123,6 +2157,7 @@ class Lowerer {
           }
         }
         scope.vars.set(pattern.name, subject);
+        this.visitBinding?.(pattern.span, subject);
         return konst(1);
       case "qualified": {
         if (subject.k !== "scalar" || subject.ty.k !== "enum" || subject.ty.name !== pattern.type) {
