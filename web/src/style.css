@@ -307,8 +307,7 @@ a.ghost {
 }
 
 .status-message[data-kind="busy"]::before {
-  background: var(--hazard);
-  animation: pulse 900ms ease-in-out infinite alternate;
+  background: transparent;
 }
 
 .status-message[data-kind="warn"] {
@@ -344,20 +343,7 @@ a.ghost {
   font-size: 13px;
 }
 
-@keyframes pulse {
-  from {
-    opacity: 1;
-  }
-  to {
-    opacity: 0.3;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .status-message[data-kind="busy"]::before {
-    animation: none;
-  }
-
   .meter span,
   .chip .editor {
     transition: none;
@@ -1005,6 +991,7 @@ a.ghost {
   font-size: 13px;
 }
 
+.status-message[data-kind="busy"]::before,
 .agent-spinner {
   width: 14px;
   height: 14px;
@@ -1041,6 +1028,10 @@ a.ghost {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .status-message[data-kind="busy"]::before {
+    animation: none;
+  }
+
   .agent-spinner {
     animation-duration: 2.4s;
   }

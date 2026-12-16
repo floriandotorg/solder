@@ -418,7 +418,7 @@ A device type declaration has the syntax `prefab <name> "<display>" [ = <hash> ]
 
 * `tests/machine.test.ts`: the emulator against known game semantics.
 * `tests/equivalence.test.ts`: every example and benchmark is compiled and fuzzed tick by tick against the IR interpreter (random sensor values, edge values around program constants).
-* `tests/fidelity.test.ts`: the same comparison with NaN and infinite readings mixed in, for the default compiler, the draft settings of the editor and `--O0`, plus regression tests for pauses and signed zero.
+* `tests/fidelity.test.ts`: the same comparison with NaN and infinite readings mixed in, for the default compiler, a narrow search without enum encoding search and `--O0`, plus regression tests for pauses and signed zero.
 * `tests/levels.test.ts`: the three optimization levels. Readable `O0` code with labels and device names behaves like the source, `O1` is the default, and `O2` is never longer.
 * `tests/passes.test.ts`: every single optimization pass and search transformation is checked on its own against the reference semantics.
 * `tests/service.test.ts`: the editor's autocompletion, hover (including IC10 instructions in the output) and error positions, and the game enum/device documentation index, search and links.
@@ -431,7 +431,7 @@ A device type declaration has the syntax `prefab <name> "<display>" [ = <hash> ]
 
 `bun run dev` starts the site locally, `bun run build` writes it to `dist/`. The compiler runs unchanged in the browser, in a web worker:
 
-* While you type, a quick draft appears after about 0.1 seconds (narrow search, no enum encoding search), followed by the fully optimized result. New input cancels a running optimization.
+* The editor compiles once at the selected optimization level when you pause typing. The previous IC10 stays visible with Copy disabled and a spinner in the status bar until the new result is ready. New input cancels the running compile.
 * Autocompletion knows every device type and offers, per device, only the properties its type can read or write. To the left of `<-` it offers only writable ones. It also completes imports, library modules and their members (with signature and documentation), enum variants, batch modes, slot properties, reagent modes, functions and local names. `Ctrl+Space` opens it at any time.
 * Hovering over a library function, module, built-in, game enum or variant, device type or device property shows its documentation. Library names, game enums and device types link to their article in the Docs panel; built-in device types also link to their page on the Stationeers Wiki (by display name; prefabs declared in the program have no wiki page and no docs article). F1 opens the full article for the name under the cursor, and the Docs button opens the searchable language reference together with the whole standard library, all built-ins, all game enums and every device type (listed A–Z under Device types).
 * Hovering over an instruction at the start of a line in the IC10 output shows that instruction's operand pattern and the game's description, with a link to its article under IC10 instructions in the Docs panel; F1 there opens the article too.

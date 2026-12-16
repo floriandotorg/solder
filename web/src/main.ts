@@ -22,7 +22,7 @@ import { highlighting, ic10, solder } from "./languages";
 import { highlightSolder, renderMarkdown } from "./markdown";
 import { setupResizers } from "./resize";
 import { createTabs } from "./tabs";
-import type { CompiledOutput, CompileResponse } from "./protocol";
+import type { CompiledOutput, CompileRequest, CompileResponse } from "./protocol";
 
 const element = <T extends HTMLElement>(id: string, type: { new (): T }): T => {
   const found = document.getElementById(id);
@@ -341,7 +341,7 @@ const cells = Array.from({ length: LINE_LIMIT }, () => {
 let currentCode = "";
 let lastError: Diagnostic | undefined;
 
-const showOutput = (output: CompiledOutput, final: boolean): void => {
+const showOutput = (output: CompiledOutput): void => {
   currentCode = output.code;
   outputView.dispatch({ changes: { from: 0, to: outputView.state.doc.length, insert: output.code } });
   ui.output.classList.remove("stale");
@@ -360,11 +360,12 @@ const showOutput = (output: CompiledOutput, final: boolean): void => {
     output.chars > game.limits.fileSize ? `Too large for one IC: ${output.chars} of ${game.limits.fileSize} characters.` : "",
     tooLong >= 0 ? `Line ${tooLong} has more than ${game.limits.lineLength} characters.` : "",
   ].filter(Boolean);
-  setStatus(problems.length ? "warn" : final ? "ok" : "busy", problems[0] ?? (final ? DONE_TEXT[level] : "Still optimizing"));
+  setStatus(problems.length ? "warn" : "ok", problems[0] ?? DONE_TEXT[level]);
   ui.details.textContent = [`${output.chars} characters`, `${Math.max(1, Math.round(output.ms))} ms`, output.encoding ? `enum encoding ${output.encoding}` : ""].filter(Boolean).join("   ");
 };
 
 const setStatus = (kind: "ok" | "busy" | "warn" | "error", text: string): void => {
+  ui.chipPane.setAttribute("aria-busy", String(kind === "busy"));
   ui.status.dataset.kind = kind;
   ui.status.textContent = text;
   ui.status.disabled = kind !== "error";
@@ -381,13 +382,15 @@ const showError = (diagnostic: Diagnostic): void => {
   ui.details.textContent = currentCode ? "The IC10 output shows the last version without errors" : "";
 };
 
-const createWorker = (): Worker => {
-  const created = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
-  created.addEventListener("message", (event: MessageEvent<CompileResponse>) => handle(event.data));
-  return created;
-};
+const createWorker = (): Worker => new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
 
-let worker = createWorker();
+const compileWith = (worker: Worker, source: string): Promise<CompileResponse> =>
+  new Promise((resolve) => {
+    worker.onmessage = (event: MessageEvent<CompileResponse>) => resolve(event.data);
+    worker.onerror = (event) => resolve({ kind: "crash", message: event.message });
+    worker.postMessage({ source, level } satisfies CompileRequest);
+  });
+
 const LEVEL_STORAGE = "solder.level";
 const JUMP_HINT = "Paste it into the IC editor unchanged. Jump targets are line numbers, and <code>j -3</code> means: wait one tick, then continue at line 3.";
 const LEVEL_HINTS: Record<Level, string> = {
@@ -398,65 +401,68 @@ const LEVEL_HINTS: Record<Level, string> = {
 const DONE_TEXT: Record<Level, string> = { 0: "Compiled without optimization", 1: "Compiled and optimized", 2: "Compiled and optimized, experimental" };
 const parseLevel = (text: string | null): Level => LEVELS.find((candidate) => String(candidate) === text) ?? DEFAULT_LEVEL;
 let level = parseLevel(localStorage.getItem(LEVEL_STORAGE));
+let worker: Worker | undefined;
 let busy = false;
-let jobId = 0;
-let busyTimer: ReturnType<typeof setTimeout> | undefined;
 
-const handle = (response: CompileResponse): void => {
-  if (response.id !== jobId) {
+const runCompile = async (): Promise<void> => {
+  const source = sourceView.state.doc.toString();
+  if (isBlank(source)) {
+    showBlank();
     return;
   }
-  if (response.phase !== "draft") {
-    busy = false;
-    clearTimeout(busyTimer);
+  worker ??= createWorker();
+  const active = worker;
+  busy = true;
+  const response = await compileWith(active, source);
+  if (active !== worker) {
+    return;
   }
-  if (response.phase === "error") {
+  busy = false;
+  if (response.kind === "error") {
     showError(response.diagnostic);
     return;
   }
-  if (response.phase === "crash") {
+  if (response.kind === "crash") {
+    worker.terminate();
+    worker = undefined;
+    ui.output.classList.toggle("stale", currentCode.length > 0);
     setStatus("error", `Internal compiler error: ${response.message}`);
     return;
   }
   lastError = undefined;
   sourceView.dispatch(setDiagnostics(sourceView.state, []));
-  showOutput(response.output, response.phase === "final");
+  showOutput(response.output);
 };
 
 const showBlank = (): void => {
   lastError = undefined;
   sourceView.dispatch(setDiagnostics(sourceView.state, []));
-  showOutput({ code: "", lines: 0, chars: 0, ms: 0, encoding: "" }, true);
+  showOutput({ code: "", lines: 0, chars: 0, ms: 0, encoding: "" });
   setStatus("ok", "Empty program. Start typing, or ask the agent");
   ui.details.textContent = "";
 };
 
-const requestCompile = (): void => {
-  ++jobId;
-  if (isBlank(sourceView.state.doc.toString())) {
-    showBlank();
-    return;
-  }
+const requestCompile = (delay = 0): void => {
+  clearTimeout(compileTimer);
   if (busy) {
-    worker.terminate();
-    worker = createWorker();
+    worker?.terminate();
+    worker = undefined;
+    busy = false;
   }
-  busy = true;
-  clearTimeout(busyTimer);
-  busyTimer = setTimeout(() => {
-    if (busy && ui.status.dataset.kind !== "error") {
-      setStatus("busy", "Compiling");
-    }
-  }, 250);
-  worker.postMessage({ id: jobId, source: sourceView.state.doc.toString(), level });
+  if (ui.status.dataset.kind !== "busy") {
+    lastError = undefined;
+    ui.copy.disabled = true;
+    ui.details.textContent = "";
+    setStatus("busy", "Compiling");
+  }
+  compileTimer = setTimeout(runCompile, delay);
 };
 
 const scheduleCompile = (): void => {
   if (location.hash.startsWith("#code=")) {
     history.replaceState(null, "", location.pathname + location.search);
   }
-  clearTimeout(compileTimer);
-  compileTimer = setTimeout(requestCompile, 120);
+  requestCompile(120);
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => tabs.save(), 400);
 };
@@ -509,31 +515,21 @@ ui.status.addEventListener("click", () => {
   sourceView.focus();
 });
 
-const compileForAgent = (source: string): Promise<CompileSummary> =>
-  new Promise((resolve) => {
-    const agentWorker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
-    const finish = (summary: CompileSummary): void => {
-      agentWorker.terminate();
-      resolve(summary);
-    };
-    agentWorker.addEventListener("message", (event: MessageEvent<CompileResponse>) => {
-      const response = event.data;
-      switch (response.phase) {
-        case "draft":
-        case "final":
-          finish({ ok: true, lines: response.output.lines, chars: response.output.chars, code: response.output.code });
-          return;
-        case "error": {
-          const before = source.slice(0, response.diagnostic.from).split("\n");
-          finish({ ok: false, line: before.length, column: (before[before.length - 1]?.length ?? 0) + 1, message: response.diagnostic.message });
-          return;
-        }
-        case "crash":
-          finish({ ok: false, line: 1, column: 1, message: `internal compiler error: ${response.message}` });
-      }
-    });
-    agentWorker.postMessage({ id: 1, source, draftOnly: true });
-  });
+const compileForAgent = async (source: string): Promise<CompileSummary> => {
+  const agentWorker = createWorker();
+  const response = await compileWith(agentWorker, source);
+  agentWorker.terminate();
+  switch (response.kind) {
+    case "success":
+      return { ok: true, lines: response.output.lines, chars: response.output.chars, code: response.output.code };
+    case "error": {
+      const before = source.slice(0, response.diagnostic.from).split("\n");
+      return { ok: false, line: before.length, column: (before[before.length - 1]?.length ?? 0) + 1, message: response.diagnostic.message };
+    }
+    case "crash":
+      return { ok: false, line: 1, column: 1, message: `internal compiler error: ${response.message}` };
+  }
+};
 
 const replaceSource = (next: string): void => {
   const current = sourceView.state.doc.toString();

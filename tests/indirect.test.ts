@@ -4,11 +4,11 @@ import { Ic10Machine } from "../src/ic10/machine";
 import { makeDevice, World } from "../src/ic10/world";
 import { differentialTest } from "../src/interp/harness";
 
-const DRAFT = { encodings: false, search: { width: 2, patience: 2 } };
+const NARROW_SEARCH = { encodings: false, search: { width: 2, patience: 2 } };
 
 const faithful = (source: string): string => {
   const { code } = compile(source, { effort: 30 });
-  for (const candidate of [code, compile(source, DRAFT).code]) {
+  for (const candidate of [code, compile(source, NARROW_SEARCH).code]) {
     for (let seed = 1; seed <= 8; ++seed) {
       const divergence = differentialTest(source, candidate, 300, seed * 104729, seed % 2 === 0, seed % 3 === 0);
       expect(divergence ? `seed ${seed} tick ${divergence.tick}: expected ${divergence.expected} but got ${divergence.actual}\n${candidate}` : undefined).toBeUndefined();

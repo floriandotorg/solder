@@ -6,11 +6,11 @@ import { makeDevice, World } from "../src/ic10/world";
 import { differentialTest } from "../src/interp/harness";
 import { game } from "../src/game";
 
-const DRAFT = { encodings: false, search: { width: 2, patience: 2 } };
+const NARROW_SEARCH = { encodings: false, search: { width: 2, patience: 2 } };
 
 const variants = (source: string, effort = 30): [string, string][] => [
   ["default", compile(source, { effort }).code],
-  ["draft", compile(source, DRAFT).code],
+  ["narrow search", compile(source, NARROW_SEARCH).code],
   ["unoptimized", compile(source, { optimize: false }).code],
 ];
 
