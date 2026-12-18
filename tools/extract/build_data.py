@@ -8,7 +8,7 @@ import solder_data
 
 work, english_path, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
 english = open(english_path, encoding="utf-8").read()
-version_text = open(sys.argv[4], encoding="utf-8").read() if len(sys.argv) > 4 else ""
+game_version = sys.argv[4] if len(sys.argv) > 4 else ""  # normalized by extract.sh; used as-is
 
 
 def crc_hash(text):
@@ -67,9 +67,8 @@ for prefab, name in display_names.items():
     if prefab not in known:
         items.append({"prefab": prefab, "hash": crc_hash(prefab), "name": name, "class": ""})
 
-version = re.search(r"UPDATEVERSION=(.*)", version_text)
 data = {
-    "gameVersion": version.group(1).strip() if version else "unknown",
+    "gameVersion": game_version or "unknown",
     "limits": {"lines": 128, "lineLength": 90, "fileSize": 4096, "instructionsPerTick": 128, "registers": 18, "stack": 512},
     "logicTypes": enums.pop("LogicType"),
     "logicSlotTypes": enums.pop("LogicSlotType"),

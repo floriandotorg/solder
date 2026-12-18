@@ -54,10 +54,14 @@ mono "$work/bin/Patch.exe" "$work/managed" "$work/patched/Assembly-CSharp.dll"
   PrinterInstruction=PrinterInstruction TraderInstruction=TraderInstruction ShuttleType=ShuttleType HashType=HashType \
   DisplayMode=LogicDisplay+DisplayMode SettingDisplayMode=SettingDisplayMode NodeType=NodeType 2>/dev/null)
 
-PYTHONPATH="$here" python3 "$here/build_data.py" "$work" "$work/english.xml" "$repo/src/game" "$data/StreamingAssets/version.ini"
+# Single source for the game version: derived once here (version.ini is CRLF,
+# so strip \r) and passed to every generator, which use it as-is.
+game_version="$(sed -n 's/^UPDATEVERSION=//p' "$data/StreamingAssets/version.ini" | head -1 | tr -d '\r')"
+ic10_version="${game_version#Update }"
+
+PYTHONPATH="$here" python3 "$here/build_data.py" "$work" "$work/english.xml" "$repo/src/game" "$game_version"
 
 echo "extracting IC10 instruction descriptions and operand patterns"
-ic10_version="$(sed -n 's/^UPDATEVERSION=Update //p' "$data/StreamingAssets/version.ini" | head -1)"
 if command -v ilspycmd >/dev/null 2>&1; then
   ilspycmd -t Assets.Scripts.Objects.Electrical.ProgrammableChip "$data/Managed/Assembly-CSharp.dll" > "$work/ProgrammableChip.cs"
   python3 -I "$here/ic10_docs.py" "$work/english.xml" "$work/ProgrammableChip.cs" "$repo/src/game/ic10.generated.ts" "$ic10_version"
