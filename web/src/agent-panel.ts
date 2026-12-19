@@ -179,8 +179,8 @@ export const createAgentPanel = (panel: HTMLElement, toggle: HTMLButtonElement, 
     send.classList.toggle("agent-stop", active);
     send.setAttribute("aria-label", active ? "Stop the agent" : "Send message");
     hint.textContent = active ? "The agent is working on the program" : "Enter sends, Shift+Enter adds a line";
-    input.disabled = active || showingHistory;
-    newChat.disabled = active || !chat;
+    input.disabled = active;
+    newChat.disabled = active;
   };
 
   const historyHtml = (): string => {
@@ -428,8 +428,10 @@ export const createAgentPanel = (panel: HTMLElement, toggle: HTMLButtonElement, 
     }
     const text = input.value.trim();
     if (text) {
+      showingHistory = false;
       input.value = "";
       fitInput();
+      sync();
       void run(text);
     }
   });
