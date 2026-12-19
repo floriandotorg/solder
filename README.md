@@ -327,31 +327,6 @@ What `O2` adds today:
 
 The website has the same choice in the top bar, the CLI takes `--O0`, `--O1` and `--O2`, and `compile(source, { level })` takes 0, 1 or 2.
 
-### Optimization levels
-
-One rule stands above everything else: the emitted program has to behave in the game exactly as the source says. The three levels differ in how that is known.
-
-| Level | Output | What it relies on |
-| --- | --- | --- |
-| `O0` | Readable, no optimization. Devices keep their names (`alias room d0`), jump targets are labels, every pause is a `yield`. | Nothing beyond the instruction set. |
-| `O1` (default) | Everything the compiler can prove from the instruction set alone. | Chip behavior that is checked against the decompiled game and exercised by the simulator with arbitrary inputs, including NaN and infinite readings on every device. |
-| `O2` | `O1` plus optimizations that depend on how particular devices behave. | Device behavior read from the decompiled game code and the prefab data of game version 0.2.6429. It is checked as closely as possible, but a game update or an unusual device state can break it. |
-
-What `O2` adds today:
-
-* A `LogicDial` setting is a whole number that is never negative, so rounding it or taking `max(0, ...)` is dropped.
-* `GasSensor` pressure, temperature, mole count and gas ratios, and `Battery` ratio, charge and maximum are never NaN, so comparisons on them may be inverted.
-* `On`, `Open`, `Lock` and `Power` read 0 or 1 on every device.
-* Volume pumps clamp a written `Setting` to their own range (0 to 10 litres, turbo pumps 0 to 100), so a wider `clamp` in the program is left to the pump.
-* A state with a rest value and two opposite bands on a reading that is never NaN is kept as two flags, or, when the bands mirror each other around the shared return threshold, as one index that picks both comparison operands.
-* A two-sided range test on a reading that is never infinite becomes one `sap` with searched constants.
-* A counter can count in the register of a guard that bounds a non-negative reading, or hold a threshold itself when a non-negative reading never compares below its wrap value.
-* Two loops that end in the same instructions share that tail, and a closing tick may be folded into a loop, even when that changes the order of writes to different devices within a tick. At `O1` both only happen when no device access changes its place.
-* A constant written to a pump outside its range is replaced by the bound, and a repeated write of the current value that a later write of the same tick replaces may be added.
-* A loop that keeps no state and only writes levels to devices it does not read, or values to the chip's memory, runs without `yield`. The chip repeats it until the 128 instructions of the tick are used up, and the state after every tick is the same. Such a chip always uses its full instruction budget.
-
-The website has the same choice in the top bar, the CLI takes `--O0`, `--O1` and `--O2`, and `compile(source, { level })` takes 0, 1 or 2.
-
 ### Semantics
 
 * Every write is executed as often as it appears in the program. The compiler never merges writes across ticks, because players or other chips might change values in between.
