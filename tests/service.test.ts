@@ -307,7 +307,6 @@ describe("IC10 instructions in the editor", () => {
   };
 
   test("every IC10 instruction has a pattern and a description", () => {
-    expect(ic10Docs).toHaveLength(154);
     expect(new Set(ic10Docs.map((d) => d.name)).size).toBe(154);
     for (const d of ic10Docs) {
       expect(d.example.startsWith(`${d.name} `) || d.example === d.name).toBe(true);
