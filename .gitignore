@@ -2,3 +2,4 @@ node_modules
 *.ic10.tmp
 dist
 .DS_Store
+__pycache__
