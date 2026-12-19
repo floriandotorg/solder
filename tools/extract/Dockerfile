@@ -3,7 +3,18 @@
 
 FROM oven/bun:1 AS bun
 
-FROM debian:bookworm-slim
+# .NET SDK, to install ilspycmd (extract.sh decompiles the game's
+# Assembly-CSharp.dll with it, for the IC10 operand patterns).
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS dotnet-sdk
+# The apphost shipped in the tool package is not executable for others.
+RUN dotnet tool install --tool-path /opt/ilspy ilspycmd \
+    && find /opt/ilspy -type f -name ilspycmd -exec chmod +x {} \;
+
+# .NET runtime, to run the ilspycmd tool.
+FROM mcr.microsoft.com/dotnet/runtime:10.0 AS dotnet-runtime
+
+# Debian trixie, not bookworm: the ilspycmd apphost needs glibc >= 2.38.
+FROM debian:trixie-slim
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -20,6 +31,12 @@ RUN curl -fsSL -o /tmp/cecil.zip https://api.nuget.org/v3-flatcontainer/mono.cec
 # UnityPy and TypeTreeGeneratorAPI, the same packages extract.sh installs into a venv.
 RUN python3 -m venv /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir UnityPy TypeTreeGeneratorAPI
+
+# ilspycmd (tool shim and assemblies) and the .NET runtime it runs on.
+COPY --from=dotnet-sdk /opt/ilspy /opt/ilspy
+COPY --from=dotnet-runtime /usr/share/dotnet /usr/share/dotnet
+ENV DOTNET_ROOT=/usr/share/dotnet
+ENV PATH=/opt/ilspy:$PATH
 
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 COPY entrypoint.sh /usr/local/bin/solder-extract-entrypoint
