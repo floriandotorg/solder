@@ -695,12 +695,22 @@ a.ghost {
   font-weight: 600;
 }
 
-.agent-settings {
-  display: grid;
-  gap: 10px;
+.agent-settings,
+.agent-history-panel {
   padding: 14px 20px;
   border-bottom: 1px solid var(--rail);
   background: var(--panel);
+}
+
+.agent-settings {
+  display: grid;
+  gap: 10px;
+}
+
+.agent-history-panel {
+  flex: 0 1 auto;
+  max-height: 40%;
+  overflow-y: auto;
 }
 
 .agent-settings label {
@@ -923,7 +933,8 @@ a.ghost {
   }
 }
 
-.ghost[aria-expanded="true"] {
+.ghost[aria-expanded="true"],
+.docs-back[aria-expanded="true"] {
   border-color: var(--hazard);
   color: var(--hazard);
 }
@@ -1279,11 +1290,6 @@ body.resizing .resizer.active {
 }
 
 .tab-new:hover {
-  color: var(--hazard);
-}
-
-.agent-history-toggle[aria-pressed="true"] {
-  border-color: var(--hazard);
   color: var(--hazard);
 }
 

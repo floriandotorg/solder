@@ -49,7 +49,7 @@ type PanelOptions = {
 export const createAgentPanel = (panel: HTMLElement, toggle: HTMLButtonElement, { contextFor, tabName, onOpen }: PanelOptions): { open: () => void; close: () => void; showTab: (tabId: string) => void } => {
   panel.innerHTML = `<div class="docs-head agent-head">
   <h2 class="agent-title">Agent</h2>
-  <button type="button" class="docs-back agent-history-toggle" aria-pressed="false">History</button>
+  <button type="button" class="docs-back agent-history-toggle" aria-expanded="false">History</button>
   <button type="button" class="docs-back agent-new">New chat</button>
   <button type="button" class="docs-back agent-settings-toggle" aria-expanded="false">Settings</button>
   <button type="button" class="docs-close">Close</button>
@@ -65,6 +65,7 @@ export const createAgentPanel = (panel: HTMLElement, toggle: HTMLButtonElement, 
   <p class="agent-note">The key is stored in this browser's local storage and sent only to openrouter.ai. Get one at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>. The list shows models that can use tools.</p>
   <div class="agent-settings-actions"><button type="submit" class="copy">Save</button><button type="button" class="docs-back agent-forget">Forget key</button></div>
 </form>
+<div class="agent-history-panel" hidden></div>
 <div class="agent-log" aria-live="polite"></div>
 <form class="agent-input">
   <div class="agent-composer">
@@ -76,6 +77,7 @@ export const createAgentPanel = (panel: HTMLElement, toggle: HTMLButtonElement, 
   </div>
 </form>`;
   const settings = query(panel, ".agent-settings", HTMLFormElement);
+  const historyPanel = query(panel, ".agent-history-panel", HTMLDivElement);
   const settingsToggle = query(panel, ".agent-settings-toggle", HTMLButtonElement);
   const keyInput = query(panel, ".agent-key", HTMLInputElement);
   const keyShow = query(panel, ".agent-key-show", HTMLButtonElement);
@@ -202,13 +204,12 @@ export const createAgentPanel = (panel: HTMLElement, toggle: HTMLButtonElement, 
   let frame = 0;
   const sync = (): void => {
     frame = 0;
-    historyToggle.setAttribute("aria-pressed", String(showingHistory));
-    updateComposer();
+    historyToggle.setAttribute("aria-expanded", String(showingHistory));
+    historyPanel.hidden = !showingHistory;
     if (showingHistory) {
-      log.innerHTML = historyHtml();
-      rendered = { chatId: undefined, nodes: [] };
-      return;
+      historyPanel.innerHTML = historyHtml();
     }
+    updateComposer();
     const chat = shownChat();
     const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
     if (!chat || chat.log.length === 0) {
@@ -348,7 +349,7 @@ export const createAgentPanel = (panel: HTMLElement, toggle: HTMLButtonElement, 
     showingHistory = !showingHistory;
     sync();
   });
-  log.addEventListener("click", (event) => {
+  historyPanel.addEventListener("click", (event) => {
     const target = event.target instanceof Element ? event.target : null;
     const deleteId = target?.closest<HTMLElement>("[data-delete]")?.dataset.delete;
     const openId = target?.closest<HTMLElement>("[data-chat]")?.dataset.chat;
